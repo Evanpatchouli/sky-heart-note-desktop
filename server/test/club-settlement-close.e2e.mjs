@@ -103,6 +103,9 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   await ownAdmin(settlement + '/close', close, 'POST', 403);
   await seedClub('grant', dispatcher.id, 'CLUB_FINANCE_READ');
   assert.equal((await ownAdmin(settlement)).canClose, true);
+  const beforePosting = await ownAdmin(settlement + '/calculations/' + calculationId);
+  assert.equal(beforePosting.canClose, false);
+  assert.deepEqual(beforePosting.postings, []);
   await ownAdmin(settlement + '/close', { ...close, calculationId: 'a'.repeat(64) }, 'POST', 409);
   await db.command({ collMod: 'club_orders', validator: { settlementClose: { $exists: false } } });
   await employee(dispatcher, settlement + '/close', close, 'POST', 500);
@@ -137,6 +140,9 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.deepEqual(closed.close, confirmed);
   assert.equal(closed.finalCalculation.id, closeInput.calculationId);
   assert.equal(closed.canClose, false);
+  const frozen = await ownAdmin(settlement + '/calculations/' + closeInput.calculationId);
+  assert.equal(frozen.canClose, false);
+  assert.deepEqual(frozen.postings, closed.postings);
   const originalPostings = closed.postings.filter(row => !('adjustmentId' in row));
   assert.deepEqual(originalPostings.map(row => [row.kind, row.memberUserId, row.amountCents]), [
     ['dispatch_fee', dispatcher.id, 10], ['member_reward', sender.id, 100], ['club_fee', null, 10],

@@ -131,8 +131,8 @@ export class ClubGiftSettlementService {
   async frozenPostings(clubId: string, orderId: Types.ObjectId, calculationId: string) {
     const order = await this.orders.findOne({ _id: orderId, clubId, 'settlementClose.calculationId': calculationId })
       .select({ clubId: 1, settlementClose: 1, settlementPenaltyIds: 1, closedAt: 1 }).readConcern('majority').lean();
-    if (!order) return {};
-    return { close: closeView(order.settlementClose), postings: await this.originalPostings(order) };
+    if (!order) return { canClose: false, postings: [] };
+    return { canClose: false, close: closeView(order.settlementClose), postings: await this.originalPostings(order) };
   }
 
   private async originalPostings(order: ClubOrder) {
