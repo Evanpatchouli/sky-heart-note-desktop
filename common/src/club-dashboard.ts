@@ -11,11 +11,7 @@ export const dashboardOrderStatuses = {
   refund_review: '退款待核对', refunded: '已退款', stopped: '已停送', withdrawn: '已撤回', closed: '已结单', cancelled: '已取消',
 } as const;
 export type DashboardOrderStatus = keyof typeof dashboardOrderStatuses;
-export type DashboardOrderQuery = {
-  metric?: DashboardMetric;
-  source?: DashboardSource;
-  status?: DashboardOrderStatus;
-  q?: string;
+type DashboardOrderPagination = {
   after?: string;
   limit?: number;
   page?: number;
@@ -44,6 +40,18 @@ export interface DashboardOrderRow {
   actionLabel: string | null;
   receivedAmountCents?: number | null;
 }
+
+type OrderSupervisionField = 'orderId' | 'recipientGameAccount' | 'customerName' | 'customerUserId' |
+  'dispatcherNickname' | 'dispatcherUserId' | 'source' | 'status';
+
+export type OrderSupervisionQuery = {
+  [Field in OrderSupervisionField]?: NonNullable<DashboardOrderRow[Field]>;
+} & DashboardOrderPagination;
+
+export type DashboardOrderQuery = OrderSupervisionQuery & {
+  metric?: DashboardMetric;
+  q?: string;
+};
 
 export interface DashboardOrderDetail extends DashboardOrderRow {
   dispatchSegments: {

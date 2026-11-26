@@ -1,4 +1,4 @@
-import { Tag } from "antd";
+import { Tag, Typography } from "antd";
 import { clubSettlementPostingLabel, dashboardOrderStatuses, formatCentsAsYuan, servicePostingLabel, type ClubLedgerEntry, type DashboardMetric, type DashboardOrderRow, type DashboardOrderStatus, type DashboardSource } from "@sky-club/common";
 
 export function postingLabel(entry: ClubLedgerEntry) {
@@ -12,15 +12,14 @@ export function postingLabel(entry: ClubLedgerEntry) {
 
 export const sourceLabels: Record<DashboardSource, string> = { direct_dispatch: "直接派单", client_order: "客户端下单" };
 export const metricLabels: Record<DashboardMetric, string> = {
-  all: "全部订单", pending_dispatch: "待派单订单", claimable: "可承接订单", fulfilled: "已有履约订单",
+  all: "全部订单", pending_dispatch: "待派发（含草稿）", claimable: "可承接订单", fulfilled: "已有履约订单",
   received: "已有到账记录", action_required: "改价与退款待办", attention: "全部派单与履约待办", ready_to_close: "待结单订单",
 };
-export function orderUrl(options: { metric?: DashboardMetric; source?: DashboardSource; order?: string } = {}) {
-  const params = new URLSearchParams();
-  if (options.metric) params.set("metric", options.metric);
+export function dashboardOrderUrl(options: { metric: DashboardMetric; source?: DashboardSource; order?: string }) {
+  const params = new URLSearchParams({ metric: options.metric });
   if (options.source) params.set("source", options.source);
   if (options.order) params.set("order", options.order);
-  return `/club/orders${params.size ? `?${params}` : ""}`;
+  return `/dashboard?${params}`;
 }
 export function received(known: number, unknown: number, lines: number) {
   if (!lines) return unknown ? `待确认（${unknown} 条）` : "暂无记录";
@@ -33,7 +32,12 @@ const statusColors: Partial<Record<DashboardOrderStatus, string>> = {
 };
 
 export function orderStatus(row: DashboardOrderRow) {
-  return <Tag color={statusColors[row.status]}>{row.actionLabel ?? dashboardOrderStatuses[row.status]}</Tag>;
+  return <Tag color={statusColors[row.status]}>{dashboardOrderStatuses[row.status]}</Tag>;
+}
+
+export function orderActionDetails(row: DashboardOrderRow) {
+  if (!row.actionLabel || row.actionLabel === dashboardOrderStatuses[row.status]) return null;
+  return <Typography.Text type="secondary">待办 {row.actionLabel}</Typography.Text>;
 }
 
 export function orderPerson(name: string | null, id: string | null, missing: string) {

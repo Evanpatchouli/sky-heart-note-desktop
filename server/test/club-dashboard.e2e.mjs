@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { dashboardOrderStatuses } from '@sky-club/common';
 import mongoose from 'mongoose';
 import { ClubDashboardService } from '../dist/src/modules/club/club-dashboard.service.js';
 import { startClubSystem } from './club-test-system.mjs';
@@ -8,6 +9,26 @@ import { startClubSystem } from './club-test-system.mjs';
 test('运营总览按权限、来源和业务状态汇总，并与订单及资金明细一致', { timeout: 120_000 }, async (t) => {
   const { api, db, administrator, register, seedClub } = await startClubSystem(t, {
     database: 'club_dashboard_e2e', adminUsername: 'dashboard_admin',
+    extraFixtures: `
+      const { ClubDashboardService } = require('./dist/src/modules/club/club-dashboard.service.js');
+      const withNames = ClubDashboardService.prototype.withNames;
+      ClubDashboardService.prototype.withNames = async function (rows) {
+        for (const row of rows) {
+          const userId = row.recipientGameAccount === '筛选后更新派单昵称' ? row.dispatcherUserId :
+            row.recipientGameAccount === '筛选后更新老板昵称' ? row.customerUserId : null;
+          if (userId) await this.orders.db.collection('users').updateOne({ _id: userId }, { $set: { nickname: '监管新昵称' } });
+        }
+        return withNames.call(this, rows);
+      };
+      const projectBatch = ClubDashboardService.prototype.projectBatch;
+      ClubDashboardService.prototype.projectBatch = async function (orders, options) {
+        const changed = orders.find(order => order.recipientGameAccount === '筛选后更新游戏号');
+        if (changed) await this.orders.collection.updateOne({ _id: changed._id }, {
+          $set: { recipientGameAccount: '监管新游戏号', updatedAt: new Date() },
+        });
+        return projectBatch.call(this, orders, options);
+      };
+    `,
   });
   const dispatcher = await register('dashboard_dispatcher', 'employee');
   const worker = await register('dashboard_worker', 'employee');
@@ -24,6 +45,9 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const dashboard = (actor = administrator, status) => get('admin', actor, dashboardPath, status);
   const list = (query = {}, actor = administrator, status) => get('admin', actor,
     `${dashboardPath}/orders?${new URLSearchParams(query)}`, status);
+  const supervisionPath = '/admin/club/supervision/orders';
+  const supervision = (query = {}, actor = operations, status) => get('admin', actor,
+    `${supervisionPath}?${new URLSearchParams(query)}`, status);
   const detail = (id, actor = administrator, status) => get('admin', actor, `${dashboardPath}/orders/${id}`, status);
   const settlement = (id, actor = administrator, status) => get('admin', actor, `/admin/club/orders/${id}/settlement`, status);
   const metricRows = async (metric, actor) => (await list({ metric }, actor)).items;
@@ -35,11 +59,18 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
 
   assert.deepEqual(await dashboard(), {});
   await list({}, operations, 403);
+  await supervision({}, operations, 403);
   await seedClub('grant', administrator.id, 'CLUB_ORDERS_READ');
   await seedClub('grant', administrator.id, 'CLUB_FINANCE_READ');
   await seedClub('grant', administrator.id, 'CLUB_COMMISSION_MANAGE');
   await seedClub('grant', operations.id, 'CLUB_ORDERS_READ');
   await seedClub('grant', finance.id, 'CLUB_FINANCE_READ');
+  await supervision({}, finance, 403);
+  for (const query of [{ q: '检索' }, { metric: 'all' }, { customerUserId: 'AB' }, { dispatcherUserId: 'ABCDE' },
+    { orderId: 'non-hex' }, { dispatcherNickname: ' ' }, { status: 'attention' }, { source: 'other' }, { pageSize: 101 }]) {
+    await supervision(query, operations, 400);
+  }
+  await supervision({ metric: 'pending_dispatch', q: '检索', dispatcherNickname: '派单' }, operations, 400);
   await write('admin', administrator, '/admin/club/commission-rule', { expectedVersion: 0, clubFeeCents: 5 }, 'PATCH');
   const emptySources = ['client_order', 'direct_dispatch'].map(source => ({
     source, orders: 0, agreedGiftTimes: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0, knownReceivedLines: 0, unknownReceivedLines: 0,
@@ -89,8 +120,18 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.equal((await dashboard()).operations.pendingOrders, pendingRows.length);
   assert.deepEqual((await list({ metric: 'pending_dispatch', source: 'direct_dispatch' }, operations)).items,
     [await detailRow(normal.id)]);
+  const pendingDirect = { metric: 'pending_dispatch', source: 'direct_dispatch' };
+  assert.deepEqual(ids((await list({ ...pendingDirect, dispatcherNickname: '派单昵称.+', customerUserId: customer.id.toLowerCase() }, operations)).items), [normal.id]);
+  assert.deepEqual((await list({ ...pendingDirect, dispatcherNickname: '老板昵称' }, operations)).items, []);
+  assert.deepEqual(ids((await list({ ...pendingDirect, q: '老板昵称' }, operations)).items), [normal.id]);
+  assert.deepEqual((await list({ ...pendingDirect, q: '其他值', dispatcherNickname: '派单昵称.+' }, operations)).items, []);
+  await list({ ...pendingDirect, dispatcherUserId: 'AB' }, operations, 400);
   assert.deepEqual(ids(await metricRows('attention', operations)), [unassigned.id, normal.id, refused.id].sort());
   const identity = await detail(normal.id, operations);
+  assert.equal(identity.status, 'draft');
+  assert.deepEqual((await supervision({ status: 'draft' })).items, [await detailRow(normal.id)]);
+  assert.deepEqual(ids((await supervision({ status: 'pending_dispatch' })).items), [refused.id]);
+  assert.deepEqual(ids((await supervision({ status: 'pending_assignment' })).items), [unassigned.id]);
   assert.equal(identity.dispatcherNickname, '派单昵称.+检索');
   assert.equal(identity.customerName, '老板昵称检索');
   assert.equal(identity.pricing.ruleVersion, 1);
@@ -157,9 +198,14 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     firstReport.unknownReceivedLines], [2, 0, 0, 1]);
   assert.deepEqual(await metricRows('fulfilled', operations), [await detailRow(normal.id)]);
   assert.deepEqual(await metricRows('received', operations), [await detailRow(normal.id)]);
+  assert.deepEqual(ids((await supervision({ status: 'in_progress' })).items), [normal.id]);
+  assert.deepEqual((await supervision({ status: 'fulfilled' })).items, []);
   await report(normalReports, nextDay, 'normal', 2, 2);
   const delivered = await detail(normal.id);
   assert.equal(delivered.status, 'fulfilled');
+  assert.deepEqual(ids((await supervision({ status: 'fulfilled' })).items), [normal.id]);
+  assert.doesNotMatch(JSON.stringify((await supervision({ orderId: normal.id })).items), /"[^"]*Cents":/);
+  assert.equal((await supervision({ orderId: normal.id }, administrator)).items[0].receivedAmountCents, 200);
   assert.equal(delivered.reportedGiftTimes, 4);
   assert.equal(delivered.pricing.stage, 'published');
   assert.equal(delivered.pricing.segments[0].unitPriceCents, 50);
@@ -176,6 +222,10 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     readyOrders: 1, readyNetCents: 200, clubBalanceCents: 0, ready: [{ orderId: normal.id, netReceivedCents: 200 }],
   });
   assert.deepEqual(ids(await metricRows('ready_to_close', finance)), [normal.id]);
+  const readyMetric = { metric: 'ready_to_close', customerUserId: customer.id };
+  assert.deepEqual(ids((await list(readyMetric, finance)).items), [normal.id]);
+  assert.deepEqual((await list({ ...readyMetric, customerUserId: dispatcher.id }, finance)).items, []);
+  await list(readyMetric, operations, 403);
   assert.equal((await settlement(normal.id, finance)).cash.netReceivedCents, 200);
 
   async function proposePriceChange(id) {
@@ -208,6 +258,8 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
 
   const proposal = await proposePriceChange(refused.id);
   const priceAction = await assertAction(refused.id);
+  assert.deepEqual(ids((await supervision({ status: 'awaiting_customer' })).items), [refused.id]);
+  assert.deepEqual(ids((await supervision({ status: 'in_progress' })).items), []);
   const declined = await decide(refused.id, proposal, 'decline');
   assert.equal(declined.refundDueCents, 250);
   const refundAction = await assertAction(refused.id);
@@ -281,6 +333,9 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     assert.equal(financial.clubBalanceCents, balance.balanceCents);
     assert.deepEqual(balance.entries.filter(entry => entry.orderId === id).map(entry => entry.calculationId), [finalCalculation.id]);
   }
+  assert.deepEqual(ids((await supervision({ status: 'closed' })).items), [normal.id, refused.id].sort());
+  assert.deepEqual((await supervision({ status: 'fulfilled' })).items, []);
+  assert.ok((await metricRows('fulfilled', operations)).some(row => row.orderId === normal.id && row.status === 'closed'));
 
   // Current order creation uses gift times. Restore an order in the historical heart-based format.
   const legacyOrderId = new mongoose.Types.ObjectId();
@@ -338,6 +393,14 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.equal((await detail(legacyId, operations)).actionLabel, null);
   assert.equal((await detail(legacyId)).finance.supplementReceivedCents, 20);
   assert.deepEqual(await metricRows('action_required', operations), []);
+
+  const partitioned = await Promise.all(Object.keys(dashboardOrderStatuses).map(async status => {
+    const { items, total } = await supervision({ status, page: 1, pageSize: 20 });
+    assert.equal(total, items.length);
+    assert.ok(items.every(item => item.status === status));
+    return items;
+  }));
+  assert.deepEqual(ids(partitioned.flat()), ids((await supervision()).items));
 
   const opsOnly = await dashboard(operations);
   assert.deepEqual(Object.keys(opsOnly), ['operations']);
@@ -482,6 +545,87 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   });
   assert.equal(acceptedSchedule.dispatchSegments[0].directed[0].pendingSchedule, undefined);
   assert.doesNotMatch(JSON.stringify(acceptedSchedule), /"[^"]*Cents":/);
+
+  await t.test('监管字段只匹配各自显示值，并在组合筛选后分页', async () => {
+    const fixtureId = (prefix, suffix) => new mongoose.Types.ObjectId(prefix + suffix.padStart(20, '0'));
+    const confirmed = fixtureId('65ab', '5');
+    const historical = fixtureId('65ab', '3');
+    const swapped = fixtureId('65ab', '4');
+    const staged = fixtureId('65ab', '2');
+    const elsewhere = fixtureId('65aa', 'f');
+    const crossClub = fixtureId('65ab', '6');
+    const fixture = (_id, properties = {}) => ({
+      _id, clubId: 'club', source: 'direct_dispatch', businessType: 'heart_delivery', createdByUserId: dispatcher.id,
+      requestId: randomUUID(), recipientGameAccount: 'Scope.+Player', customerLinkStatus: 'pending_verification',
+      selectedCustomerUserId: customer.id, dispatcherUserId: dispatcher.id, dispatchStatus: 'pending',
+      createdAt: legacyPublishedAt, heartDelivery: { requestedGiftTimes: 1 }, shares: [], ...properties,
+    });
+    await legacyOrders.insertMany([
+      fixture(confirmed, { customerUserId: customer.id, selectedCustomerUserId: dispatcher.id,
+        customerLabel: 'Legacy.+Boss', newCustomerNickname: 'SupersededAlias' }),
+      fixture(historical, { dispatchStatus: 'draft' }),
+      fixture(swapped, { customerUserId: dispatcher.id, dispatcherUserId: customer.id }),
+      fixture(staged, { customerUserId: null, newCustomerNickname: 'Staged.+Boss', recipientGameAccount: 'Legacy.+Boss' }),
+      fixture(elsewhere),
+      fixture(crossClub, { clubId: 'test_club' }),
+    ]);
+    const prefix = { orderId: '65AB' };
+    const matching = async query => ids((await supervision({ ...prefix, ...query })).items);
+    const expected = (...orderIds) => orderIds.map(String).sort();
+    assert.deepEqual(await matching({ customerUserId: ` ${customer.id.toLowerCase()} ` }), expected(confirmed, historical, staged));
+    assert.deepEqual(await matching({ customerUserId: dispatcher.id }), expected(swapped));
+    assert.deepEqual(await matching({ dispatcherUserId: customer.id.toLowerCase() }), expected(swapped));
+    assert.deepEqual(await matching({ dispatcherUserId: dispatcher.id.toLowerCase() }), expected(confirmed, historical, staged));
+    assert.deepEqual(await matching({ customerName: '老板昵称' }), expected(historical));
+    assert.deepEqual(await matching({ dispatcherNickname: '老板昵称' }), expected(swapped));
+    assert.deepEqual(await matching({ customerName: '派单昵称.+' }), expected(swapped));
+    assert.deepEqual(await matching({ dispatcherNickname: '派单昵称.+' }), expected(confirmed, historical, staged));
+    assert.deepEqual(await matching({ customerName: 'legacy.+BOSS' }), expected(confirmed));
+    assert.deepEqual(await matching({ customerName: 'SupersededAlias' }), []);
+    assert.deepEqual(await matching({ customerName: 'staged.+BOSS' }), expected(staged));
+    assert.deepEqual(await matching({ recipientGameAccount: 'legacy.+BOSS' }), expected(staged));
+    assert.deepEqual(await matching({ recipientGameAccount: 'scope.*' }), []);
+    assert.deepEqual(await matching({ dispatcherNickname: '派单昵称.*' }), []);
+    assert.deepEqual(await matching({ customerName: 'legacy.*' }), []);
+    assert.deepEqual(await matching({ orderId: String(confirmed).toUpperCase(), source: 'direct_dispatch', status: 'pending_dispatch',
+      customerUserId: customer.id, dispatcherUserId: dispatcher.id, customerName: 'legacy.+', dispatcherNickname: '派单昵称.+',
+      recipientGameAccount: 'scope.+player' }), expected(confirmed));
+    assert.deepEqual(await matching({ orderId: String(confirmed).slice(2) }), []);
+    assert.deepEqual(await matching({ ...prefix, source: 'client_order' }), []);
+
+    const filters = { ...prefix, customerUserId: customer.id, dispatcherNickname: '派单昵称.+', recipientGameAccount: 'scope.+' };
+    const first = await supervision({ ...filters, page: 1, pageSize: 1 });
+    assert.deepEqual([first.total, first.page, first.nextCursor, ids(first.items)], [2, 1, String(confirmed), expected(confirmed)]);
+    const second = await supervision({ ...filters, page: 2, pageSize: 1 });
+    assert.deepEqual([second.total, second.page, second.nextCursor, ids(second.items)], [2, 2, null, expected(historical)]);
+    const cursor = await supervision({ ...filters, limit: 1, after: first.nextCursor });
+    assert.deepEqual(cursor, { items: second.items, nextCursor: null });
+    assert.deepEqual(await supervision({ ...filters, after: String(historical), limit: 1 }), { items: [], nextCursor: null });
+    const statusPage = await supervision({ ...filters, status: 'draft', page: 1, pageSize: 1 });
+    assert.deepEqual([statusPage.total, statusPage.nextCursor, ids(statusPage.items)], [1, null, expected(historical)]);
+    for (const row of [...first.items, ...second.items]) assert.deepEqual(row, await detailRow(row.orderId));
+    assert.deepEqual(ids((await list({ metric: 'pending_dispatch', q: String(historical) }, operations)).items), expected(historical));
+
+    const changingDispatcher = fixtureId('65ac', '1');
+    const changingCustomer = fixtureId('65ac', '2');
+    const changingAccount = fixtureId('65ac', '3');
+    await legacyOrders.insertMany([
+      fixture(changingDispatcher, { recipientGameAccount: '筛选后更新派单昵称' }),
+      fixture(changingCustomer, { recipientGameAccount: '筛选后更新老板昵称' }),
+      fixture(changingAccount, { recipientGameAccount: '筛选后更新游戏号' }),
+    ]);
+    for (const [order, field, previous, current, status] of [
+      [changingDispatcher, 'dispatcherNickname', '派单昵称', '监管新昵称'],
+      [changingCustomer, 'customerName', '老板昵称', '监管新昵称', 'pending_dispatch'],
+      [changingAccount, 'recipientGameAccount', '筛选后更新游戏号', '监管新游戏号'],
+    ]) {
+      const query = { orderId: String(order), page: 1, pageSize: 1, ...(status ? { status } : {}) };
+      assert.deepEqual(await supervision({ ...query, [field]: previous }), { items: [], nextCursor: null, total: 0, page: 1 });
+      const currentPage = await supervision({ ...query, [field]: current });
+      assert.equal(currentPage.total, 1);
+      assert.equal(currentPage.items[0][field], current);
+    }
+  });
 });
 
 test('团费读取期间若发生结单，仪表盘重读待结单和团费余额', async () => {

@@ -368,6 +368,7 @@ ClubOrderSchema.index(
   { unique: true },
 );
 ClubOrderSchema.index({ clubId: 1, _id: -1 });
+ClubOrderSchema.index({ clubId: 1, source: 1, _id: -1 });
 const postedOrders = { partialFilterExpression: { closedAt: { $type: 'date' as const } } };
 ClubOrderSchema.index({ clubId: 1, closedAt: 1 }, postedOrders);
 ClubOrderSchema.index({ clubId: 1, 'settlementClose.postings.memberUserId': 1 }, postedOrders);
@@ -420,6 +421,9 @@ ClubOrderSchema.index(
   { partialFilterExpression: { dispatchStatus: 'pending_assignment', source: 'client_order' } },
 );
 ClubOrderSchema.index({ customerUserId: 1, customerLinkStatus: 1, _id: -1 });
+ClubOrderSchema.index({ clubId: 1, selectedCustomerUserId: 1, _id: -1 }, {
+  partialFilterExpression: { customerUserId: null, selectedCustomerUserId: { $type: 'string' } },
+});
 ClubOrderSchema.index({
   clubId: 1,
   'shares.userId': 1,

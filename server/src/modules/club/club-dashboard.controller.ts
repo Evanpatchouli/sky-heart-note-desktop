@@ -1,21 +1,17 @@
 import { Controller, Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import { dashboardOrderStatuses, type DashboardMetric, type DashboardOrderStatus } from '@sky-club/common';
+import type { DashboardMetric, DashboardOrderQuery } from '@sky-club/common';
 import { Transform } from 'class-transformer';
 import { IsIn, IsString, Length, ValidateIf } from 'class-validator';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClubDashboardService } from './club-dashboard.service';
-import { ClubOrderQuery } from './club-order.dto';
+import { ClubOrderSupervisionQuery } from './club-order-supervision.dto';
 
-export class ClubDashboardOrderQuery extends ClubOrderQuery {
+export class ClubDashboardOrderQuery extends ClubOrderSupervisionQuery implements DashboardOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['all', 'pending_dispatch', 'claimable', 'fulfilled', 'received', 'action_required', 'attention', 'ready_to_close'] satisfies DashboardMetric[])
   metric?: DashboardMetric;
-
-  @ValidateIf((_, value) => value !== undefined)
-  @IsIn(Object.keys(dashboardOrderStatuses))
-  status?: DashboardOrderStatus;
 
   @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)

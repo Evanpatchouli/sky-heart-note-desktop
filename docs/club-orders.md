@@ -557,15 +557,26 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 ### 管理端运营仪表盘
 
-管理端首页 `/#/dashboard` 显示本俱乐部送心运营数据，回到前台、手动刷新或页面可见时的 15 秒轮询会重新读取。指标、来源和待办链接进入 `/#/club/orders` 的同口径清单。来源进度按有效履约次数除以约定赠送次数，实际到账按颗独立汇总。待办预览显示最多六笔，全部待办可从订单监管翻页查看。待结单行可直接打开原单财务核对。
+管理端首页 `/#/dashboard` 显示本俱乐部送心运营数据，回到前台、手动刷新或页面可见时的 15 秒轮询会重新读取。点击指标或全部待办可打开该项统计明细。来源进度按有效履约次数除以约定赠送次数，实际到账按颗独立汇总。待办预览显示最多六笔，待结单行可直接打开原单财务核对。
 
 | 接口 | 口径 |
 | --- | --- |
 | `GET /api/admin/club/dashboard` | 订单部分统计已分配派单人的待派单笔数、可承接次数、有效履约次数、已知到账颗数和改价退款待办笔数。财务部分显示待结单笔数、对应净实收及已入账团费余额。 |
-| `GET /api/admin/club/dashboard/orders` | `q` 对订单号、老板、收心游戏号和派单人昵称或 ID 做不区分大小写的字面匹配，同时支持 `source`、`status` 和 `metric`。结果按订单 ID 倒序，每页 `limit` 最大 100，使用返回的 `nextCursor` 作为下一页的 `after`。 |
+| `GET /api/admin/club/dashboard/orders` | 仪表盘明细按 `metric` 选取构成该指标的订单，可用下表中的单项属性继续筛选。旧链接的跨字段关键词 `q` 在页面上单独标明，可清除。结果按订单 ID 倒序。 |
+| `GET /api/admin/club/supervision/orders` | 订单监管按同名记录属性取交集，先筛选再分页。使用 `page`、`pageSize` 时返回 `items` 和符合全部条件的 `total`。 |
 | `GET /api/admin/club/dashboard/orders/:id` | 有订单查看权限的管理员可核对身份、派发方式及对象、每位送心员承接份额、实际已送、有效履约、到账和原始报价版本。按次分段列出报价约定日量、派发执行窗口及定向待承接排期。团员排期按分段、执行日期汇总已承接的每日净份额，已改派的次数归入新的排期。历史按颗订单保留按颗份额及到账记录，未知到账单独列明。 |
 
-支持 `all`、`pending_dispatch`、`claimable`、`fulfilled`、`received`、`action_required`、`attention` 和 `ready_to_close`。`attention` 是待分配派单人、已分配但待派单和改价退款待办的并集。`status` 表示当前业务状态，取值由共享协议 `dashboardOrderStatuses` 定义。
+仪表盘的 `metric` 支持 `all`、`pending_dispatch`、`claimable`、`fulfilled`、`received`、`action_required`、`attention` 和 `ready_to_close`。其中 `pending_dispatch` 统计已指定派单人且可以派发的草稿和待派单。`attention` 是待分配派单人、待派发和改价退款待办的并集。
+
+监管页 `/#/club/orders` 中每笔订单只有一个当前状态。服务端用同一份派发、有效日报、改价退款和结单记录生成 `status`，表格标签和状态筛选均取该值。比如直接派单的草稿显示「草稿」，已指定派单人的客户端新单显示「待派单」。
+
+| 监管属性 | 匹配方式 |
+| --- | --- |
+| `orderId` | 完整订单 ID 或十六进制前缀 |
+| `source`、`status` | 按订单来源或当前状态的枚举值精确匹配 |
+| `recipientGameAccount` | 在收心游戏账号内按字面检索 |
+| `customerName`、`dispatcherNickname` | 分别对表格所示的老板称呼和派单人昵称做字面检索，兼容历史订单保留的老板称呼 |
+| `customerUserId`、`dispatcherUserId` | 分别精确匹配该角色的四位平台 ID |
 
 `CLUB_ORDERS_READ` 授权订单清单与详情，`CLUB_FINANCE_READ` 授权待结单清单和订单响应内的资金字段。累计实收包含原单实收、续段实收和改价实补。详情用登记记录和生效更正给出原报价、实收、应退、实退、净实收和变更依据。
 
