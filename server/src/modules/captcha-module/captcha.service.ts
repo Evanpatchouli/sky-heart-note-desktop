@@ -53,7 +53,12 @@ export default class CaptchaService {
         process.env.NODE_ENV === 'production' ||
         process.env.APP_ENV === 'production',
     });
-    return Buffer.from(data).toString('base64');
+    // svg-captcha emits glyph paths with a fill color and noise paths with a stroke color.
+    const image = data.replaceAll(
+      /<path fill="#[\da-f]{6}"/gi,
+      '<path fill="#243447" stroke="#243447" stroke-width="1" stroke-linejoin="round"',
+    );
+    return Buffer.from(image).toString('base64');
   }
 
   async verify(req: Request, app: WebApp, purpose: Purpose, text: string) {
