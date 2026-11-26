@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router";
 import { Alert, Button, Drawer, Empty, Flex, Grid, Input, Progress, Select, Spin, Table, Typography, type TableColumnsType } from "antd";
 import { dashboardOrderStatuses, type DashboardMetric, type DashboardOrderDetail, type DashboardOrderList, type DashboardOrderRow, type DashboardOrderStatus, type DashboardSource } from "@sky-club/common";
+import { ListPagination } from "@sky-club/common/pagination";
 import { getDashboardOrder, getDashboardOrders } from "@/api/club-dashboard.api";
 import type { AdminClubContext } from "../home";
 import { metricLabels, orderMoney, orderPerson, orderProgress, orderStatus, received, sourceLabels } from "./dashboard-shared";
 import OrderFacts from "./order-facts";
 import { ServiceOrders } from "@sky-club/common/service-orders";
 import { useLoginStore } from "@/auth/store";
+import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 export default function Orders() {
   const { club, loadFailed, reload } = useOutletContext<AdminClubContext>();
@@ -30,46 +32,33 @@ export default function Orders() {
 }
 
 function OrderList({ canReadOrders, canReadFinance }: { canReadOrders: boolean; canReadFinance: boolean }) {
-  const [params, setParams] = useSearchParams();
+  const { params, page, pageSize, update, changePage } = useListSearchParams("page", "pageSize", "after");
   const metricValue = params.get("metric") ?? "all";
   const metric = !canReadOrders ? "ready_to_close" : Object.hasOwn(metricLabels, metricValue) && (metricValue !== "ready_to_close" || canReadFinance) ? metricValue as DashboardMetric : "all";
   const sourceValue = params.get("source") ?? "";
   const source = Object.hasOwn(sourceLabels, sourceValue) ? sourceValue as DashboardSource : undefined;
   const statusValue = params.get("status") ?? "";
   const status = Object.hasOwn(dashboardOrderStatuses, statusValue) ? statusValue as DashboardOrderStatus : undefined;
-  const q = params.get("q")?.trim() || undefined;
-  const after = params.get("after") || undefined;
+  const q = params.get("q")?.trim().slice(0, 120) || undefined;
+  const cursor = params.get("after");
+  const after = cursor && /^[\da-f]{24}$/i.test(cursor) ? cursor : undefined;
   const order = canReadOrders ? params.get("order") || undefined : undefined;
   const [result, setResult] = useState<{ key: string; data?: DashboardOrderList; error?: string }>();
   const [revision, setRevision] = useState(0);
-  const [pageHistory, setPageHistory] = useState<Record<string, { after: string | undefined; page: number | undefined }>>({});
   const { md } = Grid.useBreakpoint();
-  const filterKey = JSON.stringify([metric, source, status, q]);
-  const queryKey = JSON.stringify([filterKey, after, revision]);
+  const queryKey = JSON.stringify([metric, source, status, q, page, pageSize, after, revision]);
   const data = result?.key === queryKey ? result.data : undefined;
   const error = result?.key === queryKey ? result.error : undefined;
+  const shownPage = data?.page ?? page;
   useEffect(() => {
     let active = true;
-    getDashboardOrders({ metric, source, status, q, after }).then(value => { if (active) setResult({ key: queryKey, data: value }); })
+    getDashboardOrders({ metric, source, status, q, page, pageSize, after }).then(value => { if (active) setResult({ key: queryKey, data: value }); })
       .catch(reason => { if (active) setResult({ key: queryKey, error: reason?.message || "订单加载失败" }); });
     return () => { active = false; };
-  }, [metric, source, status, q, after, queryKey]);
-  function update(values: Record<string, string | undefined>) {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(values)) {
-      if (value) next.set(key, value); else next.delete(key);
-    }
-    setParams(next);
-  }
+  }, [metric, source, status, q, page, pageSize, after, queryKey]);
+  usePageCorrection(shownPage, pageSize, data?.total, changePage);
   function filter(values: Record<string, string | undefined>) {
-    update({ ...values, after: undefined, order: undefined });
-  }
-  const previous = after ? pageHistory[`${filterKey}/${after}`] : undefined;
-  const page = !after ? 1 : previous?.page === undefined ? undefined : previous.page + 1;
-  function nextPage() {
-    if (!data?.nextCursor) return;
-    setPageHistory(history => ({ ...history, [`${filterKey}/${data.nextCursor}`]: { after, page } }));
-    update({ after: data.nextCursor });
+    update({ ...values, page: undefined, after: undefined, order: undefined });
   }
   const actionColumn: TableColumnsType<DashboardOrderRow>[number] = {
     title: "操作", key: "operation", width: 100, fixed: md ? "right" : undefined,
@@ -111,12 +100,7 @@ function OrderList({ canReadOrders, canReadFinance }: { canReadOrders: boolean; 
     {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>重试</Button>} /> : !data ? <Spin aria-label="加载订单清单" /> : <>
       <Table<DashboardOrderRow> size="small" rowKey="orderId" columns={columns} dataSource={data.items} pagination={false}
         scroll={md ? { x: canReadFinance ? 1178 : 1070 } : undefined} locale={{ emptyText: "暂无符合条件的订单" }} />
-      {after || data.nextCursor ? <Flex gap="small" wrap align="center">
-        {page ? <Typography.Text type="secondary">第 {page} 页</Typography.Text> : null}
-        <Button disabled={!after} onClick={() => update({ after: undefined })}>首页</Button>
-        <Button disabled={!previous} onClick={() => update({ after: previous?.after })}>上一页</Button>
-        <Button disabled={!data.nextCursor} onClick={nextPage}>下一页</Button>
-      </Flex> : null}
+      <ListPagination page={shownPage} pageSize={pageSize} total={data.total ?? 0} onChange={changePage} label="订单分页" />
     </>}
     <Drawer title="订单详情" open={!!order} onClose={() => update({ order: undefined })} size={md ? 680 : "100%"} destroyOnHidden>
       {order ? <OrderDetail key={order} id={order} /> : null}

@@ -3,11 +3,12 @@ import { InjectModel } from '@nestjs/mongoose';
 import { USER_ID_PATTERN, type PersonalClubBalance } from '@sky-club/common';
 import { isObjectIdOrHexString, Model, Types, type QueryFilter } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
+import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { isDuplicateKey } from '../user-module/user-id';
 import { AppNotificationService } from './app-notification.service';
 import { adjustmentBalance, adjustmentLedger } from './club-adjustment-ledger';
 import { ClubDirectoryService } from './club-directory.service';
-import type { DecideClubAdjustmentDto, PublishClubPenaltyDto, RecordCompensationRefundDto, RequestClubAdjustmentDto } from './club-financial-adjustment.dto';
+import type { ClubPenaltyQuery, DecideClubAdjustmentDto, PublishClubPenaltyDto, RecordCompensationRefundDto, RequestClubAdjustmentDto } from './club-financial-adjustment.dto';
 import { ClubFinancialAdjustment, type OrderAdjustmentCommand } from './club-financial-adjustment.schema';
 import { financialAdjustmentView, personalPenalty, type PostedOrderPenalties } from './club-gift-settlement-adjustments';
 import { ClubOrder } from './club-order.schema';
@@ -45,16 +46,19 @@ export class ClubFinancialAdjustmentService implements OnModuleInit {
     }
   }
 
-  async listPenalties(actor: SessionUser) {
+  async listPenalties(actor: SessionUser, query: ClubPenaltyQuery) {
     const club = await this.directory.getAdminClub(actor);
     const canPublish = club.canDecideAdjustments;
     if (!canPublish && !club.permissions.includes('CLUB_FINANCE_READ')) {
       throw new ForbiddenException('需要团长、副团长或财务核对权限');
     }
-    const [list, candidates] = await Promise.all([
-      this.list({ kind: 'member_penalty' }), canPublish ? this.candidates() : [],
+    const scope = { kind: 'member_penalty' as const, ...(query.status ? { status: query.status } : {}) };
+    const pagination = numberedPage(query);
+    const [list, candidates, total] = await Promise.all([
+      this.list(scope, pagination), canPublish ? this.candidates() : [],
+      pagination ? this.adjustments.countDocuments({ ...scope, clubId: CLUB_ID }).readConcern('majority').exec() : undefined,
     ]);
-    return { ...list, candidates, canPublish };
+    return { ...list, candidates, canPublish, ...(total === undefined ? {} : { total }) };
   }
 
   async publishPenalty(actor: SessionUser, { orderId, ...input }: PublishClubPenaltyDto) {
@@ -250,8 +254,10 @@ export class ClubFinancialAdjustmentService implements OnModuleInit {
     return this.adjustmentView(saved);
   }
 
-  private async list(scope: QueryFilter<ClubFinancialAdjustment>) {
-    const rows = await this.adjustments.find({ ...scope, clubId: CLUB_ID }).sort({ _id: -1 }).readConcern('majority').lean();
+  private async list(scope: QueryFilter<ClubFinancialAdjustment>, pagination?: { offset: number; size: number }) {
+    const query = this.adjustments.find({ ...scope, clubId: CLUB_ID }).sort({ _id: -1 }).readConcern('majority').lean();
+    if (pagination) query.skip(pagination.offset).limit(pagination.size);
+    const rows = await query;
     const users = new Set<string>();
     for (const row of rows) {
       for (const userId of [row.requestedByUserId, row.decidedByUserId, row.memberUserId, row.customerUserId]) {

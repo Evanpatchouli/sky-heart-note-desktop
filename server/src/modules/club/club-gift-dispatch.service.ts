@@ -8,6 +8,9 @@ import type {
 import { isObjectIdOrHexString, Model, QueryFilter, Types } from 'mongoose';
 import { ClubDirectoryService } from './club-directory.service';
 import { ClubDailyReportStore } from './club-daily-report.store';
+import { numberedPage } from '../../common/dto/numbered-page.dto';
+import { collectFilteredPage, listByPage } from './club-list-pagination';
+import type { ClubCursorPageQuery } from './club-order.dto';
 import { eligiblePromotionalFacts, giftDayFacts } from './club-gift-delivery';
 import {
   activeGiftSegments, awardGiftShare, buildGiftSegments, directedGiftDays, emptyGiftDispatch, giftClaimFields, giftDispatchFingerprint, giftOfferView,
@@ -237,38 +240,33 @@ export class ClubGiftDispatchService {
     throw concurrentChange();
   }
 
-  async list(clubId: string, userId: string, { after, filter = 'all' }: { after?: string; filter?: GiftClaimFilter }) {
+  async list(clubId: string, userId: string, options: ClubCursorPageQuery & { filter?: GiftClaimFilter }) {
     await this.directory.requireMember(clubId, userId);
-    const limit = 25;
+    const { filter = 'all', after } = options;
     const scope = filter === 'all' ? this.readScope(clubId, userId) : { ...claimable, clubId,
       ...(filter === 'public'
         ? { 'giftDispatch.segments.openToClaim': true }
         : { 'giftDispatch.segments.offers': { $elemMatch: { userId, accepted: false } } }),
     };
-    const query = this.orders.find({
-      ...scope, ...(after ? { _id: { $lt: new Types.ObjectId(after) } } : {}),
-    }).sort({ _id: -1 }).lean();
-
-    let orders: GiftClaimOrder[];
-    if (filter === 'public') {
-      // Public capacity depends on the segment schedule and pending offers.
-      // Calculate it with the same inventory rules used for a claim, before paging.
-      orders = [];
-      const cursor = query.cursor({ batchSize: limit + 1 });
-      try {
-        for await (const order of cursor) {
-          const view = readOrder(order, userId);
-          if (!view.segments.some(segment => segment.publicRemainingGiftTimes > 0)) continue;
-          orders.push(view);
-          if (orders.length > limit) break;
-        }
-      } finally {
-        await cursor.close();
-      }
-    } else {
-      orders = (await query.limit(limit + 1)).map(order => readOrder(order, userId));
+    if (filter !== 'public') {
+      const { rows, ...pagination } = await listByPage(this.orders, scope, options);
+      return { items: rows.map(order => readOrder(order, userId)), ...pagination };
     }
-    return { items: orders.slice(0, limit), nextCursor: orders.length > limit ? orders[limit - 1].id : null };
+
+    // Public capacity depends on the segment schedule and pending offers.
+    const page = collectFilteredPage<GiftClaimOrder>(options, 25, order => order.id);
+    const cursor = this.orders.find({
+      ...scope, ...(after && !numberedPage(options) ? { _id: { $lt: new Types.ObjectId(after) } } : {}),
+    }).sort({ _id: -1 }).lean().cursor();
+    try {
+      for await (const order of cursor) {
+        const view = readOrder(order, userId);
+        if (view.segments.some(segment => segment.publicRemainingGiftTimes > 0) && page.add(view)) break;
+      }
+    } finally {
+      await cursor.close();
+    }
+    return page.result();
   }
 
   async detail(clubId: string, userId: string, orderId: string) {

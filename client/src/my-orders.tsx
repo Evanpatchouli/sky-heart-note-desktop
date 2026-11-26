@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { deliveryPeriodPreferenceLabel, formatCentsAsYuan, isGiftOrderProgress, paymentStatusLabel, platformPromotionLabels, priceAdjustmentStateLabel,
   type PriceAdjustment, type PriceAdjustmentDecision } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { DEFAULT_PAGE_SIZE, ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import {
   clientRequest, clientOrdersPath, detailHref, dispatchLabel, orderDispatcher, sourceLabel, useClientRead, type Order,
 } from "./order-api";
@@ -15,33 +16,36 @@ import { orderCursor, orderListHref, orderSource, readClientContext, rememberCli
 import { OrderActivity } from "./order-activity";
 
 const periodLabel = { normal: "普通期", double: "双倍期" };
-type OrderPage = { items: Order[]; nextCursor: string | null };
+type OrderPage = { items: Order[]; page: number; total: number };
 const loadError = "暂时无法读取订单，请检查网络连接后重试。";
 
 export function MyOrders() {
   const { token, id } = useAuthSession();
   const cursor = orderCursor();
   const source = orderSource();
+  const params = new URLSearchParams(window.location.search);
+  const pageNumber = parsePage(params.get("page"));
+  const pageSize = parsePageSize(params.get("pageSize"));
   const [page, setPage] = useState<OrderPage | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams();
+    const query = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
     if (cursor) query.set("after", cursor);
     if (source) query.set("source", source);
-    const path = query.size ? `/client/orders?${query}` : "/client/orders";
-    clientRequest<OrderPage>(token, path, { signal: controller.signal })
+    clientRequest<OrderPage>(token, `/client/orders?${query}`, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setPage(data); })
       .catch(err => {
         if (controller.signal.aborted) return;
         setError(err instanceof RequestError ? err.message : loadError);
       });
     return () => controller.abort();
-  }, [cursor, source, attempt, token]);
+  }, [cursor, source, pageNumber, pageSize, attempt, token]);
 
-  const context = `orders:${source ?? "all"}:${cursor ?? "first"}`;
+  const position = pageNumber === 1 && pageSize === DEFAULT_PAGE_SIZE ? "first" : `${pageNumber}:${pageSize}`;
+  const context = `orders:${source ?? "all"}:${cursor ?? position}`;
   useClientScroll(id, context, !!page);
   const focusKey = `focus:${context}`;
   useLayoutEffect(() => {
@@ -64,7 +68,7 @@ export function MyOrders() {
       <h1>我的订单</h1>
       <button type="button" onClick={reload}>刷新</button>
     </div>
-    <label>订单来源 <select value={source ?? ""} onChange={event => window.location.assign(orderListHref(null, event.target.value))}>
+    <label>订单来源 <select value={source ?? ""} onChange={event => window.location.assign(orderListHref(null, event.target.value, 1, pageSize))}>
       <option value="">全部来源</option>
       <option value="direct_dispatch">直接派单</option>
       <option value="client_order">客户端下单</option>
@@ -77,10 +81,8 @@ export function MyOrders() {
         </section> : null}
       {page.items.length ? <div className="client-orders__list">{page.items.map(order => <OrderCard key={order.id} order={order} onOpen={() => rememberClientContext(id, focusKey, order.id)} />)}</div>
         : <p>暂无归属本账号的送心订单。</p>}
-      {cursor || page.nextCursor ? <nav className="client-orders__heading" aria-label="订单分页">
-        {cursor ? <a className="client-orders__action" href={orderListHref(null, source)}>回到第一页</a> : null}
-        {page.nextCursor ? <a className="client-orders__action" href={orderListHref(page.nextCursor, source)}>下一页</a> : null}
-      </nav> : null}
+      <ListPagination page={page.page} pageSize={pageSize} total={page.total} label="订单分页"
+        onChange={(nextPage, nextSize) => window.location.assign(orderListHref(null, source, nextPage, nextSize))} />
     </> : <p role="status">正在读取订单…</p>}
   </>;
 }

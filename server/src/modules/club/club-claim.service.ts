@@ -10,6 +10,7 @@ import { isObjectIdOrHexString, Model, QueryFilter, Types } from 'mongoose';
 import type { ClaimOrderDto } from './club-allocation.dto';
 import { SELF_CLAIM_PENDING } from './club-allocation';
 import { ClubDirectoryService } from './club-directory.service';
+import { listByPage } from './club-list-pagination';
 import type { ClaimBoardQuery } from './club-order.dto';
 import { activityQuantities } from './club-order-pricing';
 import { ClubOrder, type ClubOrderShare } from './club-order.schema';
@@ -80,9 +81,7 @@ export class ClubClaimService {
 
   async list(clubId: string, userId: string, query: ClaimBoardQuery) {
     await this.directory.requireMember(clubId, userId);
-    const limit = query.limit ?? 25;
-    const orders = await this.orders
-      .find({
+    const { rows, ...pagination } = await listByPage(this.orders, {
         ...this.scope(clubId, userId),
         dispatchWithdrawnAt: null,
         termination: null,
@@ -96,18 +95,10 @@ export class ClubClaimService {
           }),
         } : {}),
         ...(query.source ? { source: query.source } : {}),
-        ...(query.after
-          ? { _id: { $lt: new Types.ObjectId(query.after) } }
-          : {}),
-      })
-      .sort({ _id: -1 })
-      .limit(limit + 1)
-      .lean();
-    const nextCursor =
-      orders.length > limit ? orders[limit - 1]._id.toHexString() : null;
+      }, query);
     return {
-      items: orders.slice(0, limit).map((order) => claimView(order, userId)),
-      nextCursor,
+      items: rows.map(order => claimView(order, userId)),
+      ...pagination,
     };
   }
 

@@ -10,6 +10,7 @@ import type { SessionUser } from '../../auth/app-access';
 import { isDuplicateKey } from '../user-module/user-id';
 import { ClubCustomerService } from './club-customer.service';
 import { ClubDirectoryService } from './club-directory.service';
+import { listByPage } from './club-list-pagination';
 import { serviceLedgerEntries, serviceOrderAccounting, serviceOrderPostings } from './club-service-order-accounting';
 import type {
   AssignServiceOrderDto, CreateClientServiceOrderDto, CreateEmployeeServiceOrderDto, CreateServiceOrderDto,
@@ -32,9 +33,9 @@ const servicePrices = {
 type OrderAccess = { actor: SessionUser; canAssign?: boolean; finance?: boolean; financeScope?: boolean };
 type OrderChange = Partial<Pick<ClubServiceOrder, 'status' | 'dispatcherUserId' | 'receipt' | 'publishedAt' |
   'executorUserId' | 'claimedAt' | 'completedAt' | 'deliveries' | 'stop' | 'refunds' | 'close' | 'startedAt' | 'occupiedSlots'>>;
-const financeOrders: QueryFilter<ClubServiceOrder> = {
+export const financeServiceOrders = {
   $or: [{ 'receipt.occurredAt': { $type: 'date' } }, { 'close.closedAt': { $type: 'date' } }, { status: 'stopped' }],
-};
+} satisfies QueryFilter<ClubServiceOrder>;
 
 function hashInput(fields: readonly unknown[]) {
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -65,14 +66,14 @@ export class ClubServiceOrderService implements OnModuleInit {
     await this.orders.init();
   }
 
-  async list(actor: SessionUser, { businessType = 'daily_run', scope, after, limit = 25, source }: ServiceOrderQuery): Promise<ServiceOrderPage> {
+  async list(actor: SessionUser, query: ServiceOrderQuery): Promise<ServiceOrderPage> {
+    const { businessType = 'daily_run', scope, source } = query;
     const access = await this.readAccess(actor, scope);
-    const orders = await this.orders.find({
+    const { rows, ...pagination } = await listByPage(this.orders, {
       clubId: CLUB_ID, businessType, ...this.listScope(access, scope),
-      ...(source ? { source } : {}), ...(after ? { _id: { $lt: parseOrderId(after) } } : {}),
-    }).sort({ _id: -1 }).limit(limit + 1).readConcern('majority').lean();
-    const items = orders.slice(0, limit).map(order => this.view(order, access));
-    return { items, nextCursor: orders.length > limit ? items[limit - 1].id : null };
+      ...(source ? { source } : {}),
+    }, query, 25, 'majority');
+    return { items: rows.map(order => this.view(order, access)), ...pagination };
   }
 
   async detail(actor: SessionUser, id: string, { scope: requestedScope, businessType }: ServiceOrderQuery) {
@@ -80,7 +81,7 @@ export class ClubServiceOrderService implements OnModuleInit {
     const scope = actor.app === 'employee' ? {
       $or: [{ dispatcherUserId: actor.id }, { executorUserId: actor.id }, { status: 'published' },
         ...(access.canAssign ? [{ status: 'pending_assignment' }] : [])],
-    } : actor.app === 'client' ? { customerUserId: actor.id } : access.financeScope ? financeOrders : {};
+    } : actor.app === 'client' ? { customerUserId: actor.id } : access.financeScope ? financeServiceOrders : {};
     return this.view(await this.requireOrder({
       ...scope, _id: parseOrderId(id), clubId: CLUB_ID, ...(businessType ? { businessType } : {}),
     }), access);
@@ -319,7 +320,7 @@ export class ClubServiceOrderService implements OnModuleInit {
 
   private listScope({ actor, canAssign, financeScope }: OrderAccess, scope: ServiceOrderScope = 'dispatch'): QueryFilter<ClubServiceOrder> {
     if (actor.app === 'client') return { customerUserId: actor.id };
-    if (actor.app === 'admin') return financeScope ? financeOrders : {};
+    if (actor.app === 'admin') return financeScope ? financeServiceOrders : {};
     if (scope === 'board') return { status: 'published' };
     if (scope === 'mine') return { executorUserId: actor.id };
     const dispatch = { dispatcherUserId: actor.id };

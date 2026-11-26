@@ -22,10 +22,10 @@ import type { CloseGiftSettlementDto } from './club-settlement-close.dto';
 import { adjustmentPostings } from './club-adjustment-ledger';
 import { groupByOrder } from './club-finance-cash';
 
-export const giftSettlementOrders: QueryFilter<ClubOrder>[] = [
+export const giftSettlementOrders = [
   { dispatchStatus: 'published', 'dispatchPricing.priceUnit': 'gift_times' },
   { dispatchStatus: { $in: ['draft', 'pending'] }, 'receipt.quote.priceUnit': 'gift_times', 'giftTermination.id': { $exists: true } },
-];
+] satisfies QueryFilter<ClubOrder>[];
 
 @Injectable()
 export class ClubGiftSettlementService {
@@ -107,8 +107,12 @@ export class ClubGiftSettlementService {
 
   async row(clubId: string, id: Types.ObjectId): Promise<GiftSettlementRow> {
     const { order, calculation, finalCalculation } = await this.current({ $or: giftSettlementOrders, _id: id, clubId });
+    return { ...this.rowAmounts(calculation), finalCalculation, close: closeView(order.settlementClose) };
+  }
+
+  private rowAmounts(calculation: GiftSettlementCalculation) {
     const { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, cash, totals, actualReceivedHearts, knownReceivedHearts } = calculation;
-    return { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, finalCalculation, close: closeView(order.settlementClose), amounts: {
+    return { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, amounts: {
       receivedCents: cash ? cash.originalReceivedCents + cash.continuationReceivedCents + cash.supplementReceivedCents : null,
       netReceivedCents: cash?.netReceivedCents ?? null, clubNetCents: totals.clubNetCents, actualReceivedHearts, knownReceivedHearts,
     } };
@@ -147,6 +151,26 @@ export class ClubGiftSettlementService {
   }
 
   async readyBatch(clubId: string, orders: ClubOrder[]) {
+    const calculations = await this.calculateBatch(clubId, orders.filter(order => !order.pendingDailyReport && !order.pendingFinancialAdjustment));
+    return calculations.flatMap(calculation =>
+      calculation.status === 'ready_to_close' && calculation.cash?.netReceivedCents != null
+        ? [calculation.cash.netReceivedCents] : [],
+    );
+  }
+
+  async listRows(clubId: string, orders: ClubOrder[]) {
+    // An admitted report or adjustment can change the open order's settlement basis.
+    const updating = new Set(orders.filter(order => !order.closedAt &&
+      (order.pendingDailyReport || order.pendingFinancialAdjustment)).map(order => order._id.toHexString()));
+    const calculations = await this.calculateBatch(clubId, orders);
+    return new Map(calculations.map(calculation => {
+      const row = this.rowAmounts(calculation);
+      if (updating.has(row.orderId)) row.status = 'review_required';
+      return [row.orderId, row];
+    }));
+  }
+
+  private async calculateBatch(clubId: string, orders: ClubOrder[]) {
     if (!orders.length) return [];
     const orderIds = orders.map(order => order._id);
     const [facts, reports, adjustments] = await Promise.all([
@@ -157,16 +181,14 @@ export class ClubGiftSettlementService {
     const factsByOrder = groupByOrder(facts, fact => fact._id.orderId.toHexString());
     const reportsByOrder = groupByOrder(reports, report => report.orderId.toHexString());
     const adjustmentsByOrder = groupByOrder(adjustments, record => record.orderId?.toHexString());
-    return orders.flatMap(order => {
-      if (order.pendingDailyReport || order.pendingFinancialAdjustment) return [];
+    return orders.map(order => {
       const id = order._id.toHexString();
       const shares = new Set(order.giftDispatch?.segments.flatMap(segment => segment.shares.map(share => share.id)));
       const orderReports = (reportsByOrder.get(id) ?? []).filter(report => report.priceUnit === 'gift_times' ||
-        shares.has(report.shareId?.toHexString()) || report.lines?.some(line => line.shareId && shares.has(line.shareId.toHexString())));
+        report.priceUnit == null && (shares.has(report.shareId?.toHexString()) ||
+          report.lines?.some(line => line.shareId && shares.has(line.shareId.toHexString()))));
       const calculation = calculateGiftSettlement(order, factsByOrder.get(id) ?? [], orderReports, adjustmentsByOrder.get(id) ?? []);
-      if (calculation.status !== 'ready_to_close') return [];
-      const net = effectiveSettlementCash(order, calculation).cash?.netReceivedCents;
-      return net == null ? [] : [net];
+      return effectiveSettlementCash(order, calculation);
     });
   }
 

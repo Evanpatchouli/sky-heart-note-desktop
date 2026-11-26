@@ -65,6 +65,7 @@ import { ClubPriceAdjustmentService } from './club-price-adjustment.service';
 import { Club, ClubMember, ClubMemberSchema, ClubSchema } from './club.schema';
 import { ClubSettlementCalculation, ClubSettlementCalculationSchema, ClubSettlementEvidence, ClubSettlementEvidenceSchema } from './club-settlement.schema';
 import { ClubSettlementService } from './club-settlement.service';
+import { ClubSettlementListService } from './club-settlement-list.service';
 import { ClubGiftSettlementService } from './club-gift-settlement.service';
 import { ClubSettlementCorrectionController } from './club-settlement-correction.controller';
 import { ClubSettlementCorrectionService } from './club-settlement-correction.service';
@@ -170,6 +171,7 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ClubExecutionService,
     ClubGiftExecutionService,
     ClubSettlementService,
+    ClubSettlementListService,
     ClubGiftSettlementService,
     ClubSettlementEvidenceService,
   ],

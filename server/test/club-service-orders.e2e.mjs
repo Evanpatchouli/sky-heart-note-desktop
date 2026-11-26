@@ -380,5 +380,18 @@ test('代跑走独立订单入口，保留归属、逐日验收、退款和入�
     assert.notEqual(first.items[0].id, second.items[0].id);
     assert.ok(second.items.every(row => row.businessType === businessType && row.customerUserId === boss.id));
     assert.deepEqual(await list('client', otherBoss), { items: [], nextCursor: null });
+    const numbered = await list('client', boss, { page: '2', pageSize: '1' });
+    assert.equal(numbered.page, 2);
+    assert.ok(numbered.total >= 2);
+    assert.deepEqual(orderIds(numbered), orderIds(second));
+    assert.deepEqual(await list('client', otherBoss, { page: '1', pageSize: '1' }),
+      { items: [], nextCursor: null, page: 1, total: 0 });
+    const full = await list('client', boss, { limit: '100' });
+    for (const source of ['client_order', 'direct_dispatch']) {
+      const expected = full.items.filter(item => item.source === source);
+      const filtered = await list('client', boss, { source, page: '1', pageSize: '1' });
+      assert.equal(filtered.total, expected.length);
+      assert.deepEqual(filtered.items, expected.slice(0, 1));
+    }
   });
 });

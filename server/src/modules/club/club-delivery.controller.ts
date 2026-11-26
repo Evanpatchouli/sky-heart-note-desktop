@@ -18,6 +18,7 @@ import {
 } from './club-delivery.dto';
 import { ClubDeliveryService } from './club-delivery.service';
 import { ClubGiftDeliveryService } from './club-gift-delivery.service';
+import { ClubCursorPageQuery } from './club-order.dto';
 
 @AppAccess('employee')
 @UsePipes(
@@ -38,10 +39,10 @@ export class ClubDeliveryController {
   async history(
     @AuthUser() user: SessionUser,
     @Param('orderId') orderId: string,
-    @Query('after') after?: string,
+    @Query() query: ClubCursorPageQuery,
   ) {
     return Resp.success(
-      await this.delivery.history(CLUB_ID, user.id, orderId, after),
+      await this.delivery.history(CLUB_ID, user.id, orderId, query),
     );
   }
 

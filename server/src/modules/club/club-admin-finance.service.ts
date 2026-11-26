@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import type { ClubFinanceOverview, ClubLedgerAccount, ClubLedgerEntry, ClubLedgerPage } from '@sky-club/common';
 import type { Model } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
+import { numberedPage, type NumberedPageQuery } from '../../common/dto/numbered-page.dto';
 import { adjustmentPostings } from './club-adjustment-ledger';
 import { ClubDirectoryService } from './club-directory.service';
 import { ClubFinancialAdjustment } from './club-financial-adjustment.schema';
@@ -24,6 +25,34 @@ type LedgerPosition = Pick<ClubLedgerEntry, 'occurredAt' | 'eventId' | 'memberUs
 function compareLedger(a: LedgerPosition, b: LedgerPosition) {
   return b.occurredAt.localeCompare(a.occurredAt) || a.eventId.localeCompare(b.eventId) ||
     (a.memberUserId ?? '').localeCompare(b.memberUserId ?? '');
+}
+
+// Sources are streamed independently. Retain only the best entries through the
+// end of the requested window; the least recent entry is at the heap root.
+function addToLedgerWindow(rows: ClubLedgerEntry[], entry: ClubLedgerEntry, capacity: number) {
+  if (rows.length < capacity) {
+    let index = rows.length;
+    rows.push(entry);
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (compareLedger(rows[parent], entry) >= 0) break;
+      rows[index] = rows[parent];
+      index = parent;
+    }
+    rows[index] = entry;
+    return;
+  }
+  if (compareLedger(entry, rows[0]) >= 0) return;
+  let index = 0;
+  while (index * 2 + 1 < rows.length) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    const child = right < rows.length && compareLedger(rows[right], rows[left]) > 0 ? right : left;
+    if (compareLedger(rows[child], entry) <= 0) break;
+    rows[index] = rows[child];
+    index = child;
+  }
+  rows[index] = entry;
 }
 
 function ledgerCursor(after?: string): LedgerPosition | undefined {
@@ -76,28 +105,32 @@ export class ClubAdminFinanceService {
     throw new ConflictException('订单正在结单，请刷新财务概览');
   }
 
-  async ledger(actor: SessionUser, { account = 'all', memberUserId, limit = 25, after }: {
+  async ledger(actor: SessionUser, query: NumberedPageQuery & {
     account?: ClubLedgerAccount; memberUserId?: string; limit?: number; after?: string;
   }): Promise<ClubLedgerPage> {
+    const { account = 'all', memberUserId, limit = 25, after } = query;
     await this.directory.requireAdminPermission(CLUB_ID, actor, 'CLUB_FINANCE_READ');
     if (memberUserId && account !== 'member') throw new BadRequestException('请选择个人账户再按团员筛选');
-    const position = ledgerCursor(after);
-    const page: ClubLedgerEntry[] = [];
+    const pagination = numberedPage(query);
+    const position = pagination ? undefined : ledgerCursor(after);
+    const rows: ClubLedgerEntry[] = [];
+    const capacity = pagination ? pagination.offset + pagination.size : limit + 1;
     let balance = 0n;
+    let total = 0;
     for await (const entry of this.postings(account, memberUserId)) {
       if (account === 'club' || memberUserId) balance += BigInt(entry.amountCents);
       if (position && compareLedger(entry, position) <= 0) continue;
-      if (page.length > limit && compareLedger(entry, page.at(-1)!) >= 0) continue;
-      page.push(entry);
-      page.sort(compareLedger);
-      if (page.length > limit + 1) page.pop();
+      total++;
+      addToLedgerWindow(rows, entry, capacity);
     }
-    const items = page.slice(0, limit);
+    const offset = pagination?.offset ?? 0;
+    const size = pagination?.size ?? limit;
+    const items = offset < total ? rows.sort(compareLedger).slice(offset, offset + size) : [];
     const tail = items.at(-1);
-    const nextCursor = page.length > limit && tail ? Buffer.from(JSON.stringify([tail.occurredAt, tail.eventId, tail.memberUserId])).toString('base64url') : null;
+    const nextCursor = !pagination && total > limit && tail ? Buffer.from(JSON.stringify([tail.occurredAt, tail.eventId, tail.memberUserId])).toString('base64url') : null;
     const ids = [...new Set(items.flatMap(entry => entry.memberUserId ? [entry.memberUserId] : []))];
     return {
-      items, nextCursor, balanceCents: account === 'club' || memberUserId ? moneyNumber(balance) : null,
+      items, nextCursor, ...(pagination ? { total } : {}), balanceCents: account === 'club' || memberUserId ? moneyNumber(balance) : null,
       memberNames: Object.fromEntries(await this.directory.memberNicknames(ids)),
     };
   }

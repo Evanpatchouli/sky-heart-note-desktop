@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
-import { DecideClubAdjustmentDto, PublishClubPenaltyDto, RecordCompensationRefundDto, RequestClubAdjustmentDto } from './club-financial-adjustment.dto';
+import { ClubPenaltyQuery, DecideClubAdjustmentDto, PublishClubPenaltyDto, RecordCompensationRefundDto, RequestClubAdjustmentDto } from './club-financial-adjustment.dto';
 import { ClubFinancialAdjustmentService } from './club-financial-adjustment.service';
 
 const validation = new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
@@ -14,8 +14,8 @@ export class AdminClubFinancialAdjustmentController {
   constructor(private readonly adjustments: ClubFinancialAdjustmentService) {}
 
   @Get('penalties')
-  async penalties(@AuthUser() actor: SessionUser) {
-    return Resp.success(await this.adjustments.listPenalties(actor));
+  async penalties(@AuthUser() actor: SessionUser, @Query() query: ClubPenaltyQuery) {
+    return Resp.success(await this.adjustments.listPenalties(actor, query));
   }
 
   @Post('penalties')

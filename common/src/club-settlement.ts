@@ -1,5 +1,49 @@
 import type { DispatchPricing, OrderReceipt, PricingPeriod } from './club-pricing';
 import type { DispatchTermination, PriceAdjustment, PriceAdjustmentReviewRecord } from './club-fulfillment';
+import { giftSettlementStatusLabel } from './club-gift-settlement';
+import { serviceBusinessLabels } from './club-service-order';
+
+export const settlementBusinessLabels = { heart_delivery: '送心', ...serviceBusinessLabels } as const;
+export const settlementOrderStatusLabels = {
+  ...giftSettlementStatusLabel,
+  refund_pending: '退款待完成',
+  void: '未收款终止',
+  legacy_calculated: '曾生成',
+} as const;
+
+export type SettlementBusiness = keyof typeof settlementBusinessLabels;
+export type SettlementOrderStatus = keyof typeof settlementOrderStatusLabels;
+
+export interface SettlementOrderListQuery {
+  orderId?: string;
+  businessType?: SettlementBusiness;
+  closedFrom?: string;
+  closedThrough?: string;
+  status?: SettlementOrderStatus;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface SettlementOrderListItem {
+  orderId: string;
+  businessType: SettlementBusiness;
+  source: SettlementOrderRow['source'];
+  publishedAt: string | null;
+  closedAt: string | null;
+  status: SettlementOrderStatus;
+  agreedQuantity: number;
+  unit: 'hearts' | 'gift_times' | 'days' | 'slots';
+  actualQuantity: SettlementQuantity | null;
+  knownReceivedHearts?: SettlementQuantity | null;
+  receivedCents: number | null;
+  netReceivedCents: number | null;
+  clubNetCents: number | null;
+}
+
+export interface SettlementOrderListPage {
+  items: SettlementOrderListItem[];
+  total: number;
+}
 
 export const settlementIssueLabel = {
   missing_publication: '缺少派发时的计价快照',

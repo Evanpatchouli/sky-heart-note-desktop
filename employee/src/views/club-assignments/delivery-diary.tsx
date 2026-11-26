@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Flex, Progress, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { employeeRequest } from "#/service/request";
 import ClubDeliveryPeriods from "#/components/ClubDeliveryPeriods";
 import DeliveryReportForm, { periodLabels, type ReportDraft } from "./delivery-report-form";
 import { type AssignedOrder, type DeliveryProgress, type ReportLine, type ReportRecord, requestMessage, totalHearts } from "./types";
 
-type HistoryPage = { items: ReportRecord[]; nextCursor: string | null };
+type HistoryPage = { items: ReportRecord[]; total: number };
 type RequestBody = { requestId: string; lines: ReportLine[]; reason?: string };
 type Pending = RequestBody & (
   | { kind: "daily" | "supplement"; shareId: string; accountId: string; businessDate: string }
@@ -51,7 +52,8 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
   const storageKey = `sky-club.delivery-report.v1:${userId}:${route}`;
   const historyRoute = `${route}/daily-reports`;
   const [page, setPage] = useState<HistoryPage>();
-  const [after, setAfter] = useState<string>();
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [historyError, setHistoryError] = useState("");
   const [draft, setDraft] = useState<ReportDraft>();
   const [pending, setPending] = useState(() => readPending(storageKey));
@@ -61,7 +63,7 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
 
   useEffect(() => {
     const controller = new AbortController();
-    const path = after ? `${historyRoute}?after=${encodeURIComponent(after)}` : historyRoute;
+    const path = `${historyRoute}?${new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) })}`;
     employeeRequest<HistoryPage>(path, "GET", undefined, controller.signal).then(value => {
       if (controller.signal.aborted) return;
       setPage(value);
@@ -70,7 +72,7 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
       if (!controller.signal.aborted) setHistoryError(requestMessage(error));
     });
     return () => controller.abort();
-  }, [after, historyRoute, refresh]);
+  }, [pageNumber, pageSize, historyRoute, refresh]);
 
   useEffect(() => () => inFlight.current?.abort(), []);
 
@@ -96,7 +98,7 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
       if (!result?.id || result.userId !== userId || result.kind !== kind) throw new Error("未收到有效日报回执");
       setPending(undefined);
       persistPending(storageKey);
-      setAfter(undefined);
+      setPageNumber(1);
       setFeedback({ type: "success", title: kind === "daily" ? `日报已登记，实测到账 ${result.receivedHearts} 颗` : `${historyLabels[kind]}已提交，待核对` });
       onSaved();
     } catch (error) {
@@ -174,10 +176,8 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
             {record.version === record.latestVersion ? <Button disabled={formDisabled} onClick={() => setDraft({ kind: "correction", record })}>申请更正</Button> : null}
           </li>)}
         </ul> : <Typography.Text type="secondary">暂无日报</Typography.Text>}
-        {after || page.nextCursor ? <Flex gap="small" wrap>
-          {after ? <Button onClick={() => { setPage(undefined); setAfter(undefined); }}>返回最新</Button> : null}
-          {page.nextCursor ? <Button onClick={() => { setPage(undefined); setAfter(page.nextCursor ?? undefined); }}>查看更早日报</Button> : null}
-        </Flex> : null}
+        <ListPagination page={pageNumber} pageSize={pageSize} total={page.total} label="履约日报分页"
+          onChange={(page, size) => { setPage(undefined); setPageNumber(page); setPageSize(size); }} />
       </> : historyError ? null : <Spin aria-label="加载日报历史" />}
     </Flex>
     {draft ? <DeliveryReportForm draft={draft} accounts={accountOptions} segments={segments} recipient={order.recipientGameAccount}

@@ -17,7 +17,7 @@ import {
   type DeliveryPeriodShift,
   type PricingPeriod,
 } from '@sky-club/common';
-import { ClubOrderQuery } from './club-order.dto';
+import { ClubCursorPageQuery, ClubOrderQuery } from './club-order.dto';
 
 export class AgreementDeadlineDto {
   @Matches(BUSINESS_DATE_PATTERN)
@@ -64,10 +64,11 @@ export class FulfillmentExceptionsQuery extends ClubOrderQuery {
   through: string;
 }
 
-export class FulfillmentReportsQuery extends FulfillmentQuery {
+export class FulfillmentReportsQuery extends ClubCursorPageQuery {
   @ValidateIf((_, value) => value !== undefined)
-  @IsMongoId()
-  after?: string;
+  @Matches(BUSINESS_DATE_PATTERN)
+  @IsISO8601({ strict: true })
+  through?: string;
 }
 
 export class DeliveryPeriodShiftDto implements DeliveryPeriodShift {

@@ -3,6 +3,7 @@ import { Alert, Button, Card, Empty, Flex, Form, Input, Select, Spin, Tag, Typog
 import dayjs from "dayjs";
 import { useSearchParams } from "react-router";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import {
   commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, formatCentsAsYuan, parseYuanAsCents, paymentStatusLabel, quoteHeartCounts,
   type CommissionReview, type CommissionRule, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type OrderPricing,
@@ -62,7 +63,7 @@ type Preparation = {
   allocation?: DispatchAllocation;
 };
 type ReceiptResult = { receipt: OrderReceipt; paymentStatus: PaymentStatus };
-type Page = { items: Order[]; nextCursor: string | null };
+type Page = { items: Order[]; page: number; total: number };
 
 const statuses = { draft: "直接派单草稿", pending: "待派发", published: "已派发" };
 const giftChangeStatuses = {
@@ -81,7 +82,7 @@ export default function ClubDispatch() {
   const clientOrders = useClientOrderNotices(true);
   const { id, token } = useAuthSession();
   const [params] = useSearchParams();
-  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter")]);
+  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter"), params.get("page"), params.get("pageSize")]);
   const [readyContext, setReadyContext] = useState<string>();
   const scroll = useWorkspaceScroll(context, readyContext === context);
   const [club, setClub] = useState<EmployeeClub | null>();
@@ -136,13 +137,15 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     return value && orderIdPattern.test(value) ? value : undefined;
   };
   const after = readId("after");
+  const pageNumber = parsePage(params.get("page"));
+  const pageSize = parsePageSize(params.get("pageSize"));
   const selectedId = readId("orderId");
   const filter = params.get("filter") === "pending" || params.get("filter") === "change" ? params.get("filter")! : "all";
   const rawDate = params.get("through");
   const through = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
   const [loadedPage, setPage] = useState<Page>();
   const [loadedPageKey, setLoadedPageKey] = useState<string>();
-  const pageKey = `${filter}:${after ?? ""}`;
+  const pageKey = `${filter}:${after ?? ""}:${pageNumber}:${pageSize}`;
   const page = loadedPageKey === pageKey ? loadedPage : undefined;
   const [exceptionOrder, setExceptionOrder] = useState<Order>();
   const [fulfillmentRevision, setFulfillmentRevision] = useState(0);
@@ -173,7 +176,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    const query = new URLSearchParams({ responsibility: "dispatcher" });
+    const query = new URLSearchParams({ responsibility: "dispatcher", page: String(pageNumber), pageSize: String(pageSize) });
     if (after) query.set("after", after);
     if (filter !== "all") query.set("dispatchFilter", filter);
     employeeRequest<Page>(`${route}?${query}`, "GET", undefined, controller.signal).then(data => {
@@ -182,9 +185,9 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
       if (!controller.signal.aborted) setError(requestError(err));
     });
     return () => controller.abort();
-  }, [route, after, filter, pageKey, attempt]);
+  }, [route, after, filter, pageKey, pageNumber, pageSize, attempt]);
 
-  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string }) {
+  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string; page?: string; pageSize?: string }) {
     setParams(previous => {
       const next = new URLSearchParams(previous);
       for (const [name, value] of Object.entries(changes)) {
@@ -199,10 +202,10 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     setContext({ orderId: id });
   }
 
-  function goTo(cursor?: string) {
+  function goTo(page: number, pageSize: number) {
     setPage(undefined);
     setExceptionOrder(undefined);
-    setContext({ after: cursor, orderId: undefined });
+    setContext({ after: undefined, orderId: undefined, page: String(page), pageSize: String(pageSize) });
   }
 
   function setThrough(date?: string) {
@@ -228,7 +231,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
 
   return <>
     {canAssign ? <PendingAssignment onAssigned={id => {
-      setContext({ orderId: id, after: undefined });
+      setContext({ orderId: id, after: undefined, page: undefined });
       setAttempt(value => value + 1);
     }} /> : null}
     <FulfillmentQueue route={route} through={through} revision={fulfillmentRevision} onOpen={openException}
@@ -237,7 +240,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
       <Flex gap="small" wrap role="group" aria-label="筛选派发记录" style={{ marginBottom: 12 }}>
         {[["all", "全部"], ["pending", "待派发"], ["change", "改价"]].map(([value, label]) =>
           <Button key={value} type={filter === value ? "primary" : "default"} aria-pressed={filter === value}
-            onClick={() => { setExceptionOrder(undefined); setContext({ filter: value === "all" ? undefined : value, after: undefined, orderId: undefined }); }}>
+            onClick={() => { setExceptionOrder(undefined); setContext({ filter: value === "all" ? undefined : value, after: undefined, orderId: undefined, page: undefined }); }}>
             {label}
           </Button>)}
       </Flex>
@@ -254,10 +257,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
           options={page.items.map(value => ({ value: value.id, label: `${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : value.giftPriceAdjustmentState ? giftChangeStatuses[value.giftPriceAdjustmentState] : value.priceAdjustmentState === "awaiting_customer" ? "待老板答复" : value.priceAdjustmentState === "awaiting_supplement" ? "待登记补款" : value.hasPriceReview ? "有改价核对记录" : statuses[value.dispatchStatus]}` }))} />
           : <Empty description="本页没有你负责派发的订单" />
         : <Spin aria-label="加载订单" />}
-      {page?.nextCursor || after ? <Flex gap="small" style={{ marginTop: 8 }}>
-        <Button disabled={!page || !after} onClick={() => goTo()}>返回首页</Button>
-        <Button disabled={!page?.nextCursor} onClick={() => goTo(page?.nextCursor ?? undefined)}>下一页</Button>
-      </Flex> : null}
+      {page ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total} onChange={goTo} label="派发订单分页" /> : null}
     </Card>
     {order && (!error || exceptionOrder) ? <>
       {order.source === "direct_dispatch" && order.customerLinkStatus ? <Typography.Text>
@@ -301,7 +301,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     {creating ? <NewDirectDraft onClose={() => setCreating(false)} onCreated={id => {
       setCreating(false);
       setExceptionOrder(undefined);
-      setContext({ orderId: id, after: undefined });
+      setContext({ orderId: id, after: undefined, page: undefined });
       setAttempt(value => value + 1);
     }} /> : null}
   </>;

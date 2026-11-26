@@ -6,6 +6,8 @@ import { dailyReportView } from './club-daily-report-view';
 import { DailyReport } from './club-delivery.schema';
 import { giftDayFacts } from './club-gift-delivery';
 import { couponCanBeReturned } from './club-gift-termination';
+import { listByPage } from './club-list-pagination';
+import type { ClubCursorPageQuery } from './club-order.dto';
 import { ClubOrder } from './club-order.schema';
 
 const durable = { writeConcern: { w: 'majority', j: true } } as const;
@@ -41,20 +43,10 @@ export class ClubDailyReportStore implements OnModuleInit {
   async history(
     order: ClubOrder,
     userId: string,
-    after?: string,
+    query: ClubCursorPageQuery,
   ) {
     await this.flushPendingReport(order);
-    const pageSize = 25;
-    const page = await this.reports
-      .find({
-        orderId: order._id,
-        userId,
-        ...(after ? { _id: { $lt: reportObjectId(after) } } : {}),
-      })
-      .sort({ _id: -1 })
-      .limit(pageSize + 1)
-      .lean();
-    const current = page.slice(0, pageSize);
+    const { rows: current, ...pagination } = await listByPage(this.reports, { orderId: order._id, userId }, query);
     const keys = current.flatMap((item) =>
       item.version > 1
         ? [{ originalId: item.originalId, version: item.version - 1 }]
@@ -98,8 +90,7 @@ export class ClubDailyReportStore implements OnModuleInit {
         ),
         latestVersion: latest.get(report.originalId.toHexString()),
       })),
-      nextCursor:
-        page.length > pageSize ? current.at(-1)!._id.toHexString() : null,
+      ...pagination,
     };
   }
 

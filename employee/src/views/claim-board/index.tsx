@@ -3,6 +3,7 @@ import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Spin, Tag, 
 import dayjs from "dayjs";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
+import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import Header from "#/components/Header";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
 import { employeeRequest } from "#/service/request";
@@ -27,7 +28,7 @@ type Claimable = {
   claimBlockReason?: string;
   stoppedAt?: string;
 };
-type Page = { items: Claimable[]; nextCursor: string | null };
+type Page = { items: Claimable[]; page: number; total: number };
 type ClaimReceipt = ClaimSelection & { id: string; userId: string };
 type Detail = { attempt: number; order: Claimable } | { attempt: number; error: string; unavailable: boolean };
 const noticeMessages = {
@@ -94,19 +95,23 @@ function BoardPage({ noticeId }: { noticeId: string | null }) {
   const filter: BoardFilter = rawFilter === "public" || rawFilter === "directed" ? rawFilter : "all";
   const rawAfter = params.get("after") ?? (!params.has("filter") ? saved?.get("after") : null);
   const after = rawAfter && /^[0-9a-f]{24}$/i.test(rawAfter) ? rawAfter : undefined;
+  const pageNumber = parsePage(params.get("page") ?? (!params.has("filter") ? saved?.get("page") ?? null : null));
+  const pageSize = parsePageSize(params.get("pageSize") ?? (!params.has("filter") ? saved?.get("pageSize") ?? null : null));
 
   useEffect(() => {
     if (!club || noticeId !== null) return;
-    const queue = new URLSearchParams({ filter });
+    const queue = new URLSearchParams({ filter, page: String(pageNumber), pageSize: String(pageSize) });
     if (after) queue.set("after", after);
     try { sessionStorage.setItem(queueKey(userId), queue.toString()); } catch { /* Optional UI context. */ }
     const canonical = new URLSearchParams(params);
     canonical.delete("clubId");
     canonical.set("filter", filter);
+    canonical.set("page", String(pageNumber));
+    canonical.set("pageSize", String(pageSize));
     if (after) canonical.set("after", after);
     else canonical.delete("after");
     if (canonical.toString() !== params.toString()) setParams(canonical, { replace: true, state });
-  }, [club, noticeId, filter, after, userId, params, setParams, state]);
+  }, [club, noticeId, filter, after, pageNumber, pageSize, userId, params, setParams, state]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,9 +146,9 @@ function BoardPage({ noticeId }: { noticeId: string | null }) {
     return () => controller.abort();
   }, [noticeId, noticeAttempt, token, emit]);
 
-  function queueParams(filters = filter, cursor = after) {
-    const next = new URLSearchParams({ filter: filters });
-    if (cursor) next.set("after", cursor);
+  function queueParams(filters: BoardFilter, page: number, size: number, anchor?: string) {
+    const next = new URLSearchParams({ filter: filters, page: String(page), pageSize: String(size) });
+    if (anchor) next.set("after", anchor);
     return next;
   }
 
@@ -173,21 +178,21 @@ function BoardPage({ noticeId }: { noticeId: string | null }) {
 
   return <ClubBoard key={userId} userId={userId} selectedId={selectedId}
     noticeId={notice ? noticeId ?? undefined : undefined} initialOrder={notice?.order} pickDefault={noticeId === null}
-    heading={heading} filter={filter} after={after}
-    onFilter={nextFilter => setParams(queueParams(nextFilter, ""))}
-    onPage={cursor => setParams(queueParams(filter, cursor ?? ""))}
+    heading={heading} filter={filter} after={after} pageNumber={pageNumber} pageSize={pageSize}
+    onFilter={nextFilter => setParams(queueParams(nextFilter, 1, pageSize))}
+    onPage={(page, size) => setParams(queueParams(filter, page, size))}
     onSelect={orderId => {
-      const next = queueParams();
+      const next = queueParams(filter, pageNumber, pageSize, after);
       next.set("orderId", orderId);
       setParams(next, { state: { fromClaimQueue: true } });
     }}
     onBack={() => {
       if (state?.fromClaimQueue) { void navigate(-1); return; }
-      setParams(queueParams(), { replace: true });
+      setParams(queueParams(filter, pageNumber, pageSize, after), { replace: true });
     }} />;
 }
 
-function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, heading, filter, after, onFilter, onPage, onSelect, onBack }: {
+function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, heading, filter, after, pageNumber, pageSize, onFilter, onPage, onSelect, onBack }: {
   userId: string;
   selectedId?: string;
   noticeId?: string;
@@ -197,7 +202,9 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   filter: BoardFilter;
   after?: string;
   onFilter: (filter: BoardFilter) => void;
-  onPage: (cursor?: string) => void;
+  pageNumber: number;
+  pageSize: number;
+  onPage: (page: number, pageSize: number) => void;
   onSelect: (id: string) => void;
   onBack: () => void;
 }) {
@@ -210,9 +217,9 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   const [detailReady, setDetailReady] = useState<string>();
   const openedFrom = useRef<string>(undefined);
   const back = useRef<HTMLButtonElement>(null);
-  const resultKey = `${filter}:${after ?? ""}`;
+  const resultKey = `${filter}:${after ?? ""}:${pageNumber}:${pageSize}`;
   const page = result?.key === resultKey ? result.page : undefined;
-  const scroll = useWorkspaceScroll(`${userId}:claim-board:${selectedId ? `${selectedId}:${noticeId ?? ""}` : `${filter}:${after ?? ""}`}`,
+  const scroll = useWorkspaceScroll(`${userId}:claim-board:${selectedId ? `${selectedId}:${noticeId ?? ""}` : resultKey}`,
     selectedId ? detailReady === selectedId : !!page);
   const openOrder = page?.items.find(order => !order.claimBlockReason && (order.publicRemainingHearts > 0 || order.directedPendingHearts > 0));
   const orderId = selectedId ?? (pickDefault ? openOrder?.id ?? page?.items[0]?.id : undefined);
@@ -230,7 +237,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    const query = new URLSearchParams();
+    const query = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
     if (after) query.set("after", after);
     if (filter !== "all") query.set("claimKind", filter);
     const path = query.size ? `${route}?${query}` : route;
@@ -242,7 +249,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
         setError(message(err));
       });
     return () => controller.abort();
-  }, [route, after, filter, resultKey, attempt]);
+  }, [route, after, filter, pageNumber, pageSize, resultKey, attempt]);
 
   function selectOrder(id: string) {
     openedFrom.current = id;
@@ -258,10 +265,6 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
       openedFrom.current = undefined;
     }
   }, [selectedId, page, scroll.ref]);
-
-  function goTo(cursor?: string) {
-    onPage(cursor);
-  }
 
   return <main className="club-claim-page" {...scroll}>
     {heading}
@@ -304,10 +307,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
           </button>
         </li>)}
       </ul> : <Empty description="暂无可查看的已发布派单" /> : !error ? <Spin aria-label="加载已发布派单" /> : null}
-      {after || page?.nextCursor ? <Flex gap="small" wrap>
-        {after ? <Button onClick={() => goTo()}>返回首页</Button> : null}
-        {page?.nextCursor ? <Button onClick={() => goTo(page.nextCursor ?? undefined)}>下一页</Button> : null}
-      </Flex> : null}
+      {page ? <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="已发布派单分页" /> : null}
     </Card>
     {orderId ? <div className="club-claim-detail">
       <Button ref={back} className="club-claim-back" onClick={onBack}>返回接单列表</Button>

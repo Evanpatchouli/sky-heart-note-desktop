@@ -81,6 +81,13 @@ test('罚款与额外补偿使用各自的凭据和入账时点', { timeout: 900
   const rejected = await submit('member_penalty', 800, '申请驳回的罚款', member.id);
   const compensation = await submit('customer_compensation', 500, '额外售后补偿');
   assert.equal(compensation.customerUserId, customer.id);
+  const pendingPage = await admin(finance, '/penalties?status=pending&page=2&pageSize=1');
+  assert.equal(pendingPage.total, 2);
+  assert.equal(pendingPage.records[0].id, penalty.id);
+  assert.equal(pendingPage.canPublish, false);
+  const approvedPage = await admin(administrator, '/penalties?status=approved&page=1&pageSize=1');
+  assert.equal(approvedPage.total, 1);
+  assert.equal(approvedPage.records[0].id, issued.id);
   assert.equal((await balance(member)).balanceCents, 0);
   assert.equal((await clubBalance()).balanceCents, 200);
   await employee(member, adjustments, undefined, 'GET', 404);

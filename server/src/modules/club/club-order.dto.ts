@@ -15,11 +15,15 @@ import {
   COMMISSION_BASES,
   DELIVERY_PERIOD_PREFERENCES,
   USER_ID_PATTERN,
+  personalAssignmentSortKeys,
+  personalAssignmentStatuses,
   serviceBusinessLabels,
   type CommissionBasis,
   type DeliveryPeriodPreference,
   type ServiceBusinessType,
+  type PersonalAssignmentSortKey,
 } from '@sky-club/common';
+import { NumberedPageQuery } from '../../common/dto/numbered-page.dto';
 import { ORDER_SOURCES, type OrderSource } from './club-order.schema';
 
 export class OrderRequestDto {
@@ -107,11 +111,7 @@ export class CreateClientOrderDto extends CreateOrderDto {
 
 }
 
-export class ClubOrderQuery {
-  @ValidateIf((_, value) => value !== undefined)
-  @IsIn(ORDER_SOURCES)
-  source?: OrderSource;
-
+export class ClubCursorPageQuery extends NumberedPageQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsMongoId()
   after?: string;
@@ -122,6 +122,12 @@ export class ClubOrderQuery {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class ClubOrderQuery extends ClubCursorPageQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(ORDER_SOURCES)
+  source?: OrderSource;
 }
 
 export class DispatchPricingQuery extends ClubOrderQuery {
@@ -147,6 +153,22 @@ export class MemberOrderQuery extends ClubOrderQuery {
   business: MemberOrderBusiness;
 }
 
+export class ClubMemberListQuery extends NumberedPageQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(1, 120)
+  q?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['marked', 'unmarked'])
+  dispatcher?: 'marked' | 'unmarked';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['id', 'dispatcher-asc', 'dispatcher-desc', 'executor-asc', 'executor-desc'])
+  sort?: 'id' | 'dispatcher-asc' | 'dispatcher-desc' | 'executor-asc' | 'executor-desc';
+}
+
 export class EmployeeClubOrderQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['dispatcher', 'executor'])
@@ -155,6 +177,27 @@ export class EmployeeClubOrderQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['pending', 'change'])
   dispatchFilter?: 'pending' | 'change';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['overview', 'list', 'table'])
+  assignmentView?: 'overview' | 'list' | 'table';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @Length(0, 120)
+  assignmentSearch?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(Object.keys(personalAssignmentStatuses))
+  assignmentStatus?: keyof typeof personalAssignmentStatuses;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(personalAssignmentSortKeys)
+  assignmentSort?: PersonalAssignmentSortKey;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['asc', 'desc'])
+  assignmentDirection?: 'asc' | 'desc';
 }
 
 export class ClaimBoardQuery extends ClubOrderQuery {

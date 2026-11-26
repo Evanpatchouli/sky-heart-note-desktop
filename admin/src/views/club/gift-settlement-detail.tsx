@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Alert, Button, Collapse, Descriptions, Flex, Modal, Table, Tag, Typography } from "antd";
+import { Alert, Button, Collapse, Descriptions, Flex, Modal, Tag, Typography } from "antd";
+import { FilterableTable } from "@/components/FilterableTable";
 import {
   clubPenaltyPostingLabel, clubSettlementPostingLabel, formatCentsAsYuan, giftSettlementIssueLabel, giftSettlementStatusLabel, settlementCashMovementLabel,
   type AdminGiftSettlement, type GiftSettlementAmounts, type GiftSettlementProgress,
@@ -97,7 +98,9 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
     </Flex> : null}
     {data.postings?.length ? <section aria-label="结单原始分录">
       <Typography.Title level={5}>结单原始分录</Typography.Title>
-      <Table rowKey={entry => `${entry.eventId}:${entry.memberUserId ?? "club"}`} size="small" pagination={false} dataSource={data.postings} columns={[
+      <FilterableTable rowKey={entry => `${entry.eventId}:${entry.memberUserId ?? "club"}`} size="small" dataSource={data.postings}
+        listLabel="分录明细" filterLabel="搜索账户、科目或流水号"
+        searchText={entry => [entry.memberUserId ? name(entry.memberUserId) : "团费", postingLabel(entry), entry.eventId].join(" ")} columns={[
         { title: "账户及科目", render: (_, entry) => <Flex vertical style={{ overflowWrap: "anywhere" }}>
           <Typography.Text strong>{entry.memberUserId ? name(entry.memberUserId) : "团费"} · {postingLabel(entry)}</Typography.Text>
           <Typography.Text type="secondary">{entry.reason} · {datetime(entry.occurredAt)}</Typography.Text>
@@ -141,7 +144,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         const value = cash[key as keyof typeof cash];
         return value === undefined ? [] : [{ key, label, children: money(value) }];
       })} /> : null}
-    <Table rowKey="key" size="small" pagination={false}
+    <FilterableTable rowKey="key" size="small" listLabel="分配明细" filterLabel="搜索分配项目" searchText={row => row.label}
       dataSource={[
         ...distribution,
         ...(data.totals.customerCompensationCents !== undefined ? [
@@ -164,7 +167,8 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         { key: "reward", label: "实绩送心报酬", children: money(segment.totals.rewardCents) },
       ]} />,
     }))} />
-    <Table rowKey="userId" size="small" pagination={{ pageSize: 10 }} dataSource={data.members} expandable={{
+    <FilterableTable rowKey="userId" size="small" listLabel="送心员报酬" filterLabel="搜索送心员昵称或 ID"
+      searchText={member => name(member.userId)} dataSource={data.members} expandable={{
       expandedRowRender: member => member.segments.map(segment => <div key={segment.segmentIndex}>
         <Typography.Text strong>第 {segment.segmentIndex + 1} 段 · {segment.deliveredGiftTimes}/{segment.agreedGiftTimes} 次 · {actualHearts(segment)}</Typography.Text>
         <div>原价 {money(segment.grossCents)} · 派抽 {money(segment.dispatchFeeCents)} · 团抽 {money(segment.clubFeeCents)} · 实绩报酬 {money(segment.rewardCents)}</div>
@@ -218,7 +222,9 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         </section>)}</Flex>,
       }] : []),
       { key: "reports", label: `日报依据（${data.reports.length} 个版本）`, children:
-        <Table rowKey="id" size="small" dataSource={data.reports} pagination={{ pageSize: 10 }} expandable={{
+        <FilterableTable rowKey="id" size="small" dataSource={data.reports} listLabel="日报依据"
+          filterLabel="搜索业务日、送心员或日报编号"
+          searchText={report => [report.businessDate, name(report.userId), report.id].join(" ")} expandable={{
           expandedRowRender: report => <Flex vertical>
             {report.reason ? <Typography.Text>{report.reason}</Typography.Text> : null}
             {report.lines.map((line, index) => <span key={index}>{periods[line.period]} · {line.giftTimes} 次 · {line.receivedHearts == null ? "到账未知" : `到账 ${line.receivedHearts} 颗`}</span>)}

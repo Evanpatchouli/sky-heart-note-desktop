@@ -51,6 +51,9 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   });
   assert.deepEqual(empty.finance, { readyOrders: 0, readyNetCents: 0, clubBalanceCents: 0, ready: [] });
   assert.deepEqual(await list(), { items: [], nextCursor: null });
+  assert.deepEqual(await list({ page: 2, pageSize: 10 }), { items: [], nextCursor: null, total: 0, page: 2 });
+  await list({ page: 0, pageSize: 10 }, administrator, 400);
+  await list({ page: 1, pageSize: 101 }, administrator, 400);
   assert.deepEqual(await get('admin', finance, '/admin/club/balance'), { balanceCents: 0, entries: [] });
   assert.deepEqual(await dashboard(operations), { operations: empty.operations });
   assert.deepEqual(await dashboard(finance), { finance: empty.finance });
@@ -420,6 +423,40 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const searchMs = performance.now() - searchStartedAt;
   assert.deepEqual(paginatedIds.sort(), sampledIds.sort());
   t.diagnostic(`500 笔订单、500 条日报的仪表盘 ${dashboardMs.toFixed()} ms，组合搜索遍历 ${paginatedIds.length} 笔共 ${searchMs.toFixed()} ms`);
+
+  const search = { q: '批量核验汇总', source: 'direct_dispatch' };
+  const lastSearchPage = await list({ ...search, page: 13, pageSize: 20 }, operations);
+  const expectedSearch = sampledOrders.filter(order => order.source === search.source).map(order => order._id.toHexString()).toSorted().reverse();
+  assert.equal(lastSearchPage.total, expectedSearch.length);
+  assert.deepEqual(lastSearchPage.items.map(row => row.orderId), expectedSearch.slice(240));
+  const derived = await list({ ...search, metric: 'attention', status: 'pending_dispatch', page: 6, pageSize: 20 }, operations);
+  assert.equal(derived.total, sampledIds.length);
+  assert.deepEqual(derived.items.map(row => row.orderId), sampledIds.toReversed().slice(100, 120));
+  assert.doesNotMatch(JSON.stringify(derived.items), /"[^"]*Cents":/);
+  const beyond = await list({ ...search, page: 14, pageSize: 20 }, operations);
+  assert.equal(beyond.total, expectedSearch.length);
+  assert.deepEqual(beyond.items, []);
+
+  const memberPath = '/admin/club/members';
+  const memberRecords = (query, actor = administrator, status) => get('admin', actor,
+    `${memberPath}/${dispatcher.id}/orders?${new URLSearchParams({ business: 'heart_delivery', responsibility: 'dispatcher', source: 'direct_dispatch', ...query })}`, status);
+  await memberRecords({ page: 1 }, operations, 403);
+  await seedClub('grant', administrator.id, 'CLUB_MEMBERS_MANAGE');
+  const memberQuery = new URLSearchParams({ q: '.+检索', dispatcher: 'marked', sort: 'dispatcher-desc', page: 1, pageSize: 10 });
+  const memberPage = await get('admin', administrator, `${memberPath}?${memberQuery}`);
+  assert.equal(memberPage.total, 1);
+  assert.equal(memberPage.items[0].userId, dispatcher.id);
+  const [memberFirst, memberSecond] = await Promise.all([memberRecords({ limit: 10 }), memberRecords({ page: 2, pageSize: 10 })]);
+  assert.ok(memberSecond.total >= expectedSearch.length);
+  assert.deepEqual(memberSecond.items, (await memberRecords({ limit: 10, after: memberFirst.nextCursor })).items);
+  assert.ok(memberSecond.items.every(item => item.source === 'direct_dispatch'));
+
+  const snapshot = query => get('admin', administrator, `/admin/club/dispatch-pricing?${new URLSearchParams({ source: 'direct_dispatch', basis: 'gift_times', version: 1, ...query })}`);
+  const snapshotFirst = await snapshot({ limit: 10 });
+  const snapshotSecond = await snapshot({ page: 2, pageSize: 10 });
+  assert.ok(snapshotSecond.total >= 125);
+  assert.deepEqual(snapshotSecond.items, (await snapshot({ limit: 10, after: snapshotFirst.nextCursor })).items);
+  assert.ok(snapshotSecond.items.every(item => item.source === 'direct_dispatch' && item.basis === 'gift_times' && item.version === 1));
 
   const scheduled = await write('employee', dispatcher, employeeOrders, {
     ...requested('核对团员每日排期', 10), existingCustomerUserId: customer.id,

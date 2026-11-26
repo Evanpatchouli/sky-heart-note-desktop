@@ -213,7 +213,7 @@ export class EmployeeClubOrderController {
     @Query() query: FulfillmentReportsQuery,
   ) {
     return Resp.success(
-      await this.orders.getDispatchPeriodReports(CLUB_ID, user.id, orderId, query.through, query.after),
+      await this.orders.getDispatchPeriodReports(CLUB_ID, user.id, orderId, query),
     );
   }
 

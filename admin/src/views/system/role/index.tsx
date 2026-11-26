@@ -1,31 +1,21 @@
 import { useEffect, useState } from "react";
 import * as RoleAPI from "@/api/role.api";
-import type {
-  AsyncReturnType,
-  NonNull,
-  PaginatedResult,
-} from "@sky-club/common";
-import { Pagination, Table, Tag } from "antd";
+import type { PaginatedResult } from "@sky-club/common";
+import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "@sky-club/common/pagination";
+import { Alert, Button, Input, Table, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import USpan from "@/components/unimportant/uspan";
 import { ifFalsy } from "@/utils/value";
 import Flex from "@/components/Flex";
-import { BaseTableView } from "@/components/layouts/BaseTableView";
 import { useTitle } from "@evanpatchouli/react-hooks-kit";
 
-type Role = NonNull<
-  AsyncReturnType<typeof RoleAPI.queryRolePage>["data"]
->["list"][number];
+type Role = RoleAPI.Role;
 
 export default function RoleView() {
   useTitle("角色管理 - WebApp");
-  const [rolePage, setRolePage] = useState<PaginatedResult<Role>>({
-    list: [] as any,
-    page: 1,
-    size: 10,
-    total: 0,
-    totalPages: 1,
-  });
+  const [query, setQuery] = useState({ page: 1, size: DEFAULT_PAGE_SIZE, q: "" });
+  const [result, setResult] = useState<{ query: typeof query; data?: PaginatedResult<Role>; error?: string }>();
+  const current = result?.query === query ? result : undefined;
 
   const columns: ColumnsType<Role> = [
     {
@@ -65,37 +55,34 @@ export default function RoleView() {
   ];
 
   useEffect(() => {
-    RoleAPI.queryRolePage({
-      page: 1,
-      size: 10,
-    }).then((resp) => {
-      setRolePage(resp.getData() || rolePage);
-    });
-  }, []);
+    let active = true;
+    RoleAPI.queryRolePage(query).then(resp => {
+      if (!active) return;
+      const data = resp.getData();
+      if (!data) throw new Error(resp.getMessage());
+      const end = lastPage(data.total, query.size);
+      if (query.page > end) setQuery({ ...query, page: end });
+      else setResult({ query, data });
+    }).catch(() => { if (active) setResult({ query, error: "角色加载失败" }); });
+    return () => { active = false; };
+  }, [query]);
 
-  const tableY = BaseTableView.useTableHeight(); // 设置表格高度
   return (
-    <BaseTableView>
+    <div>
+      <Input.Search aria-label="搜索角色名称或编码" placeholder="角色名称或编码" maxLength={80} allowClear
+        enterButton="查询" style={{ maxWidth: 320, marginBottom: 12 }}
+        onSearch={q => setQuery({ ...query, q: q.trim(), page: 1 })} />
+      {current?.error && <Alert type="error" title={current.error} action={<Button onClick={() => setQuery({ ...query })}>重试</Button>} />}
       <Table
-        dataSource={rolePage.list}
+        dataSource={current?.data?.list ?? []}
+        loading={!current}
         rowKey={"id"}
         columns={columns}
         pagination={false}
-        scroll={{ y: tableY }}
+        scroll={{ x: 700 }}
       />
-      <Pagination
-        pageSize={rolePage.size}
-        total={rolePage.total}
-        current={rolePage.page}
-        onChange={(page) => {
-          RoleAPI.queryRolePage({
-            page,
-            size: rolePage.size,
-          }).then((resp) => {
-            setRolePage(resp.getData() || rolePage);
-          });
-        }}
-      />
-    </BaseTableView>
+      <ListPagination label="角色分页" pageSize={query.size} page={query.page} total={current?.data?.total ?? 0} disabled={!current}
+        onChange={(page, size) => setQuery({ ...query, page, size })} />
+    </div>
   );
 }

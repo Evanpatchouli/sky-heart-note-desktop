@@ -10,6 +10,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { Model, Types } from 'mongoose';
 import { ClubDailyReportStore, reportObjectId as objectId } from './club-daily-report.store';
 import { ClubDirectoryService } from './club-directory.service';
+import type { FulfillmentReportsQuery } from './club-fulfillment.dto';
+import { listByPage } from './club-list-pagination';
 import type {
   CreateDailyReportDto,
   CreateReportCorrectionDto,
@@ -156,19 +158,16 @@ export class ClubDeliveryService {
     ]).exec();
   }
 
-  async dispatchPeriodReports(order: ClubOrder, through?: string, after?: string) {
+  async dispatchPeriodReports(order: ClubOrder, query: FulfillmentReportsQuery) {
     await this.flushPendingReport(order);
-    const pageSize = 25;
-    const reports = await this.reports.find({
+    const { rows, ...pagination } = await listByPage(this.reports, {
       orderId: order._id,
       shareId: { $in: order.shares.map(({ _id }) => _id) },
-      ...(through ? { businessDate: { $lte: through } } : {}),
-      ...(after ? { _id: { $lt: objectId(after) } } : {}),
-    }).sort({ _id: -1 }).limit(pageSize + 1).lean();
-    const page = reports.slice(0, pageSize);
+      ...(query.through ? { businessDate: { $lte: query.through } } : {}),
+    }, query);
     return {
-      items: page.map((report) => dailyReportView(report)),
-      nextCursor: reports.length > pageSize ? page.at(-1)!._id.toHexString() : null,
+      items: rows.map(report => dailyReportView(report)),
+      ...pagination,
     };
   }
 

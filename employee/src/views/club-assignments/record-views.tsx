@@ -1,9 +1,10 @@
 import { ArrowDownOutlined, ArrowUpOutlined, CalendarOutlined, RightOutlined } from "@ant-design/icons";
+import type { PersonalAssignmentSortKey } from "@sky-club/common";
 import { useWorkspaceScroll } from "../workspace-scroll";
 import { type AssignmentRow, assignmentStatus, assignmentStatuses, isGiftAssignment, ownGiftHearts, personLabel, scheduleLabel, totalHearts } from "./types";
 
 export type OpenOrder = (id: string) => void;
-export type SortKey = "name" | "hearts" | "observed" | "endDate";
+type SortKey = PersonalAssignmentSortKey;
 export type TableSort = { key: SortKey; descending: boolean };
 
 export function StatusLabel({ order }: { order: AssignmentRow }) {
@@ -57,32 +58,10 @@ const columns: { key: SortKey; label: string }[] = [
   { key: "observed", label: "实际到账" }, { key: "endDate", label: "本人排期" },
 ];
 
-function compareRows(first: AssignmentRow, second: AssignmentRow, key: SortKey) {
-  switch (key) {
-    case "name": return first.recipientGameAccount.localeCompare(second.recipientGameAccount, "zh-CN");
-    case "hearts": {
-      if (isGiftAssignment(first)) return isGiftAssignment(second) ? first.giftProgress.acceptedGiftTimes - second.giftProgress.acceptedGiftTimes : -1;
-      return isGiftAssignment(second) ? 1 : totalHearts(first) - totalHearts(second);
-    }
-    case "observed": {
-      const delivered = (row: AssignmentRow) => BigInt(isGiftAssignment(row) ? row.giftProgress.knownReceivedHearts : row.delivery?.myObservedHearts ?? 0);
-      const a = delivered(first), b = delivered(second);
-      return a > b ? 1 : a < b ? -1 : 0;
-    }
-    case "endDate": return (first.personalSchedule.endDate ?? "").localeCompare(second.personalSchedule.endDate ?? "");
-  }
-}
-
 export function AssignmentTable({ orders, sort, onSort, onOpen, scrollKey }: {
   orders: AssignmentRow[]; sort: TableSort; onSort: (sort: TableSort) => void; onOpen: OpenOrder; scrollKey: string;
 }) {
   const scroll = useWorkspaceScroll<HTMLDivElement>(scrollKey, true, "scrollLeft");
-  const sorted = [...orders].sort((first, second) => {
-    if (sort.key === "endDate" && !!first.personalSchedule.endDate !== !!second.personalSchedule.endDate) {
-      return first.personalSchedule.endDate ? -1 : 1;
-    }
-    return (sort.descending ? -1 : 1) * compareRows(first, second, sort.key);
-  });
   const header = ({ key, label }: (typeof columns)[number]) => <th key={key} scope="col" aria-sort={sort.key === key
     ? sort.descending ? "descending" : "ascending" : undefined}>
     <button type="button" onClick={() => onSort({ key, descending: sort.key === key ? !sort.descending : false })}>
@@ -92,7 +71,7 @@ export function AssignmentTable({ orders, sort, onSort, onOpen, scrollKey }: {
   return <div className="assignment-overflow" role="region" aria-label="承接属性表" tabIndex={0} {...scroll}>
     <table className="assignment-table">
       <thead><tr>{header(columns[0])}<th scope="col">状态</th><th scope="col">派单人</th><th scope="col">老板</th>{columns.slice(1).map(header)}<th scope="col">本人余量</th></tr></thead>
-      <tbody>{sorted.map(order => <tr key={order.id}>
+      <tbody>{orders.map(order => <tr key={order.id}>
         <th scope="row"><button type="button" data-assignment={order.id} onClick={() => onOpen(order.id)}><AssignmentTitle order={order} /></button></th>
         <td><StatusLabel order={order} /></td>
         <td>{personLabel(order.dispatcher)}</td>

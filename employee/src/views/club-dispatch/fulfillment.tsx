@@ -4,6 +4,7 @@ import {
   type AgreedReportDay, type DispatchFulfillment, type GiftDispatchSupervision, type ShareFulfillment,
 } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
+import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { employeeRequest } from "#/service/request";
 import ClubDeliveryPeriods, { actualPeriodLabels } from "#/components/ClubDeliveryPeriods";
 import type { ReportRecord } from "../club-assignments/types";
@@ -14,7 +15,7 @@ import { GiftSupervisionFacts } from "./gift-supervision";
 
 type ExceptionPage = {
   items: { order: Order; fulfillment: (DispatchFulfillment & { priceUnit?: "received_hearts" }) | GiftDispatchSupervision }[];
-  nextCursor: string | null;
+  total: number;
 };
 
 function errorMessage(error: unknown) {
@@ -46,8 +47,10 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
 }) {
   const dateInput = useId();
   const [date, setDate] = useState(through ?? "");
-  const [after, setAfter] = useState<string>();
-  const path = through ? `${route}/fulfillment-exceptions?${new URLSearchParams({ through, ...(after ? { after } : {}) })}` : undefined;
+  const [position, setPosition] = useState<{ through?: string; page: number }>({ through, page: 1 });
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const pageNumber = position.through === through ? position.page : 1;
+  const path = through ? `${route}/fulfillment-exceptions?${new URLSearchParams({ through, page: String(pageNumber), pageSize: String(pageSize) })}` : undefined;
   const result = useFulfillmentRead<ExceptionPage>(path, revision);
 
   return <Card size="small" title="履约异常队列">
@@ -55,7 +58,7 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
       <Typography.Text type="secondary">选择已结束的业务日，查看本人负责的订单中逾期份额、未报日期和待核对申请。</Typography.Text>
       <form onSubmit={event => {
         event.preventDefault();
-        setAfter(undefined);
+        setPosition({ through: date, page: 1 });
         onCheck(date);
       }}>
         <Flex wrap align="end" gap="small">
@@ -64,7 +67,7 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
             <Input id={dateInput} type="date" required value={date} onChange={event => setDate(event.target.value)} style={{ minHeight: 44 }} />
           </Flex>
           <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>核对履约</Button>
-          {through ? <Button onClick={() => { setDate(""); setAfter(undefined); onCheck(); }} style={{ minHeight: 44 }}>查看当前累计</Button> : null}
+          {through ? <Button onClick={() => { setDate(""); setPosition({ page: 1 }); onCheck(); }} style={{ minHeight: 44 }}>查看当前累计</Button> : null}
         </Flex>
       </form>
       {through ? <Typography.Text>核对至 {through}（含当日）</Typography.Text> : null}
@@ -87,10 +90,8 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
             </>}
           </li>)}
         </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本期未发现履约异常" />}
-        {after || result.data.nextCursor ? <Flex wrap gap="small">
-          <Button disabled={!after} onClick={() => setAfter(undefined)} style={{ minHeight: 44 }}>返回首批</Button>
-          <Button disabled={!result.data.nextCursor} onClick={() => setAfter(result.data?.nextCursor ?? undefined)} style={{ minHeight: 44 }}>下一批异常</Button>
-        </Flex> : null}
+        <ListPagination page={pageNumber} pageSize={pageSize} total={result.data.total} label="履约异常分页"
+          onChange={(page, size) => { setPosition({ through, page }); setPageSize(size); }} />
       </> : null}
     </Flex>
   </Card>;
@@ -146,7 +147,7 @@ export function OrderFulfillment({ route, order, through, revision, onRefresh, o
                 ...(progress.priceAdjustment?.state === "continuing" ? [progress.priceAdjustment.shift.targetUnitPriceCents] : []),
               ]
           } />
-          <FulfillmentEvidence key={through ?? "current"} route={route} through={through} revision={revision} onRefresh={onRefresh} />
+          <FulfillmentEvidence key={`${route}:${through ?? "current"}`} route={route} through={through} revision={revision} onRefresh={onRefresh} />
           <DeliveryPrice route={route} breakdown={progress.deliveryReview} comparison={progress.deliveryReview.comparison}
             adjustment={progress.priceAdjustment} history={progress.priceAdjustmentHistory}
             reviews={progress.priceAdjustmentReviews}
@@ -168,10 +169,11 @@ function FulfillmentEvidence({ route, through, revision, onRefresh }: {
   onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [after, setAfter] = useState<string>();
-  const query = new URLSearchParams({ ...(through ? { through } : {}), ...(after ? { after } : {}) });
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const query = new URLSearchParams({ ...(through ? { through } : {}), page: String(pageNumber), pageSize: String(pageSize) });
   const path = open ? `${route}/fulfillment/reports?${query}` : undefined;
-  const result = useFulfillmentRead<{ items: ReportRecord[]; nextCursor: string | null }>(path, revision);
+  const result = useFulfillmentRead<{ items: ReportRecord[]; total: number }>(path, revision);
   const page = result?.data;
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>查看分期日报依据</summary>
@@ -195,10 +197,8 @@ function FulfillmentEvidence({ route, through, revision, onRefresh }: {
         </div>
       </li>)}
     </ul> : page ? <Typography.Text type="secondary">暂无日报记录。</Typography.Text> : null}
-    {page && (after || page.nextCursor) ? <Flex wrap gap="small">
-      <Button disabled={!after} onClick={() => setAfter(undefined)} style={{ minHeight: 44 }}>返回首批日报</Button>
-      <Button disabled={!page.nextCursor} onClick={() => setAfter(page.nextCursor ?? undefined)} style={{ minHeight: 44 }}>下一批日报</Button>
-    </Flex> : null}
+    {page ? <ListPagination page={pageNumber} pageSize={pageSize} total={page.total} label="分期日报分页"
+      onChange={(page, size) => { setPageNumber(page); setPageSize(size); }} /> : null}
   </details>;
 }
 

@@ -111,6 +111,19 @@ test('本人按次承接和排期独立于其他团员及派单约定', { timeou
   assert.deepEqual(listed.personalSchedule, winner);
   assert.deepEqual(listed.giftProgress, initial.giftProgress);
   assert.equal(listed.segments, undefined);
+  const table = `${club}/orders?responsibility=executor&assignmentView=table&assignmentSort=observed&assignmentDirection=desc&page=1&pageSize=10`;
+  const matched = await call(first, `${table}&assignmentSearch=${encodeURIComponent('测试订单')}&assignmentStatus=active`);
+  assert.equal(matched.total, 1);
+  assert.equal(matched.summary.allOrders, 1);
+  assert.equal(matched.summary.delivered, '1');
+  assert.deepEqual(matched.items.map(({ id, customer, personalSchedule }) => ({ id, customer, personalSchedule })),
+    [{ id: order.id, customer: null, personalSchedule: winner }]);
+  const byPrivateCustomer = await call(first, `${table}&assignmentSearch=${buyer.id}`);
+  assert.deepEqual(byPrivateCustomer.items, []);
+  assert.equal(byPrivateCustomer.total, 0);
+  assert.equal((await call(dispatcher, table)).summary.allOrders, 0);
+  const overview = await call(first, `${club}/orders?responsibility=executor&assignmentView=overview`);
+  assert.deepEqual(overview.items, matched.items);
 
   const cleared = await save(first, { startDate: null, endDate: null, expectedRevision: 1 });
   assert.deepEqual(cleared, { startDate: null, endDate: null, revision: 2 });
@@ -132,7 +145,39 @@ test('本人按次承接和排期独立于其他团员及派单约定', { timeou
   assert.equal((await list(second)).items.length, 0);
   await save(second, { ...range, expectedRevision: 1 }, 404);
 
+  const another = await api('client', '/client/orders', {
+    method: 'POST', token: buyer.token, status: 201, body: {
+      requestId: randomUUID(), recipientGameAccount: '另一笔承接', requestedGiftTimes: 30, dispatcherUserId: dispatcher.id,
+    },
+  });
+  const anotherRoute = `${club}/orders/${another.id}`;
+  const { quote: anotherQuote } = await call(dispatcher, `${anotherRoute}/pricing`, 'PATCH', {
+    expectedRevision: 0, ruleVersion: 1, dispatchFeeCents: 5,
+    giftSegments: [{ period: 'double', paidGiftTimes: 30, dailyGiftTimes: 3, unitPriceCents: 50 }],
+  });
+  await call(dispatcher, `${anotherRoute}/receipts`, 'POST', {
+    requestId: randomUUID(), pricingRevision: anotherQuote.revision, receivedAmountCents: anotherQuote.totalAmountCents,
+    receivedAt: '2026-11-24T11:40:00Z',
+  }, 201);
+  await call(dispatcher, `${anotherRoute}/publish`, 'POST', {
+    requestId: randomUUID(), pricingRevision: anotherQuote.revision, ruleVersion: 1, commissionReviewRevision: 0,
+    giftDispatchSegments: [{ segmentIndex: 0, ...window, openToClaim: true, directed: [] }],
+  }, 201);
+  await call(first, `${club}/gift-claims/${another.id}`, 'POST', {
+    requestId: randomUUID(), segmentIndex: 0, kind: 'public', dailyGiftTimes: 1,
+  }, 201);
+  const sorted = `${club}/orders?responsibility=executor&assignmentView=table&assignmentSort=observed&assignmentDirection=desc&pageSize=1`;
+  const firstPage = await call(first, `${sorted}&page=1`);
+  const secondPage = await call(first, `${sorted}&page=2`);
+  assert.deepEqual(firstPage.items.map(({ id }) => id), [order.id]);
+  assert.deepEqual(secondPage.items.map(({ id }) => id), [another.id]);
+  assert.equal(firstPage.total, 2);
+  assert.equal(secondPage.total, 2);
+  assert.deepEqual((await call(first, `${sorted}&page=1&assignmentSearch=${another.id}`)).items.map(({ id }) => id), [another.id]);
+  assert.equal((await call(second, sorted)).total, 0);
+
   await seedClub('member', first.id, 'inactive', 'member');
+  await call(first, table, 'GET', undefined, 403);
   await read(first, 403);
   await save(first, { ...range, expectedRevision: 2 }, 403);
 });

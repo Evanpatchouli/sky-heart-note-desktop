@@ -3,13 +3,20 @@ import { authRequest, getAppToken, invalidateSession, RequestError } from "../we
 import { dailyRunUnitPriceCents, companionshipUnitPriceCents, companionshipSlotMinutes, serviceBusinessLabels, type ServiceBusinessType, type ServiceOrderPage, type ServiceOrderScope, type ServiceOrderView } from "../src/club-service-order";
 import { formatCentsAsYuan, parseYuanAsCents } from "../src/club-pricing";
 import { servicePostingLabel } from "../src/club-financial-adjustments";
+import { ListPagination, parsePage, parsePageSize } from "../pagination";
 import "./service-orders.css";
 
 type App = "client" | "employee" | "admin";
 type Props = { app: App; userId: string; token: string; business?: ServiceBusinessType; scope?: ServiceOrderScope; orderId?: string | null; onOpen: (id?: string) => void; create?: boolean; onWrite?: () => void };
 type Payload = Record<string, string | number> & { requestId: string };
 const labels: Record<string, string> = { pending_assignment: "待分配派单人", pending_dispatch: "待收款派发", published: "待承接", claimed: "履约中", completed: "已完成", stopped: "已终止" };
+type Source = ServiceOrderView["source"];
+const sourceLabels: Record<Source, string> = { client_order: "客户端下单", direct_dispatch: "直接派单" };
 const money = (cents: number) => `${cents < 0 ? "−" : ""}¥${formatCentsAsYuan(Math.abs(cents))}`;
+
+function readSource(value: string | null): Source | undefined {
+  return value === "client_order" || value === "direct_dispatch" ? value : undefined;
+}
 
 function readPending(key: string): Payload | null {
   try {
@@ -61,20 +68,28 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const pageKey = `sky-service-page:${app}:${userId}:${scope ?? "all"}${suffix(business)}`;
-  const [after, setAfter] = useState<string | undefined>(() => {
-    try { return sessionStorage.getItem(pageKey) || undefined; } catch { return undefined; }
+  const [position, setPosition] = useState(() => {
+    let stored = "";
+    try { stored = sessionStorage.getItem(pageKey) ?? ""; } catch { /* Optional navigation context. */ }
+    const saved = new URLSearchParams(stored);
+    return { page: parsePage(saved.get("page")), pageSize: parsePageSize(saved.get("pageSize")),
+      after: /^[a-f0-9]{24}$/i.test(stored) ? stored : saved.get("after") ?? undefined, source: readSource(saved.get("source")) };
   });
+  const { page: pageNumber, pageSize, after, source } = position;
   const path = `/${app}/club/service-orders`;
   const refresh = () => setRevision(value => value + 1);
   useEffect(() => {
-    try { if (after) sessionStorage.setItem(pageKey, after); else sessionStorage.removeItem(pageKey); } catch { /* 页面仍可使用。 */ }
-  }, [after, pageKey]);
+    const saved = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize), ...(after ? { after } : {}) });
+    if (source) saved.set("source", source);
+    try { sessionStorage.setItem(pageKey, saved.toString()); } catch { /* 页面仍可使用。 */ }
+  }, [after, pageKey, pageNumber, pageSize, source]);
   useEffect(() => {
     if (create) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ businessType: business, limit: "20" });
+    const query = new URLSearchParams({ businessType: business, page: String(pageNumber), pageSize: String(pageSize) });
     if (scope) query.set("scope", scope);
     if (after) query.set("after", after);
+    if (source) query.set("source", source);
     const detailQuery = new URLSearchParams({ businessType: business });
     if (scope === "finance") detailQuery.set("scope", "finance");
     const url = orderId ? `${path}/${encodeURIComponent(orderId)}?${detailQuery}` : `${path}?${query}`;
@@ -82,7 +97,12 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
       .then(value => { if (!controller.signal.aborted) { if (orderId) setDetail(value as ServiceOrderView); else setPage(value as ServiceOrderPage); setError(""); } })
       .catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
-  }, [app, token, scope, orderId, after, revision, create, path, business]);
+  }, [app, token, scope, orderId, after, pageNumber, pageSize, revision, create, path, business, source]);
+  function changeList(page: number, pageSize: number, source?: Source) {
+    setPage(undefined);
+    setError("");
+    setPosition({ page, pageSize, source, after: undefined });
+  }
   const props = { app, userId, token, business, path, onSaved: (row: ServiceOrderView) => { refresh(); onOpen(row.id); onWrite?.(); } };
   const name = serviceBusinessLabels[business];
   return <section className="service-orders">
@@ -91,18 +111,28 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
       <h2>{name}订单详情</h2>
       {error ? <p role="alert">{error} <button type="button" onClick={refresh}>重试</button></p> : !detail || detail.id !== orderId ? <p role="status">正在读取订单…</p> : <OrderDetail key={`${userId}:${detail.id}`} {...props} row={detail} refresh={refresh} onAssigned={() => { setNotice("分配已保存"); refresh(); onOpen(); }} />}
     </> : <>
-      <div className="service-heading"><h2>{name}订单</h2><button type="button" onClick={refresh}>刷新</button></div>
+      <div className="service-heading">
+        <h2>{name}订单</h2>
+        <div className="service-actions">
+          <label>订单来源 <select value={source ?? ""} onChange={event => changeList(1, pageSize, readSource(event.target.value))}>
+            <option value="">全部来源</option>
+            {Object.entries(sourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <button type="button" onClick={refresh}>刷新</button>
+        </div>
+      </div>
       {notice ? <p role="status">{notice}</p> : null}
       {app === "employee" && scope === "dispatch" ? <CreateOrder {...props} /> : null}
       {error ? <p role="alert">{error} <button type="button" onClick={refresh}>重试</button></p> : !page ? <p role="status">正在读取订单…</p> : page.items.length ? <div className="service-list">{page.items.map(row => <button type="button" className="service-row" key={row.id} onClick={() => onOpen(row.id)}>
-        <strong>{orderName(row)}</strong><span>{labels[row.status]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt ? beijingTime(row.scheduledStartAt) : `${row.startDate} 起`}</span>
+        <strong>{orderName(row)}</strong><span>{labels[row.status]} · {sourceLabels[row.source]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt ? beijingTime(row.scheduledStartAt) : `${row.startDate} 起`}</span>
         {scope === "finance" && row.accounting ? <span>{accountingStatus[row.accounting.status]} · 实际验收 {row.accounting.acceptedUnits} {business === "companionship" ? "时段" : "天"}
           {row.accounting.receivedCents === undefined ? "" : ` · 实收 ${money(row.accounting.receivedCents)}`}
           {row.accounting.netReceivedCents === undefined ? "" : ` · 净实收 ${money(row.accounting.netReceivedCents)}`}
           {row.accounting.clubFeeCents === undefined ? "" : ` · 团费净额 ${money(row.accounting.clubFeeCents)}`}</span> : null}
         <small>{row.id}</small>
       </button>)}</div> : <p>暂无{name}订单</p>}
-      {after || page?.nextCursor ? <div className="service-actions"><button type="button" disabled={!after} onClick={() => setAfter(undefined)}>返回首页</button><button type="button" disabled={!page?.nextCursor} onClick={() => setAfter(page?.nextCursor ?? undefined)}>下一页</button></div> : null}
+      {page && !error ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total ?? page.items.length}
+        label={`${name}订单分页`} onChange={(page, pageSize) => changeList(page, pageSize, source)} /> : null}
     </>}
   </section>;
 }

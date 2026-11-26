@@ -24,6 +24,7 @@
 .assignment-surface :is(button, input, select), .assignment-date-toolbar label { font: inherit; color: inherit; }
 .assignment-surface button { cursor: pointer; }
 .assignment-surface button:disabled { cursor: default; opacity: .5; }
+.assignment-surface .sky-list-pagination { padding: 0 12px 12px; }
 .assignment-page :focus-visible, .assignment-surface :focus-visible { outline: 2px solid var(--assignment-blue); outline-offset: -2px; }
 .assignment-surface h2 { margin: 0; font-size: 15px; }
 .assignment-surface h2 small { color: var(--assignment-muted); font-weight: 400; margin-inline-start: 6px; }

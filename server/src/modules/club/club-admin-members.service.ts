@@ -1,10 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { USER_ID_PATTERN } from '@sky-club/common';
-import { Model, Types, type PipelineStage } from 'mongoose';
+import { Model, type PipelineStage, type Types } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
+import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubDirectoryService } from './club-directory.service';
-import type { MemberOrderBusiness, MemberOrderQuery } from './club-order.dto';
+import { listByPage } from './club-list-pagination';
+import type { ClubMemberListQuery, MemberOrderBusiness, MemberOrderQuery } from './club-order.dto';
 import { ClubOrder, incompleteCustomerLink } from './club-order.schema';
 import { ClubServiceOrder } from './club-service-order.schema';
 import { ClubMember } from './club.schema';
@@ -28,14 +30,39 @@ export class ClubAdminMembersService {
     @InjectModel(ClubServiceOrder.name) private readonly services: Model<ClubServiceOrder>,
   ) {}
 
-  async list(clubId: string, actor: SessionUser) {
-    const members = await this.directory.listMembers(clubId, actor);
+  async list(clubId: string, actor: SessionUser, query: ClubMemberListQuery) {
+    const { q, dispatcher, sort = 'id' } = query;
+    const search = q?.toLowerCase();
+    const pagination = numberedPage(query);
+    const members = (await this.directory.listMembers(clubId, actor)).filter(member =>
+      (!search || member.userId.toLowerCase().includes(search) || member.nickname?.toLowerCase().includes(search)) &&
+      (!dispatcher || (member.dispatcher === true) === (dispatcher === 'marked')),
+    );
+    const total = members.length;
+    const countSort = sort !== 'id';
+    const candidates = pagination && !countSort ? members.slice(pagination.offset, pagination.offset + pagination.size) : members;
+    const items = await this.withOrderCounts(clubId, candidates);
+    if (countSort) {
+      const responsibility = sort.startsWith('dispatcher') ? 'dispatcher' : 'executor';
+      const direction = sort.endsWith('-asc') ? 1 : -1;
+      const count = ({ orderCounts }: typeof items[number]) => Object.values(orderCounts)
+        .reduce((sum, counts) => sum + counts[responsibility], 0);
+      items.sort((a, b) => direction * (count(a) - count(b)) || a.userId.localeCompare(b.userId));
+    }
+    return pagination ? { items: countSort ? items.slice(pagination.offset, pagination.offset + pagination.size) : items, total } : items;
+  }
+
+  private async withOrderCounts(clubId: string, members: Awaited<ReturnType<ClubDirectoryService['listMembers']>>) {
     const ids = members.map(({ userId }) => userId);
     if (!ids.length) return [];
 
     const [heartCounts, serviceCounts] = await Promise.all([
       this.hearts.aggregate<ResponsibilityCounts>([
-        { $match: { clubId, ...heartScope } },
+        { $match: { clubId, ...heartScope, $or: [
+          { dispatcherUserId: { $in: ids } },
+          { dispatchStatus: 'published', 'shares.userId': { $in: ids } },
+          { dispatchStatus: 'published', 'giftDispatch.segments.shares.userId': { $in: ids } },
+        ] } },
         { $project: { businessType: 1, dispatcherUserId: 1, dispatchStatus: 1, 'shares.userId': 1, 'giftDispatch.segments.shares.userId': 1 } },
         { $facet: {
           dispatcher: [
@@ -60,7 +87,7 @@ export class ClubAdminMembersService {
         } },
       ]),
       this.services.aggregate<ResponsibilityCounts>([
-        { $match: { clubId } },
+        { $match: { clubId, $or: [{ dispatcherUserId: { $in: ids } }, { executorUserId: { $in: ids } }] } },
         { $project: { businessType: 1, dispatcherUserId: 1, executorUserId: 1 } },
         { $facet: {
           dispatcher: [
@@ -96,32 +123,30 @@ export class ClubAdminMembersService {
     if (!USER_ID_PATTERN.test(userId)) throw new BadRequestException('团员 ID 格式无效');
     if (!await this.members.exists({ clubId, userId })) throw new NotFoundException('本俱乐部团员不存在');
 
-    const { business, responsibility, limit = 10, after, source } = query;
+    const { business, responsibility, source } = query;
     const pageScope = {
       clubId,
       ...(source ? { source } : {}),
-      ...(after ? { _id: { $lt: new Types.ObjectId(after) } } : {}),
     };
     if (business === 'heart_delivery') {
       const roleScope = responsibility === 'dispatcher' ? { dispatcherUserId: userId } : {
         dispatchStatus: 'published',
         $or: [{ 'shares.userId': userId }, { 'giftDispatch.segments.shares.userId': userId }],
       };
-      const rows = await this.hearts.find({ ...pageScope, ...heartScope, ...roleScope })
-        .select({ source: 1, dispatchStatus: 1, createdAt: 1, publishedAt: 1 }).sort({ _id: -1 }).limit(limit + 1).lean();
-      return this.recordPage(rows.map(({ dispatchStatus, ...row }) => ({ ...row, status: dispatchStatus })), limit);
+      const { rows, ...page } = await listByPage(this.hearts, { ...pageScope, ...heartScope, ...roleScope }, query,
+        10, undefined, { source: 1, dispatchStatus: 1, createdAt: 1, publishedAt: 1 });
+      return { items: this.recordRows(rows.map(({ dispatchStatus, ...row }) => ({ ...row, status: dispatchStatus }))), ...page };
     }
 
     const assignedField = responsibility === 'dispatcher' ? 'dispatcherUserId' : 'executorUserId';
-    const rows = await this.services.find({ ...pageScope, businessType: business, [assignedField]: userId })
-      .select({ source: 1, status: 1, createdAt: 1, publishedAt: 1 }).sort({ _id: -1 }).limit(limit + 1).lean();
-    return this.recordPage(rows, limit);
+    const { rows, ...page } = await listByPage(this.services, { ...pageScope, businessType: business, [assignedField]: userId }, query,
+      10, undefined, { source: 1, status: 1, createdAt: 1, publishedAt: 1 });
+    return { items: this.recordRows(rows), ...page };
   }
 
-  private recordPage(rows: { _id: Types.ObjectId; source: ClubOrder['source']; status: string; createdAt: Date; publishedAt?: Date }[], limit: number) {
-    const items = rows.slice(0, limit).map(({ _id, source, status, createdAt, publishedAt }) => ({
+  private recordRows(rows: { _id: Types.ObjectId; source: ClubOrder['source']; status: string; createdAt: Date; publishedAt?: Date }[]) {
+    return rows.map(({ _id, source, status, createdAt, publishedAt }) => ({
       id: _id.toHexString(), source, status, createdAt, publishedAt: publishedAt ?? null,
     }));
-    return { items, nextCursor: rows.length > limit ? items[limit - 1].id : null };
   }
 }

@@ -4,8 +4,8 @@ import { createAppRequest } from "./request";
 
 const request = createAppRequest("/admin/club");
 
-export async function getClubPenalties() {
-  const response: Resp<ClubPenaltyList> = await request.get("/penalties");
+export async function getClubPenalties(params: { page: number; pageSize: number; status?: ClubAdjustmentRecord["status"] }) {
+  const response: Resp<ClubPenaltyList> = await request.get("/penalties", { params });
   const data = response.getData();
   if (!data) throw new Error("罚款记录加载失败");
   return data;
@@ -23,8 +23,8 @@ export async function getClubFinanceOverview() {
   return data;
 }
 
-export async function getClubLedger(account: ClubLedgerAccount, memberUserId?: string, after?: string) {
-  const response: Resp<ClubLedgerPage> = await request.get("/finance/ledger", { params: { account, memberUserId, after } });
+export async function getClubLedger(params: { account: ClubLedgerAccount; memberUserId?: string; page: number; pageSize: number }) {
+  const response: Resp<ClubLedgerPage> = await request.get("/finance/ledger", { params });
   const data = response.getData();
   if (!data) throw new Error("入账流水加载失败");
   return data;

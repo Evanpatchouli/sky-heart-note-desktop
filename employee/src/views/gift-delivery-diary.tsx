@@ -3,6 +3,7 @@ import { Alert, Button, Card, Empty, Flex, Form, Input, InputNumber, Modal, Radi
 import dayjs from "dayjs";
 import { formatCentsAsYuan, type GiftClaimOrder, type GiftDailyReport, type GiftDeliveryProgress, type GiftReportPeriod, type SettlementCorrection } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { GiftPeriodFacts, giftHearts as actual, giftPeriodLabels as periodLabels } from "#/components/GiftPeriodFacts";
 import { employeeRequest } from "#/service/request";
 
@@ -13,7 +14,7 @@ type Pending = Pick<Fields, "lines" | "reason"> & { requestId: string } & (
   | { kind: "daily" | "supplement"; shareId: string; accountId: string; businessDate: string }
   | { kind: "correction" | "closed_correction"; originalId: string; expectedVersion: number }
 );
-type History = { items: GiftDailyReport[]; nextCursor: string | null; giftProgress: GiftDeliveryProgress;
+type History = { items: GiftDailyReport[]; total: number; giftProgress: GiftDeliveryProgress;
   canRequestClosedCorrection?: boolean; settlementCorrections?: Extract<SettlementCorrection, { kind: "daily_report" }>[] };
 
 const kindLabels = { daily: "日报", supplement: "补报", correction: "更正" };
@@ -97,7 +98,8 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   const { id: userId, token } = useAuthSession();
   const [history, setHistory] = useState<History>();
   const [draft, setDraft] = useState<Draft>();
-  const [after, setAfter] = useState<string>();
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -114,7 +116,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
 
   useEffect(() => {
     const controller = new AbortController();
-    const path = after ? `${historyRoute}?after=${encodeURIComponent(after)}` : historyRoute;
+    const path = `${historyRoute}?${new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) })}`;
     setLoading(true);
     setLoadError("");
     employeeRequest<History>(path, "GET", undefined, controller.signal).then(result => {
@@ -125,7 +127,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [after, historyRoute, revision]);
+  }, [pageNumber, pageSize, historyRoute, revision]);
 
   useEffect(() => () => inFlight.current?.abort(), []);
 
@@ -165,7 +167,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       setPending(undefined);
       writePending(storageKey);
       setFeedback(success);
-      setAfter(undefined);
+      setPageNumber(1);
       setRevision(value => value + 1);
       onSaved?.();
     } catch (error) {
@@ -245,10 +247,8 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
           </Flex>
         </Card>,
       ) : !loadError && <Empty description="暂无日报" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-      {(after || history?.nextCursor) && <Flex gap="small" wrap>
-        <Button disabled={!after || loading} onClick={() => setAfter(undefined)}>返回最新日报</Button>
-        <Button disabled={!history?.nextCursor || loading} onClick={() => setAfter(history?.nextCursor ?? undefined)}>下一页日报</Button>
-      </Flex>}
+      {history ? <ListPagination page={pageNumber} pageSize={pageSize} total={history.total} disabled={loading} label="按次日报分页"
+        onChange={(page, size) => { setPageNumber(page); setPageSize(size); }} /> : null}
     </Flex>
   </Modal>;
 }

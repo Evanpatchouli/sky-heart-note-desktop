@@ -3,11 +3,12 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { USER_ID_PATTERN, type ClubLedgerAccount } from '@sky-club/common';
 import type { SessionUser } from '../../auth/app-access';
+import { NumberedPageQuery } from '../../common/dto/numbered-page.dto';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClubAdminFinanceService } from './club-admin-finance.service';
 
-class LedgerQuery {
+class LedgerQuery extends NumberedPageQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['all', 'club', 'member'])
   account?: ClubLedgerAccount;

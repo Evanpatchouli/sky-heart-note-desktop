@@ -13,6 +13,7 @@ import { ClubFinancialAdjustment } from './club-financial-adjustment.schema';
 import { hasConfirmedMemberPenalty } from './club-gift-settlement-adjustments';
 import { ClubOrder } from './club-order.schema';
 import { CLUB_ID } from './club.schema';
+import { numberedPage, type NumberedPageQuery } from '../../common/dto/numbered-page.dto';
 
 const durable = { writeConcern: { w: 'majority', j: true } } as const;
 const batchSize = 50;
@@ -104,16 +105,21 @@ export class AppNotificationService implements OnModuleInit, OnModuleDestroy {
     return { id: receipt._id.toHexString(), eventKey, targetApp, type, recipientUserIds };
   }
 
-  async list(app: WebApp, userId: string, after: string | undefined, limit: number) {
+  async list(app: WebApp, userId: string, query: NumberedPageQuery & { after?: string; limit?: number; kind?: 'normal' | 'important' }) {
     const scope = await this.inboxScope(app, userId);
-    const [items, unread] = await Promise.all([
-      this.notices.find({ ...scope, ...(after ? { _id: { $lt: new Types.ObjectId(after) } } : {}) })
-        .sort({ _id: -1 }).limit(limit + 1).lean(),
+    const visible = { ...scope, ...(query.kind && { type: query.kind }) };
+    const paging = numberedPage(query);
+    const limit = paging?.size ?? query.limit ?? 25;
+    const [items, unread, total] = await Promise.all([
+      this.notices.find({ ...visible, ...(query.after ? { _id: { $lt: new Types.ObjectId(query.after) } } : {}) })
+        .sort({ _id: -1 }).skip(paging?.offset ?? 0).limit(limit + 1).lean(),
       this.notices.exists({ ...scope, readAt: null }),
+      paging ? this.notices.countDocuments(visible) : undefined,
     ]);
     return {
       items: items.slice(0, limit).map(notice => this.describe(notice)),
       hasUnread: Boolean(unread),
+      ...(total !== undefined && { total }),
       nextCursor: items.length > limit ? items[limit - 1]._id.toHexString() : null,
     };
   }

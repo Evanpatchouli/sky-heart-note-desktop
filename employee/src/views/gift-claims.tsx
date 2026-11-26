@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Spin, Tag, Typography } from "antd";
 import { Link, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import type { GiftClaimFilter, GiftClaimNoticeTarget, GiftClaimOrder, GiftClaimResult, GiftOffer } from "@sky-club/common";
 import Header from "#/components/Header";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
@@ -13,7 +14,7 @@ import { GiftExecutionAccounts } from "./club-dispatch/gift-execution-accounts";
 import { useWorkspaceScroll } from "./workspace-scroll";
 
 type Club = { name: string };
-type Page = { items: GiftClaimOrder[]; nextCursor: string | null };
+type Page = { items: GiftClaimOrder[]; page: number; total: number };
 type Target = { orderId: string; segmentIndex: number; offer?: GiftOffer; previousDaily?: number; myGiftTimes?: number };
 type ClaimFields = { dailyGiftTimes?: number; actualReceivedHearts?: number };
 type ClaimInput = ClaimFields & { segmentIndex: number; kind: "public" | "directed"; offerId?: string; requestId: string };
@@ -45,8 +46,8 @@ function readQueue(userId: string) {
   catch { return new URLSearchParams(); }
 }
 
-function queueSearch(filter: GiftClaimFilter, after?: string) {
-  const search = new URLSearchParams({ filter });
+function queueSearch(filter: GiftClaimFilter, page: number, pageSize: number, after?: string) {
+  const search = new URLSearchParams({ filter, page: String(page), pageSize: String(pageSize) });
   if (after) search.set("after", after);
   return search;
 }
@@ -96,11 +97,13 @@ export default function GiftClaims({ legacyClaimPath }: { legacyClaimPath?: stri
   const filter = rawFilter === "public" || rawFilter === "directed" ? rawFilter : "all";
   const cursor = params.get("after") ?? (!params.has("filter") ? savedQueue.get("after") : null);
   const after = cursor && orderIdPattern.test(cursor) ? cursor : undefined;
+  const pageNumber = parsePage(params.get("page") ?? (!params.has("filter") ? savedQueue.get("page") : null));
+  const pageSize = parsePageSize(params.get("pageSize") ?? (!params.has("filter") ? savedQueue.get("pageSize") : null));
   const [club, setClub] = useState<Club | null>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [readyContext, setReadyContext] = useState<string>();
-  const scrollContext = JSON.stringify([id, "gift-claims", noticeId, orderId, filter, after]);
+  const scrollContext = JSON.stringify([id, "gift-claims", noticeId, orderId, filter, after, pageNumber, pageSize]);
   const scroll = useWorkspaceScroll(scrollContext, readyContext === scrollContext);
   const markReady = useCallback(() => setReadyContext(scrollContext), [scrollContext]);
 
@@ -116,12 +119,12 @@ export default function GiftClaims({ legacyClaimPath }: { legacyClaimPath?: stri
 
   useEffect(() => {
     if (noticeId !== undefined || orderId) return;
-    try { sessionStorage.setItem(queueKey(id), queueSearch(filter, after).toString()); }
+    try { sessionStorage.setItem(queueKey(id), queueSearch(filter, pageNumber, pageSize, after).toString()); }
     catch { /* The URL retains the current selection. */ }
-  }, [id, noticeId, orderId, filter, after]);
+  }, [id, noticeId, orderId, filter, pageNumber, pageSize, after]);
 
-  function goToPage(next?: string) {
-    const search = queueSearch(filter, next);
+  function goToPage(page: number, size: number) {
+    const search = queueSearch(filter, page, size);
     if (noticeId !== undefined) search.set("noticeId", noticeId);
     setParams(search);
   }
@@ -144,25 +147,28 @@ export default function GiftClaims({ legacyClaimPath }: { legacyClaimPath?: stri
             {filters.map(({ value, label }) => <Button key={value} autoInsertSpace={false} aria-pressed={filter === value}
               type={filter === value ? "primary" : "default"}
               onClick={() => {
-                if (value !== filter || noticeId !== undefined) setParams(queueSearch(value));
+                if (value !== filter || noticeId !== undefined) setParams(queueSearch(value, 1, pageSize));
               }}>{label}</Button>)}
           </Flex>}
           <Orders key={JSON.stringify([id, token, noticeId, orderId])} noticeId={noticeId}
-            legacyClaimPath={legacyClaimPath} orderId={orderId} filter={filter} after={after} onPage={goToPage} onReady={markReady}
-            onClearOrder={() => setParams(queueSearch(filter, after), { replace: true })} />
+            legacyClaimPath={legacyClaimPath} orderId={orderId} filter={filter} after={after} pageNumber={pageNumber} pageSize={pageSize}
+            onPage={goToPage} onReady={markReady}
+            onClearOrder={() => setParams(queueSearch(filter, pageNumber, pageSize, after), { replace: true })} />
         </> : <Empty description="当前账号尚无有效团员身份" />}
       </Flex>
     </main>
   </>;
 }
 
-function Orders({ orderId, noticeId, legacyClaimPath, filter, after, onPage, onReady, onClearOrder }: {
+function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber, pageSize, onPage, onReady, onClearOrder }: {
   orderId?: string;
   noticeId?: string;
   legacyClaimPath?: string;
   filter: GiftClaimFilter;
   after?: string;
-  onPage: (cursor?: string) => void;
+  pageNumber: number;
+  pageSize: number;
+  onPage: (page: number, pageSize: number) => void;
   onReady: () => void;
   onClearOrder: () => void;
 }) {
@@ -183,7 +189,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, onPage, onR
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const lock = useRef(false);
-  const pageKey = queueSearch(filter, after).toString();
+  const pageKey = queueSearch(filter, pageNumber, pageSize, after).toString();
   const page = loadedPage?.key === pageKey ? loadedPage.page : undefined;
   const ready = !!page && (noticeId === undefined || !!notice || !!noticeError);
 
@@ -222,7 +228,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, onPage, onR
     setError("");
     const path = orderId ? `${root}/${encodeURIComponent(orderId)}` : `${root}?${pageKey}`;
     async function load() {
-      return orderId ? { items: [await employeeRequest<GiftClaimOrder>(path, "GET", undefined, controller.signal)], nextCursor: null }
+      return orderId ? { items: [await employeeRequest<GiftClaimOrder>(path, "GET", undefined, controller.signal)], page: 1, total: 1 }
         : employeeRequest<Page>(path, "GET", undefined, controller.signal);
     }
     load().then(data => {
@@ -394,10 +400,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, onPage, onR
           </section>;
         })}
       </Card>)}
-    {(after || page?.nextCursor) && <Flex gap="small">
-      <Button disabled={!after} onClick={() => { setError(""); onPage(); }}>返回首页</Button>
-      <Button disabled={!page?.nextCursor} onClick={() => { setError(""); onPage(page?.nextCursor ?? undefined); }}>下一页</Button>
-    </Flex>}
+    {!orderId && page ? <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" /> : null}
     <Modal open={!!target} destroyOnHidden title={target?.offer ? "确认承接指定份额" : target?.previousDaily ? "提高申报日量" : "申报每日赠送次数"} footer={null}
       onCancel={() => !busy && setTarget(undefined)}>
       {target && <Form layout="vertical" onFinish={submit} key={target.offer?.id ?? target.segmentIndex}>

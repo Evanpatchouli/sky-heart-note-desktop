@@ -62,9 +62,11 @@
 | `PATCH` | `/api/employee/club/authorizations/:userId/deputy` | 团长提交 `{ deputy }`，授予或收回副团长职务。 |
 | `GET` | `/api/admin/club` | 读取本团名称及当前账号在管理端可用的业务权限。 |
 
-后台「团员管理」通过 `GET /api/admin/club/members` 读取成员和派接单计数，`GET /api/admin/club/members/:userId/orders` 分页读取来源订单，`PATCH /api/admin/club/members/:userId/dispatcher` 保存候选标记。三个业务共用成员身份。
+后台「团员管理」通过 `GET /api/admin/club/members` 读取成员和派接单计数，`q` 检索昵称或四位 ID，`dispatcher=marked|unmarked` 筛选派单标记，`sort` 可按 ID、派单数或承接数排序。`GET /api/admin/club/members/:userId/orders` 分页读取来源订单，`PATCH /api/admin/club/members/:userId/dispatcher` 保存候选标记。三个业务共用成员身份。
 
-财务授权账号通过 `GET /api/admin/club/finance/overview` 查看全团收款与结单汇总，`GET /api/admin/club/finance/ledger` 读取账簿。流水可按 `account=all|club|member` 及成员编号 `memberUserId` 筛选，下一页使用返回的游标。原分录与后续更正分别保留。
+财务授权账号通过 `GET /api/admin/club/finance/overview` 查看全团收款与结单汇总，`GET /api/admin/club/finance/ledger` 读取账簿。流水可按 `account=all|club|member` 及成员编号 `memberUserId` 筛选。显示的余额始终计算完整账户的流水。原分录与后续更正分别保留。
+
+正式列表的分页器位于表格或列表下方右侧。页码从 1 开始，每页可选 10、20、50 或 100 条。更改筛选或每页条数后返回第 1 页。俱乐部列表的新调用使用 `page`、`pageSize`，`total` 是当前账号在所有筛选条件下的完整条数。原有 `after`、`limit` 调用继续按游标读取。罚款清单可按 `status=pending|approved|rejected` 筛选。送心员的承接表格与列表支持按本人可见字段搜索和全量排序，时间轴、日历和看板使用同权限的 `assignmentView=overview` 获取完整本人排期。
 
 ## 按次派发、承接和注册邀请
 
@@ -250,7 +252,7 @@ P1-02 首次激活走查覆盖派单人从原单复制链接、老板刷新后�
 
 | 方法 | 路由 | 请求与响应 |
 | --- | --- | --- |
-| `GET` | `/api/{app}/notifications` | 以 `limit`（默认 25，最多 100）及 `after` 分页，返回 `items`、`hasUnread`、`nextCursor`。团员端历史派发和新通知使用同一收件箱。 |
+| `GET` | `/api/{app}/notifications` | 通知面板用 `page`、`pageSize` 和可选的 `kind=important\|normal` 查询本人本端收件箱，返回 `items`、筛选后的 `total` 及本端未读标志 `hasUnread`。旧调用使用 `limit`（默认 25，最多 100）和 `after` 获取 `nextCursor`。 |
 | `GET` | `/api/{app}/notifications/:id` | 查询本端、本人仍可见的通知。客户端订单接待额外校验当前派单人。 |
 | `PATCH` | `/api/{app}/notifications/:id/read` | 标为已读，重试返回同一已读时间。普通通知标读后移出收件箱。 |
 | `GET` | `/api/{app}/notification-push` | 返回 `{ publicKey, fingerprint }`。未配置服务或当前会话无订阅时，对应字段为 `null`。 |
@@ -486,11 +488,16 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /api/admin/club/settlements` | 分页核对本团结算订单和当前状态。 |
+| `GET /api/admin/club/settlements/orders` | 只读核对本团的送心、代跑和陪玩结算订单。返回当页摘要 `items` 和符合筛选条件的总条数 `total`。 |
+| `GET /api/admin/club/settlements` | 送心结算游标列表，供已有调用方使用。 |
 | `GET /api/admin/club/orders/:orderId/settlement` | 核对原报价、首段抽成规则、各段和各人预计与实绩、款项、当前和上一份计算单。 |
 | `GET /api/admin/club/orders/:orderId/settlement/calculations/:calculationId` | 读取当时保存的报价、款项、有效日报及原版本。 |
 | `GET /api/employee/club/orders/:orderId/settlement` | 有效团队成员读取本人在本单对应的送心或派单金额。 |
 | `GET /api/client/orders/:orderId` | 正式按次结算返回本人的 `settlement.status`、`settlement.cash`，有停送时附本人可查的 `settlement.termination`。 |
+
+结算订单默认查询三个业务板块，按订单 ID 降序。可组合筛选完整订单 ID 或十六进制前缀（`orderId`，大小写均可）、业务板块（`businessType` 为 `heart_delivery`、`daily_run` 或 `companionship`）、结算状态（`status`）与北京时间结单日期（`closedFrom`、`closedThrough`，格式 `YYYY-MM-DD`，包含首尾自然日）。日期依据送心的 `closedAt` 和代跑、陪玩的 `close.closedAt`，有日期条件时仅返回已结单订单。页码 `page` 从 1 开始，接口 `pageSize` 支持 1–100，界面可选 10、20、50、100，默认 10。筛选和分页不会写入计算快照。
+
+送心按次和服务订单沿用各自的实时结算状态。旧按颗订单按已有计算记录显示 `legacy_calculated`（曾生成）或 `review_required`（待核对），有实际结单日期时显示 `closed`（已结单）。
 
 按次结算以 `priceUnit: gift_times` 标识。预计按所有已约定计价段和净承接份额计算，实绩按最新有效日报计算。改派时扣除移出的份额，同一团员的多份额合并，自派自接时分别列派单净额和本人送心报酬。派抽和团抽沿用发布时锁定的每次金额，实际到账颗数独立展示。误送超出净份额的次数留作实绩，计酬上限沿用约定份额；同业务日的普通期和双倍期分别保留明细。报价和结算均按整分核算。
 

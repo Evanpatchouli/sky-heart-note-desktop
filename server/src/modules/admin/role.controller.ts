@@ -4,7 +4,8 @@ import Resp from '@/common/models/Resp';
 import type { Request } from 'express';
 import { UserRoleService } from '../user-module/user.service.role';
 import { Role, RoleDocument } from '../role-module/role.schema';
-import { IsNotEmpty, IsOptional } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { escapeRegExp } from 'es-toolkit';
 import { RoleService } from '../role-module/role.service';
 import {
   buildPermissionTree,
@@ -45,6 +46,10 @@ class QueryRolePageParams {
   @IsNotEmpty()
   @ToNumber()
   size: number;
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  q?: string;
 }
 
 @AppAccess('admin')
@@ -75,7 +80,10 @@ export class RoleController {
   async queryRolePage(
     @Query() params: QueryRolePageParams,
   ): Promise<Resp<PaginatedResult<SimplifiedRole>>> {
-    const { list, ...result } = await this.roleService.findPage(params.page, params.size);
+    const q = params.q?.trim();
+    const match = q && new RegExp(escapeRegExp(q).replaceAll('\0', '\\x00'), 'i');
+    const filter = match ? { $or: [{ role_name: match }, { role_code: match }] } : undefined;
+    const { list, ...result } = await this.roleService.findPage(params.page, params.size, filter);
     return Resp.success({
       list: list.map(simplifyRole),
       ...result,

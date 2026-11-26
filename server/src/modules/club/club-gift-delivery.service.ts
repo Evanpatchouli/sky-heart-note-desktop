@@ -11,6 +11,7 @@ import { addGiftTimesByShare, allPaidGiftsDelivered, eligiblePromotionalFacts, g
 import { acceptsGiftExecution, publishedGiftOrder, writableGiftDispatch } from './club-gift-execution.service';
 import { activeGiftSegments } from './club-gift-allocation';
 import { ClubOrder } from './club-order.schema';
+import type { ClubCursorPageQuery } from './club-order.dto';
 import { correctionView } from './club-settlement-close';
 
 type Submission =
@@ -36,9 +37,9 @@ export class ClubGiftDeliveryService {
     return order;
   }
 
-  async history(clubId: string, userId: string, orderId: string, after?: string) {
+  async history(clubId: string, userId: string, orderId: string, query: ClubCursorPageQuery) {
     const order = await this.orderForMember(clubId, userId, orderId);
-    const history = await this.store.history(order, userId, after);
+    const history = await this.store.history(order, userId, query);
     if (order.dispatchPricing?.priceUnit !== 'gift_times') return { ...history, priceUnit: 'received_hearts' };
     const facts = await giftDayFacts(this.reports.collection, order);
     return { ...history, priceUnit: 'gift_times', giftProgress: giftProgress(order, userId, eligiblePromotionalFacts(order, facts)),

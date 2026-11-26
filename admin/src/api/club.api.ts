@@ -1,4 +1,4 @@
-import type { AdminGiftSettlement, AdminSettlement, ClubPromotionPolicy, CommissionBasis, CommissionRule, DispatchPricing, GiftSettlementRow, PlatformPromotionSource, ServiceBusinessType, SettlementOrderRow } from "@sky-club/common";
+import type { AdminGiftSettlement, AdminSettlement, ClubPromotionPolicy, CommissionBasis, CommissionRule, DispatchPricing, GiftSettlementRow, PlatformPromotionSource, ServiceBusinessType, SettlementOrderListPage, SettlementOrderListQuery, SettlementOrderRow } from "@sky-club/common";
 import type Resp from "@/models/Resp";
 import { createAppRequest } from "./request";
 
@@ -23,6 +23,8 @@ export type DispatchPricingRow = CommissionRule & Partial<Pick<DispatchPricing, 
 
 export type MemberOrderBusiness = "heart_delivery" | ServiceBusinessType;
 export type MemberOrderResponsibility = "dispatcher" | "executor";
+export type MemberOrderSource = OrderSource;
+export type ClubMemberOrderSort = "id" | `${MemberOrderResponsibility}-${"asc" | "desc"}`;
 export interface ClubMember {
   userId: string;
   nickname: string | null;
@@ -39,20 +41,20 @@ export interface MemberOrderRecord {
   publishedAt: string | null;
 }
 
-export async function getClubMembers() {
-  const response: Resp<ClubMember[]> = await request.get("/members");
-  return response.getData() ?? [];
+export async function getClubMembers(params: { page: number; pageSize: number; q?: string; dispatcher?: "marked" | "unmarked"; sort: ClubMemberOrderSort }) {
+  const response: Resp<{ items: ClubMember[]; total: number }> = await request.get("/members", { params });
+  return response.getData() ?? { items: [], total: 0 };
 }
 
 export async function setClubMemberDispatcher(userId: string, dispatcher: boolean) {
   return request.patch(`/members/${encodeURIComponent(userId)}/dispatcher`, { dispatcher });
 }
 
-export async function getClubMemberOrders(userId: string, business: MemberOrderBusiness, responsibility: MemberOrderResponsibility, after?: string) {
-  const response: Resp<{ items: MemberOrderRecord[]; nextCursor: string | null }> = await request.get(
-    `/members/${encodeURIComponent(userId)}/orders`, { params: { business, responsibility, after } },
+export async function getClubMemberOrders(userId: string, params: { business: MemberOrderBusiness; responsibility: MemberOrderResponsibility; source?: OrderSource; page: number; pageSize: number }) {
+  const response: Resp<{ items: MemberOrderRecord[]; total: number }> = await request.get(
+    `/members/${encodeURIComponent(userId)}/orders`, { params },
   );
-  return response.getData() ?? { items: [], nextCursor: null };
+  return response.getData() ?? { items: [], total: 0 };
 }
 
 export async function getAdminClub() {
@@ -70,9 +72,9 @@ export async function saveCommissionRule(input: { expectedVersion: number; clubF
   return response.getData() ?? null;
 }
 
-export async function getDispatchHistory(query: { source?: OrderSource; basis?: CommissionBasis; version?: number; after?: string }) {
-  const response: Resp<{ items: DispatchPricingRow[]; nextCursor: string | null }> = await request.get("/dispatch-pricing", { params: { limit: 5, ...query } });
-  return response.getData() ?? { items: [], nextCursor: null };
+export async function getDispatchHistory(params: { source?: OrderSource; basis?: CommissionBasis; version?: number; page: number; pageSize: number }) {
+  const response: Resp<{ items: DispatchPricingRow[]; total: number }> = await request.get("/dispatch-pricing", { params });
+  return response.getData() ?? { items: [], total: 0 };
 }
 
 export async function getClubPromotions() {
@@ -97,6 +99,11 @@ export async function getSettlements(after?: string) {
   const response: Resp<{ items: (SettlementOrderRow | GiftSettlementRow)[]; nextCursor: string | null }> =
     await request.get("/settlements", { params: { after } });
   return response.getData() ?? { items: [], nextCursor: null };
+}
+
+export async function getSettlementOrders(query: SettlementOrderListQuery, signal?: AbortSignal) {
+  const response: Resp<SettlementOrderListPage> = await request.get("/settlements/orders", { params: query, signal });
+  return response.getData() ?? { items: [], total: 0 };
 }
 
 export async function getSettlement(orderId: string, calculationId?: string) {

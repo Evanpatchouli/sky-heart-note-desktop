@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getAppToken, RequestError, type WebApp } from "../web-auth/api";
 import NotificationPush from "./notification-push";
 import { notificationRequest } from "./notification-request";
+import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "../pagination";
 import "./notifications.css";
 
 export { notificationRequest };
@@ -18,7 +19,7 @@ export interface InboxNotice {
   readAt: string | null;
 }
 
-type NoticePage = { items: InboxNotice[]; hasUnread: boolean; nextCursor: string | null };
+type NoticePage = { items: InboxNotice[]; hasUnread: boolean; total: number };
 const objectId = /^[0-9a-f]{24}$/i;
 export const notificationReadEvent = "sky-club:notification-read";
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
@@ -33,7 +34,9 @@ export function NotificationBell({ app, token, icon, className }: {
   const [selectedId, setSelectedId] = useState(() => hasLink && linkedId && objectId.test(linkedId) ? linkedId : "");
   const [selected, setSelected] = useState<InboxNotice>();
   const [page, setPage] = useState<NoticePage>();
-  const [after, setAfter] = useState<string>();
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [kind, setKind] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [unread, setUnread] = useState(false);
   const [error, setError] = useState("");
@@ -55,13 +58,18 @@ export function NotificationBell({ app, token, icon, className }: {
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      const query = new URLSearchParams({ limit: open ? "25" : "1" });
-      if (open && after) query.set("after", after);
+      const query = open ? new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) })
+        : new URLSearchParams({ limit: "1" });
+      if (open && kind) query.set("kind", kind);
       notificationRequest<NoticePage>(app, token, "notifications?" + query, "GET", undefined, controller.signal)
         .then(data => {
           if (controller.signal.aborted || getAppToken(app) !== token) return;
           setUnread(data.hasUnread);
-          if (open) { setPage(data); setError(""); }
+          if (open) {
+            const end = lastPage(data.total, pageSize);
+            if (pageNumber > end) setPageNumber(end);
+            else { setPage(data); setError(""); }
+          }
         }).catch(err => {
           if (open && !controller.signal.aborted && getAppToken(app) === token) setError(message(err, "通知加载失败"));
         });
@@ -78,7 +86,7 @@ export function NotificationBell({ app, token, icon, className }: {
       window.removeEventListener("focus", load);
       window.removeEventListener(notificationReadEvent, load);
     };
-  }, [app, token, open, after, refresh]);
+  }, [app, token, open, pageNumber, pageSize, kind, refresh]);
 
   useEffect(() => {
     if (!open || !selectedId) return;
@@ -94,8 +102,9 @@ export function NotificationBell({ app, token, icon, className }: {
     return () => controller.abort();
   }, [app, token, open, selectedId, refresh]);
 
-  function changePage(next?: string) {
-    setAfter(next);
+  function changePage(next: number, size: number) {
+    setPageNumber(next);
+    setPageSize(size);
     setPage(undefined);
     setError("");
     setRefresh(value => value + 1);
@@ -154,7 +163,7 @@ export function NotificationBell({ app, token, icon, className }: {
   return <>
     <button type="button" ref={button} className={["sky-notice-bell", className].filter(Boolean).join(" ")}
       aria-haspopup="dialog" aria-expanded={open} aria-label={label}
-      onClick={() => { changePage(); setOpen(true); }}>
+      onClick={() => { changePage(1, pageSize); setOpen(true); }}>
       {icon ?? "通知"}{unread ? <span aria-hidden="true" className="sky-notice-dot" /> : null}
     </button>
     <dialog ref={dialog} className="sky-notice-dialog" aria-label="通知" onClose={close}>
@@ -167,14 +176,16 @@ export function NotificationBell({ app, token, icon, className }: {
       {detailError ? <p role="alert">{detailError}</p> : null}
       {markError ? <p role="alert">{markError}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
+      <div className="sky-notice-actions">
+        <select aria-label="通知类型" value={kind} onChange={event => { setKind(event.target.value); changePage(1, pageSize); }}>
+          <option value="">全部通知类型</option><option value="important">重要通知</option><option value="normal">普通通知</option>
+        </select>
+        <button type="button" onClick={() => changePage(pageNumber, pageSize)}>{error ? "重试" : "刷新"}</button>
+      </div>
       {page ? page.items.length ? <ul className="sky-notice-list">
         {page.items.filter(notice => notice.id !== selected?.id).map(notice => <li key={notice.id}>{noticeRow(notice)}</li>)}
       </ul> : <p>暂无通知。</p> : !error ? <p role="status">正在加载通知…</p> : null}
-      <div className="sky-notice-actions">
-        {after ? <button type="button" onClick={() => changePage()}>返回首页</button> : null}
-        {page?.nextCursor ? <button type="button" onClick={() => changePage(page.nextCursor ?? undefined)}>下一页</button> : null}
-        <button type="button" onClick={() => changePage(after)}>{error ? "重试" : "刷新"}</button>
-      </div>
+      {page && <ListPagination label="通知分页" page={pageNumber} pageSize={pageSize} total={page.total} onChange={changePage} />}
     </dialog>
   </>;
 }

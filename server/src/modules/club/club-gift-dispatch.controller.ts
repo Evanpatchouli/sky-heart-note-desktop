@@ -1,18 +1,15 @@
 import { CLUB_ID } from './club.schema';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import { IsIn, IsMongoId, ValidateIf } from 'class-validator';
+import { IsIn, ValidateIf } from 'class-validator';
 import type { GiftClaimFilter } from '@sky-club/common';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClaimGiftDispatchDto, ConfigureGiftDispatchDto, ReassignGiftDispatchDto } from './club-gift-dispatch.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
+import { ClubCursorPageQuery } from './club-order.dto';
 
-class GiftClaimQuery {
-  @ValidateIf(input => input.after !== undefined)
-  @IsMongoId()
-  after?: string;
-
+class GiftClaimQuery extends ClubCursorPageQuery {
   @ValidateIf(input => input.filter !== undefined)
   @IsIn(['all', 'public', 'directed'])
   filter?: GiftClaimFilter;

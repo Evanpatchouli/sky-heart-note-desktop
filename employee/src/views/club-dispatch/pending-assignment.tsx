@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Empty, Flex, Spin } from "antd";
 import { deliveryPeriodPreferenceLabel, USER_ID_PATTERN, type DeliveryPeriodPreference } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { employeeRequest } from "#/service/request";
 
 type Candidate = { userId: string; nickname: string | null; dispatcher: boolean };
@@ -13,7 +14,7 @@ type PendingOrder = {
   deliveryPeriodPreference?: DeliveryPeriodPreference;
   doubleGiftTimes?: number;
 };
-type Page = { items: PendingOrder[]; nextCursor: string | null };
+type Page = { items: PendingOrder[]; page: number; total: number };
 type Action = { requestId: string; dispatcherUserId: string };
 type Actions = Record<string, Action>;
 
@@ -43,7 +44,8 @@ export default function PendingAssignment({ onAssigned }: {
   const route = "club";
   const storageKey = `sky-club.employee.assignment.v1:${id}`;
   const [board, setBoard] = useState<{ page: Page; candidates: Candidate[] }>();
-  const [after, setAfter] = useState<string>();
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -61,9 +63,9 @@ export default function PendingAssignment({ onAssigned }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    const query = after ? `?after=${after}` : "";
+    const query = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
     Promise.all([
-      employeeRequest<Page>(`${route}/orders/pending-assignment${query}`, "GET", undefined, controller.signal),
+      employeeRequest<Page>(`${route}/orders/pending-assignment?${query}`, "GET", undefined, controller.signal),
       employeeRequest<Candidate[]>(`${route}/assignment-candidates`, "GET", undefined, controller.signal),
     ]).then(([page, candidates]) => {
       if (!controller.signal.aborted) setBoard({ page, candidates });
@@ -71,12 +73,13 @@ export default function PendingAssignment({ onAssigned }: {
       if (!controller.signal.aborted) setError(err instanceof RequestError ? err.message : "读取待分配订单失败");
     });
     return () => controller.abort();
-  }, [route, after, attempt]);
+  }, [route, pageNumber, pageSize, attempt]);
 
-  function goTo(cursor?: string) {
+  function goTo(page: number, size: number) {
     setError("");
     setBoard(undefined);
-    setAfter(cursor);
+    setPageNumber(page);
+    setPageSize(size);
   }
 
   function recordAction(orderId: string, action: Action | null) {
@@ -146,10 +149,7 @@ export default function PendingAssignment({ onAssigned }: {
           complete={completed[order.id]} error={attemptErrors[order.id]}
           onAssign={dispatcherUserId => void assign(order.id, dispatcherUserId)} />)}
       </Flex> : <Empty description="本页没有待分配订单" />}
-    {board?.page.nextCursor || after ? <Flex gap="small" style={{ marginTop: 8 }}>
-      <Button disabled={!after} onClick={() => goTo()}>返回待分配首页</Button>
-      <Button disabled={!board?.page.nextCursor} onClick={() => goTo(board?.page.nextCursor ?? undefined)}>下一页待分配订单</Button>
-    </Flex> : null}
+    {board ? <ListPagination page={pageNumber} pageSize={pageSize} total={board.page.total} onChange={goTo} label="待分配订单分页" /> : null}
   </Card>;
 }
 

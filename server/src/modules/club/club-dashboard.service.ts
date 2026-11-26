@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { ClubDashboard, CommissionRule, DashboardMetric, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, DashboardOrderRow, DashboardSourceTotals } from '@sky-club/common';
-import { isObjectIdOrHexString, Model, Types, type QueryFilter } from 'mongoose';
+import { isObjectIdOrHexString, Model, Types, type PipelineStage, type QueryFilter } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
+import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubDailyReportStore } from './club-daily-report.store';
 import { type DashboardProjection, dashboardNumber, dashboardOrder, dashboardOrderNames, isDashboardGiftOrder, matchesDashboardMetric } from './club-dashboard';
 import { dashboardOrderDetail, dashboardReceivedAmount } from './club-dashboard-detail';
@@ -13,6 +14,7 @@ import { ClubFinancialAdjustmentService } from './club-financial-adjustment.serv
 import { giftFactsForOrders } from './club-gift-delivery';
 import { giftSettlementOrders } from './club-gift-settlement.service';
 import { calculateGiftSettlement } from './club-gift-settlement';
+import { collectFilteredPage } from './club-list-pagination';
 import { ClubOrder } from './club-order.schema';
 import { effectiveSettlementCash } from './club-settlement-cash';
 import { CLUB_ID } from './club.schema';
@@ -135,19 +137,30 @@ export class ClubDashboardService {
     return result;
   }
 
-  async list(actor: SessionUser, { metric = 'all', source, status, q, after, limit = 25 }: DashboardOrderQuery): Promise<DashboardOrderList> {
+  async list(actor: SessionUser, query: DashboardOrderQuery): Promise<DashboardOrderList> {
+    const { metric = 'all', source, status, q, after } = query;
     const { operations, finance } = await this.access(actor);
     const needSettlement = metric === 'ready_to_close';
     if (needSettlement ? !finance : !operations) throw new ForbiddenException('当前账号没有查阅该仪表盘明细的权限');
 
     const scope = { ...this.filterScope(metric), ...(source ? { source } : {}) };
-    const items: DashboardOrderRow[] = [];
-    for await (const projection of this.projectedOrders(scope, { ready: needSettlement, finance }, after, q)) {
-      if ((status && projection.row.status !== status) || !matchesDashboardMetric(projection, metric)) continue;
-      if (items.length === limit) return { items: await this.withNames(items), nextCursor: items[limit - 1].orderId };
-      items.push(projection.row);
+    const pagination = numberedPage(query);
+    if (pagination && !after && metric === 'all' && !status) {
+      const filter = { clubId: CLUB_ID, ...scope };
+      const { offset, size } = pagination;
+      const [orders, total] = await this.orderPage(filter, offset, size, q);
+      const rows = (await this.projectBatch(orders, { finance })).map(({ row }) => row);
+      return { items: await this.withNames(rows), nextCursor: offset + size < total ? rows.at(-1)?.orderId ?? null : null,
+        total, page: query.page ?? 1 };
     }
-    return { items: await this.withNames(items), nextCursor: null };
+
+    const page = collectFilteredPage<DashboardOrderRow>(query, 25, row => row.orderId);
+    for await (const projection of this.projectedOrders(scope, { ready: needSettlement, finance }, pagination ? undefined : after, q)) {
+      if ((status && projection.row.status !== status) || !matchesDashboardMetric(projection, metric)) continue;
+      if (page.add(projection.row)) break;
+    }
+    const result = page.result();
+    return { ...result, items: await this.withNames(result.items) };
   }
 
   async detail(actor: SessionUser, id: string): Promise<DashboardOrderDetail> {
@@ -212,11 +225,34 @@ export class ClubDashboardService {
     }
   }
 
+  private async orderPage(scope: QueryFilter<ClubOrder>, offset: number, size: number, query?: string): Promise<[ClubOrder[], number]> {
+    if (!query) return Promise.all([
+      this.orders.find(scope).sort({ _id: -1 }).skip(offset).limit(size).readConcern('majority').lean().exec(),
+      this.orders.countDocuments(scope).readConcern('majority').exec(),
+    ]);
+    const [result] = await this.orders.aggregate<{ items: { _id: Types.ObjectId }[]; totals: { count: number }[] }>([
+      { $match: scope }, { $sort: { _id: -1 } }, ...this.searchFilters(query), { $project: { _id: 1 } },
+      { $facet: {
+        items: [{ $skip: offset }, { $limit: size }],
+        totals: [{ $count: 'count' }],
+      } },
+    ]).readConcern('majority').exec();
+    const orders = result.items.length ? await this.orders.find({ ...scope, _id: { $in: result.items.map(order => order._id) } })
+      .sort({ _id: -1 }).readConcern('majority').lean().exec() : [];
+    return [orders, result.totals[0]?.count ?? 0];
+  }
+
   private searchOrders(scope: QueryFilter<ClubOrder>, query: string) {
-    const keyword = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('\0', '\\x00'), 'i');
     return this.orders.aggregate<ClubOrder>([
-      { $match: scope },
-      { $sort: { _id: -1 } },
+      { $match: scope }, { $sort: { _id: -1 } }, ...this.searchFilters(query),
+      { $limit: batchSize },
+      { $unset: ['dashboardSearchUsers', 'dashboardSearchNames'] },
+    ]).readConcern('majority').exec();
+  }
+
+  private searchFilters(query: string): PipelineStage[] {
+    const keyword = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('\0', '\\x00'), 'i');
+    return [
       { $set: { dashboardSearchUsers: ['$customerUserId', '$selectedCustomerUserId', '$dispatcherUserId'] } },
       { $lookup: { from: 'users', localField: 'dashboardSearchUsers', foreignField: '_id', as: 'dashboardSearchNames', pipeline: [{ $project: { _id: 0, nickname: 1 } }] } },
       { $match: { $or: [
@@ -224,9 +260,7 @@ export class ClubDashboardService {
         { recipientGameAccount: keyword }, { customerLabel: keyword }, { newCustomerNickname: keyword },
         { dashboardSearchUsers: keyword }, { 'dashboardSearchNames.nickname': keyword },
       ] } },
-      { $limit: batchSize },
-      { $unset: ['dashboardSearchUsers', 'dashboardSearchNames'] },
-    ]).readConcern('majority').exec();
+    ];
   }
 
   private async projectBatch(initial: ClubOrder[], options: DashboardReadOptions): Promise<DashboardReadResult[]> {

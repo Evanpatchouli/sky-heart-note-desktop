@@ -18,6 +18,8 @@ export type DashboardOrderQuery = {
   q?: string;
   after?: string;
   limit?: number;
+  page?: number;
+  pageSize?: number;
 };
 
 export interface DashboardOrderRow {
@@ -132,4 +134,6 @@ export interface ClubDashboard {
 export interface DashboardOrderList {
   items: DashboardOrderRow[];
   nextCursor: string | null;
+  total?: number;
+  page?: number;
 }

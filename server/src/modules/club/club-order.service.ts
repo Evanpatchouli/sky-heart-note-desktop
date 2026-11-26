@@ -10,7 +10,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { calculateGiftQuote, estimateReceivedHearts, giftFulfillmentSegments } from '@sky-club/common';
+import { calculateGiftQuote, comparePersonalAssignments, estimateReceivedHearts, giftFulfillmentSegments, personalAssignmentStatus } from '@sky-club/common';
 import type {
   CommissionRule,
   CustomerQuote,
@@ -34,6 +34,8 @@ import {
 import { ClubCustomerService } from './club-customer.service';
 import { UserDispatchActivationService } from '../user-module/user-dispatch-activation.service';
 import { ClubDirectoryService } from './club-directory.service';
+import { collectFilteredPage, listByPage } from './club-list-pagination';
+import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
 import { continuationView } from './club-continuation.service';
 import { ClubGiftSupervision, canContinueGiftOrder, giftExceptionScope } from './club-gift-supervision';
@@ -56,6 +58,7 @@ import type {
   AgreedReportDatesDto,
   AgreementDeadlineDto,
   FulfillmentExceptionsQuery,
+  FulfillmentReportsQuery,
   PersonalScheduleDto,
 } from './club-fulfillment.dto';
 import {
@@ -416,14 +419,14 @@ export class ClubOrderService implements OnModuleInit {
   async listPendingAssignmentOrders(
     clubId: string,
     actorUserId: string,
-    { after, limit }: ClubOrderQuery,
+    { after, limit, page, pageSize }: ClubOrderQuery,
   ) {
     await this.directory.requireAssignmentLeader(clubId, actorUserId);
-    const { orders, nextCursor } = await this.list(
+    const { orders, ...pagination } = await this.list(
       { ...clientOrderScope, clubId, dispatchStatus: 'pending_assignment' },
-      { after, limit },
+      { after, limit, page, pageSize },
     );
-    return { items: orders.map(orderSummary), nextCursor };
+    return { items: orders.map(orderSummary), ...pagination };
   }
 
   async assignPendingOrder(
@@ -498,7 +501,7 @@ export class ClubOrderService implements OnModuleInit {
 
   async listCustomerOrders(clubId: string, userId: string, query: ClubOrderQuery) {
     await this.directory.requireClub(clubId);
-    const { orders, nextCursor } = await this.list(
+    const { orders, ...pagination } = await this.list(
       {
         clubId,
         customerUserId: userId,
@@ -523,7 +526,7 @@ export class ClubOrderService implements OnModuleInit {
           giftProgress[index],
         ),
       ),
-      nextCursor,
+      ...pagination,
     };
   }
 
@@ -555,6 +558,9 @@ export class ClubOrderService implements OnModuleInit {
     query: EmployeeClubOrderQuery,
   ) {
     await this.directory.requireMember(clubId, userId);
+    if (query.responsibility === 'executor' && query.assignmentView) {
+      return this.listPersonalAssignments(clubId, userId, query);
+    }
     const scope =
       query.responsibility === 'dispatcher'
         ? { clubId, dispatcherUserId: userId }
@@ -567,7 +573,7 @@ export class ClubOrderService implements OnModuleInit {
         ? { $or: [{ 'giftPriceAdjustments.0': { $exists: true } }, { priceAdjustment: { $exists: true } },
           { 'priceAdjustmentHistory.0': { $exists: true } }, { 'priceAdjustmentReviews.0': { $exists: true } }] }
         : {};
-    const { orders, nextCursor } = await this.list({ ...scope, ...dispatchFilter }, query);
+    const { orders, ...pagination } = await this.list({ ...scope, ...dispatchFilter }, query);
     const claimedOrderIds = orders
       .filter((order) => order.shares.some((share) => share.userId === userId))
       .map((order) => order._id);
@@ -595,7 +601,85 @@ export class ClubOrderService implements OnModuleInit {
           ...(activationOrders?.has(orderId) ? { customerActivationAvailable: true } : {}),
         };
       }),
-      nextCursor,
+      ...pagination,
+    };
+  }
+
+  private async personalListRows(orders: ClubOrder[], userId: string) {
+    const historical = orders.filter(order => order.dispatchPricing?.priceUnit !== 'gift_times');
+    const gifts = orders.filter(order => order.dispatchPricing?.priceUnit === 'gift_times');
+    const [totals, pendingReports, giftFacts, names] = await Promise.all([
+      this.delivery.totals(historical.map(order => order._id)),
+      this.delivery.pendingPersonalReports(historical, userId),
+      giftFactsForOrders(this.orders.db.collection('club_daily_reports'), gifts),
+      this.directory.memberNicknames([...new Set(orders.flatMap(order => [
+        ...(order.dispatcherUserId ? [order.dispatcherUserId] : []),
+        ...(order.dispatcherUserId === userId && order.customerLinkStatus === 'verified' && order.customerUserId ? [order.customerUserId] : []),
+      ]))]),
+    ]);
+    const totalsByOrder = byDeliveryOrder(totals);
+    const giftFactsById = giftFactsByShare(giftFacts);
+    return orders.map(order => {
+      const people = assignmentPeople(order, userId, names);
+      if (order.dispatchPricing?.priceUnit === 'gift_times') return { ...giftAssignment(order, userId, giftFactsById), ...people };
+      const id = order._id.toHexString();
+      const { delivery, recipientGameAccount, shares } = employeeView(order, userId, totalsByOrder.get(id), undefined, pendingReports.get(id) ?? 0);
+      return { id, recipientGameAccount, shares: shares.map(({ hearts }) => ({ hearts })),
+        delivery: delivery && {
+          myGiftTimes: delivery.myGiftTimes, myObservedHearts: delivery.myObservedHearts, myCreditedHearts: delivery.myCreditedHearts,
+          myRemainingHearts: delivery.myRemainingHearts, myExcessHearts: delivery.myExcessHearts, myStoppedHearts: delivery.myStoppedHearts,
+          myPendingReports: delivery.myPendingReports, myReportSyncPending: delivery.myReportSyncPending, holdReason: delivery.holdReason,
+        },
+        personalSchedule: personalScheduleView(order, userId), ...people };
+    });
+  }
+
+  private async listPersonalAssignments(clubId: string, userId: string, query: EmployeeClubOrderQuery) {
+    type Row = Awaited<ReturnType<ClubOrderService['personalListRows']>>[number];
+    const page = query.assignmentView === 'overview' ? undefined : numberedPage(query) ?? { offset: 0, size: 10 };
+    const search = query.assignmentSearch?.trim().toLocaleLowerCase();
+    const sort = query.assignmentView === 'table' ? query.assignmentSort ?? 'name' : undefined;
+    const items: Row[] = [];
+    let lastItems: Row[] = [];
+    let total = 0;
+    let allOrders = 0;
+    let accepted = 0n, delivered = 0n, hearts = 0n, known = 0, unknown = 0, unknownOrders = 0, giftOrders = 0;
+    const scope = {
+      ...personalAssignmentScope(clubId, userId),
+      $nor: [incompleteCustomerLink],
+      ...(query.source ? { source: query.source } : {}),
+    };
+    const cursor = this.orders.find(scope).sort({ _id: -1 }).lean().cursor();
+    await cursor.eachAsync(async orders => {
+      for (const row of await this.personalListRows(orders, userId)) {
+        allOrders++;
+        if ('giftProgress' in row && row.giftProgress) {
+          const progress = row.giftProgress;
+          accepted += BigInt(progress.acceptedGiftTimes);
+          delivered += BigInt(progress.deliveredGiftTimes);
+          hearts += BigInt(progress.knownReceivedHearts);
+          known += progress.knownReceivedLines;
+          unknown += progress.unknownReceivedLines;
+          if (progress.actualReceivedHearts === null) unknownOrders++;
+          giftOrders++;
+        }
+        if (query.assignmentStatus && personalAssignmentStatus(row) !== query.assignmentStatus) continue;
+        if (search && ![row.recipientGameAccount, row.id, row.dispatcher?.userId, row.dispatcher?.nickname,
+          row.customer?.userId, row.customer?.nickname].some(value => value?.toLocaleLowerCase().includes(search))) continue;
+        const index = total++;
+        if (!page || sort || (index >= page.offset && items.length < page.size)) items.push(row);
+        else if (index < page.offset) {
+          if (index % page.size === 0) lastItems = [];
+          lastItems.push(row);
+        }
+      }
+    }, { batchSize: 50 });
+    if (sort) items.sort((first, second) => comparePersonalAssignments(first, second, sort, query.assignmentDirection === 'desc'));
+    const offset = page ? Math.min(page.offset, Math.floor(Math.max(0, total - 1) / page.size) * page.size) : 0;
+    return {
+      items: page && sort ? items.slice(offset, offset + page.size) : page && offset < page.offset ? lastItems : items,
+      total,
+      summary: { allOrders, accepted: String(accepted), delivered: String(delivered), hearts: String(hearts), known, unknown, unknownOrders, giftOrders },
     };
   }
 
@@ -699,9 +783,9 @@ export class ClubOrderService implements OnModuleInit {
     };
   }
 
-  async getDispatchPeriodReports(clubId: string, userId: string, orderId: string, through?: string, after?: string) {
+  async getDispatchPeriodReports(clubId: string, userId: string, orderId: string, query: FulfillmentReportsQuery) {
     const order = await this.requirePublishedDispatch(clubId, userId, orderId);
-    return this.delivery.dispatchPeriodReports(order, through, after);
+    return this.delivery.dispatchPeriodReports(order, query);
   }
 
   async previewDeliveryPrice(clubId: string, userId: string, orderId: string, shift: DeliveryPeriodShift) {
@@ -724,7 +808,6 @@ export class ClubOrderService implements OnModuleInit {
   ) {
     await this.directory.requireMember(clubId, userId);
     const { through, source } = query;
-    const limit = query.limit ?? 15;
     const scope: QueryFilter<ClubOrder> = {
       clubId,
       dispatcherUserId: userId,
@@ -734,11 +817,11 @@ export class ClubOrderService implements OnModuleInit {
         { 'shares.agreedReportDates': { $lte: through } },
       ],
     };
-    const items: {
+    const page = collectFilteredPage<{
       order: ReturnType<typeof orderSummary>;
       fulfillment: DispatchFulfillment | GiftDispatchSupervision;
-    }[] = [];
-    let after = query.after;
+    }>(query, 15, item => item.order.id);
+    let after = numberedPage(query) ? undefined : query.after;
     do {
       const { orders, nextCursor } = await this.list(scope, { after, source, limit: 25 });
       const historical = orders.filter(order => order.heartDelivery.requestedGiftTimes === undefined);
@@ -752,8 +835,7 @@ export class ClubOrderService implements OnModuleInit {
         if (order.heartDelivery.requestedGiftTimes !== undefined) {
           const giftView = giftViews[index];
           if (!giftView) continue;
-          if (items.length === limit) return { items, nextCursor: items.at(-1)!.order.id };
-          items.push({ order: orderSummary(order), fulfillment: giftView });
+          if (page.add({ order: orderSummary(order), fulfillment: giftView })) return page.result();
           continue;
         }
         const view = byId.get(order._id.toHexString())!;
@@ -764,15 +846,14 @@ export class ClubOrderService implements OnModuleInit {
           return share.overdue || days.length ? [{ ...share, days }] : [];
         });
         if (!view.overdue && !shares.length) continue;
-        if (items.length === limit) return { items, nextCursor: items.at(-1)!.order.id };
-        items.push({
-          order: orderSummary(orders[index]),
+        if (page.add({
+          order: orderSummary(order),
           fulfillment: { ...view, shares },
-        });
+        })) return page.result();
       }
       after = nextCursor ?? undefined;
     } while (after);
-    return { items, nextCursor: null };
+    return page.result();
   }
 
   private async dispatchProgress(orders: readonly ClubOrder[], through?: string) {
@@ -1298,15 +1379,12 @@ export class ClubOrderService implements OnModuleInit {
       throw new ForbiddenException('查看规则快照需要本俱乐部抽成配置权限');
     }
     const canReadFinance = permissions.includes('CLUB_FINANCE_READ');
-    const { orders, nextCursor } = await this.list(
-      {
-        clubId,
-        dispatchStatus: 'published',
-        'dispatchPricing.version': query.version ?? { $exists: true },
-        ...(query.basis ? { 'dispatchPricing.basis': query.basis } : {}),
-      },
-      query,
-    );
+    const { rows: orders, ...page } = await listByPage(this.orders, {
+      clubId, $nor: [incompleteCustomerLink], dispatchStatus: 'published',
+      'dispatchPricing.version': query.version ?? { $exists: true },
+      ...(query.basis ? { 'dispatchPricing.basis': query.basis } : {}),
+      ...(query.source ? { source: query.source } : {}),
+    }, query);
     const names = await this.directory.memberNicknames(
       [...new Set(orders.flatMap(({ dispatcherUserId }) => dispatcherUserId ? [dispatcherUserId] : []))],
     );
@@ -1335,7 +1413,7 @@ export class ClubOrderService implements OnModuleInit {
         ];
       },
     );
-    return { items, nextCursor };
+    return { items, ...page };
   }
 
   async listAdminOrders(
@@ -1376,22 +1454,12 @@ export class ClubOrderService implements OnModuleInit {
   }
 
   private async list(scope: QueryFilter<ClubOrder>, query: ClubOrderQuery) {
-    const limit = query.limit ?? 25;
-    const orders = await this.orders
-      .find({
-        ...scope,
-        $nor: [incompleteCustomerLink],
-        ...(query.source ? { source: query.source } : {}),
-        ...(query.after
-          ? { _id: { $lt: new Types.ObjectId(query.after) } }
-          : {}),
-      })
-      .sort({ _id: -1 })
-      .limit(limit + 1)
-      .lean();
-    const nextCursor =
-      orders.length > limit ? orders[limit - 1]._id.toHexString() : null;
-    return { orders: orders.slice(0, limit), nextCursor };
+    const { rows, ...pagination } = await listByPage(this.orders, {
+      ...scope,
+      $nor: [incompleteCustomerLink],
+      ...(query.source ? { source: query.source } : {}),
+    }, query);
+    return { orders: rows, ...pagination };
   }
 
   private async get(orderId: string, scope: QueryFilter<ClubOrder>) {

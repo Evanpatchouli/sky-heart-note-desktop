@@ -6,10 +6,12 @@ import {
   COMMISSION_BASES, commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, estimateReceivedHearts, formatCentsAsYuan, parseYuanAsCents,
   type CommissionBasis, type CommissionRule,
 } from "@sky-club/common";
+import { ListPagination } from "@sky-club/common/pagination";
 import { getCommissionRule, getDispatchHistory, saveCommissionRule, type AdminClub, type DispatchPricingRow } from "@/api/club.api";
 import type { AdminClubContext } from "../home";
 import { sourceLabels } from "./dashboard-shared";
 import ClubPromotions from "./promotions";
+import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 type RuleFields = { amount: string | null };
 
@@ -144,33 +146,29 @@ function CommissionPreview({ amount }: { amount: number }) {
   </Flex>;
 }
 
-type HistoryFilters = { source?: DispatchPricingRow["source"]; basis?: CommissionBasis; version?: number };
-
 function DispatchHistory({ club }: { club: AdminClub }) {
-  const [filters, setFilters] = useState<HistoryFilters>({});
-  const [cursors, setCursors] = useState<string[]>([]);
+  const { params, page, pageSize, update, changePage } = useListSearchParams("snapshotPage", "snapshotPageSize");
+  const sourceValue = params.get("snapshotSource");
+  const source = sourceValue && Object.hasOwn(sourceLabels, sourceValue) ? sourceValue as DispatchPricingRow["source"] : undefined;
+  const basis = COMMISSION_BASES.find(value => value === params.get("snapshotBasis"));
+  const versionValue = Number(params.get("snapshotVersion"));
+  const version = Number.isSafeInteger(versionValue) && versionValue > 0 ? versionValue : undefined;
   const [result, setResult] = useState<{ key: string; data?: Awaited<ReturnType<typeof getDispatchHistory>>; error?: string }>();
   const [attempt, setAttempt] = useState(0);
   const canReadFinance = club.permissions.includes("CLUB_FINANCE_READ");
-  const { source, basis, version } = filters;
-  const after = cursors.at(-1);
-  const key = `${source ?? ""}/${basis ?? ""}/${version ?? ""}/${after ?? ""}/${attempt}/${canReadFinance}`;
+  const key = JSON.stringify([source, basis, version, page, pageSize, attempt, canReadFinance]);
   const current = result?.key === key ? result : undefined;
 
   useEffect(() => {
     let active = true;
-    getDispatchHistory({ source, basis, version, after }).then(data => {
+    getDispatchHistory({ source, basis, version, page, pageSize }).then(data => {
       if (active) setResult({ key, data });
     }).catch(err => {
       if (active) setResult({ key, error: errorText(err, "规则快照加载失败") });
     });
     return () => { active = false; };
-  }, [source, basis, version, after, key]);
-
-  function filter(change: HistoryFilters) {
-    setFilters(value => ({ ...value, ...change }));
-    setCursors([]);
-  }
+  }, [source, basis, version, page, pageSize, key]);
+  usePageCorrection(page, pageSize, current?.data?.total, changePage);
 
   function dispatcher(row: DispatchPricingRow) {
     if (!row.dispatcherUserId) return "未记录";
@@ -194,11 +192,11 @@ function DispatchHistory({ club }: { club: AdminClub }) {
     <Typography.Title level={5} style={{ margin: 0 }}>已派发送心订单的规则快照</Typography.Title>
     <Flex gap="small" wrap>
       <Select placeholder="全部来源" aria-label="快照订单来源" allowClear value={source} style={{ width: 150 }}
-        options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} onChange={value => filter({ source: value })} />
+        options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} onChange={value => update({ snapshotSource: value, snapshotPage: undefined })} />
       <Select placeholder="全部计抽口径" aria-label="快照计抽口径" allowClear value={basis} style={{ width: 160 }}
-        options={COMMISSION_BASES.map(value => ({ value, label: commissionBasisLabel[value] }))} onChange={value => filter({ basis: value })} />
+        options={COMMISSION_BASES.map(value => ({ value, label: commissionBasisLabel[value] }))} onChange={value => update({ snapshotBasis: value, snapshotPage: undefined })} />
       <InputNumber placeholder="规则版本" aria-label="快照规则版本" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={version ?? null}
-        style={{ width: 120 }} onChange={value => filter({ version: value && Number.isSafeInteger(value) && value > 0 ? value : undefined })} />
+        style={{ width: 120 }} onChange={value => update({ snapshotVersion: value && Number.isSafeInteger(value) && value > 0 ? String(value) : undefined, snapshotPage: undefined })} />
       <Button onClick={() => setAttempt(value => value + 1)}>刷新快照</Button>
     </Flex>
     {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
@@ -224,12 +222,6 @@ function DispatchHistory({ club }: { club: AdminClub }) {
             })),
           ]} />,
         }} />}
-    {after || current?.data?.nextCursor ? <Flex gap="small">
-      <Button disabled={!after} onClick={() => setCursors(value => value.slice(0, -1))}>上一页</Button>
-      <Button disabled={!current?.data?.nextCursor} onClick={() => {
-        const next = current?.data?.nextCursor;
-        if (next) setCursors(value => [...value, next]);
-      }}>下一页</Button>
-    </Flex> : null}
+    {current?.data ? <ListPagination page={page} pageSize={pageSize} total={current.data.total} onChange={changePage} label="规则快照分页" /> : null}
   </Flex>;
 }

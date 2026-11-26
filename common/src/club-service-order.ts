@@ -62,4 +62,6 @@ export interface ServiceOrderView {
 export interface ServiceOrderPage {
   items: ServiceOrderView[];
   nextCursor: string | null;
+  total?: number;
+  page?: number;
 }

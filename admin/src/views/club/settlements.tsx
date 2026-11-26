@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router";
-import { Alert, Button, Card, Collapse, Descriptions, Drawer, Empty, Flex, Grid, Spin, Table, Tabs, Tag, Typography } from "antd";
+import { useLocation, useNavigate, useOutletContext, useSearchParams } from "react-router";
+import { Alert, Button, Card, Collapse, DatePicker, Descriptions, Drawer, Empty, Flex, Form, Grid, Input, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
+import dayjs, { type Dayjs } from "dayjs";
 import {
   commissionBasisLabel, commissionUnit, formatCentsAsYuan, priceAdjustmentStateLabel, settlementIssueLabel,
-  giftSettlementStatusLabel, type GiftSettlementRow, type AdminGiftSettlement,
-  terminationReviewLabel, type AdminSettlement, type DispatchTermination, type PriceAdjustment, type SettlementOrderRow, type ServiceBusinessType,
+  settlementBusinessLabels, settlementOrderStatusLabels, type AdminGiftSettlement,
+  terminationReviewLabel, type AdminSettlement, type DispatchTermination, type PriceAdjustment, type ServiceBusinessType,
+  type SettlementBusiness, type SettlementOrderListItem, type SettlementOrderListPage, type SettlementOrderStatus,
 } from "@sky-club/common";
-import { getSettlement, getSettlements } from "@/api/club.api";
+import { getSettlement, getSettlementOrders } from "@/api/club.api";
 import type { AdminClubContext } from "../home";
 import GiftSettlementDetail from "./gift-settlement-detail";
+import { FilterableTable } from "@/components/FilterableTable";
 import ClubBalanceCard from "./club-balance";
 import WithdrawalPayments from "./withdrawal-payments";
 import FinanceOverview from "./finance-overview";
 import { ServiceOrders } from "@sky-club/common/service-orders";
+import { lastPage, ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import { useLoginStore } from "@/auth/store";
 
 const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
@@ -36,6 +40,8 @@ function requestError(error: unknown) {
 export default function Settlements() {
   const { club, loadFailed, reload } = useOutletContext<AdminClubContext>();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const token = useLoginStore(state => state.token) ?? "";
   const userId = useLoginStore(state => state.userInfo?.id) ?? "";
   const selected = club?.permissions.includes("CLUB_FINANCE_READ") ? club : null;
@@ -49,16 +55,37 @@ export default function Settlements() {
   const view = params.get("view") === "ledger" ? "ledger" : "orders";
   const { md } = Grid.useBreakpoint();
 
-  function showOrder(order?: string, calculation?: string) {
+  function showDetail(order?: string, calculation?: string, serviceBusiness?: ServiceBusinessType) {
     if (!selected) return;
-    setParams({ ...(view === "ledger" ? { view } : {}), ...(order ? { order } : {}), ...(calculation ? { calculation } : {}) }, { replace: true });
+    const fromList = location.state?.fromSettlementList === true;
+    const detailOpen = !!(orderId || serviceOrderId);
+    if (!order && detailOpen && fromList) {
+      void navigate(-1);
+      return;
+    }
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (business && !next.has("filterBusiness") && (!serviceOrderId || (!order && !fromList && view === "orders"))) {
+        next.set("filterBusiness", business);
+      }
+      for (const key of ["order", "calculation", "business", "serviceOrder"]) next.delete(key);
+      if (order && serviceBusiness) {
+        next.set("business", serviceBusiness);
+        next.set("serviceOrder", order);
+      } else if (order) {
+        next.set("order", order);
+        if (calculation) next.set("calculation", calculation);
+      }
+      return next;
+    }, { replace: detailOpen || !order, state: order ? { fromSettlementList: detailOpen ? fromList : true } : undefined });
   }
-  function showBalanceOrder(id: string, business?: ServiceBusinessType, calculationId?: string) {
-    if (business) setParams({ view: "ledger", business, serviceOrder: id });
-    else showOrder(id, calculationId);
-  }
-  function showServiceOrder(id?: string) {
-    if (business && selected) setParams({ ...(view === "ledger" ? { view } : {}), business, ...(id ? { serviceOrder: id } : {}) });
+  function showView(key: string) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      for (const name of ["order", "calculation", "business", "serviceOrder", "view"]) next.delete(name);
+      if (key === "ledger") next.set("view", "ledger");
+      return next;
+    });
   }
 
   return <Flex vertical gap="middle">
@@ -70,92 +97,199 @@ export default function Settlements() {
         {mayPay ? <WithdrawalPayments onSaved={refreshBalance} /> : null}
         {selected ? <>
           <FinanceOverview revision={balanceRevision} onRefresh={refreshBalance} />
-          <Tabs activeKey={view} onChange={key => setParams(key === "ledger" ? { view: "ledger" } : {})} items={[
-            { key: "orders", label: "结算订单", children: <>
-              <nav aria-label="财务业务类型" className="service-business-switch">
-                <Button aria-current={!business ? "page" : undefined} onClick={() => setParams({})}>送心</Button>
-                <Button aria-current={business === "daily_run" ? "page" : undefined} onClick={() => setParams({ business: "daily_run" })}>代跑</Button>
-                <Button aria-current={business === "companionship" ? "page" : undefined} onClick={() => setParams({ business: "companionship" })}>陪玩</Button>
-              </nav>
-              {business ? <ServiceOrders key={`${userId}:${business}:${balanceRevision}`} app="admin" userId={userId} token={token}
-                business={business} scope="finance" onOpen={showServiceOrder} /> : <SettlementList onOpen={showOrder} revision={balanceRevision} />}
-            </> },
-            { key: "ledger", label: "全部入账流水", children: <ClubBalanceCard revision={balanceRevision} onOpen={showBalanceOrder} /> },
+          <Tabs activeKey={view} onChange={showView} items={[
+            { key: "orders", label: "结算订单", children: <SettlementList revision={balanceRevision}
+              onOpen={(id, type) => showDetail(id, undefined, type === "heart_delivery" ? undefined : type)} /> },
+            { key: "ledger", label: "全部入账流水", children: <ClubBalanceCard revision={balanceRevision}
+              onOpen={(id, type, calculation) => showDetail(id, calculation, type)} /> },
           ]} />
-          {business && serviceOrderId ? <Drawer title="订单结算核对" open onClose={() => showServiceOrder()} size={md ? 760 : "100%"}>
+          {business && serviceOrderId ? <Drawer title="订单结算核对" open onClose={() => showDetail()} size={md ? 760 : "100%"}>
             <ServiceOrders key={serviceOrderId} app="admin" userId={userId} token={token} business={business}
-              scope="finance" orderId={serviceOrderId} onOpen={showServiceOrder} onWrite={refreshBalance} />
+              scope="finance" orderId={serviceOrderId} onOpen={id => showDetail(id, undefined, business)} onWrite={refreshBalance} />
           </Drawer> : null}
         </> : null}
-        {selected && !business ? <Drawer title="订单结算核算" open={!!orderId} onClose={() => showOrder()} size={md ? 760 : "100%"} destroyOnHidden>
+        {selected ? <Drawer title="订单结算核算" open={!!orderId} onClose={() => showDetail()} size={md ? 760 : "100%"} destroyOnHidden>
           {orderId ? <SettlementDetail key={`${orderId}/${calculationId ?? ""}`}
             orderId={orderId} calculationId={calculationId} compact={!md}
-            onChange={id => showOrder(orderId, id)} onClosed={refreshBalance} /> : null}
+            onChange={id => showDetail(orderId, id)} onClosed={refreshBalance} /> : null}
         </Drawer> : null}
       </>}
   </Flex>;
 }
 
-function SettlementList({ onOpen, revision }: { onOpen: (id: string) => void; revision: number }) {
-  const [rows, setRows] = useState<(SettlementOrderRow | GiftSettlementRow)[]>([]);
-  const [cursor, setCursor] = useState<string>();
-  const [next, setNext] = useState<string | null>(null);
-  const [pending, setPending] = useState(true);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const { lg } = Grid.useBreakpoint();
+const settlementFilterKeys = ["filterOrder", "filterBusiness", "closedFrom", "closedThrough", "status"] as const;
+const settlementUnits = { hearts: "颗", gift_times: "次", days: "天", slots: "时段" } as const;
+const emptySettlementPage: SettlementOrderListPage = { items: [], total: 0 };
 
-  useEffect(() => {
-    let active = true;
-    getSettlements(cursor).then(result => {
-      if (!active) return;
-      setRows(result.items);
-      setNext(result.nextCursor);
-    }).catch(reason => {
-      if (active) setError(requestError(reason));
-    }).finally(() => { if (active) setPending(false); });
-    return () => { active = false; };
-  }, [cursor, attempt, revision]);
+type SettlementFilters = {
+  orderId?: string;
+  businessType?: SettlementBusiness;
+  closed?: [Dayjs | null, Dayjs | null];
+  status?: SettlementOrderStatus;
+};
 
-  function loadPage(after?: string) {
-    setPending(true);
-    setError("");
-    setCursor(after);
-    setAttempt(value => value + 1);
-  }
+function knownOption<T extends string>(options: Record<T, string>, value: string | null) {
+  return value && Object.hasOwn(options, value) ? value as T : undefined;
+}
 
-  return <Flex vertical gap="small">
-    <Button style={{ alignSelf: "flex-end" }} onClick={() => loadPage(cursor)} loading={pending}>刷新列表</Button>
-    {error ? <Alert type="error" showIcon title={error} /> :
-      <Table<SettlementOrderRow | GiftSettlementRow> rowKey="orderId" size="small" dataSource={rows} loading={pending}
-        pagination={false} locale={{ emptyText: "暂无结算订单" }} columns={[
-          { title: "订单", render: (_, row) => <Flex vertical>
-            <Typography.Text strong>{sources[row.source]} · {"priceUnit" in row ? `${row.agreedGiftTimes} 次` : `${row.fulfillmentHearts ?? row.requestedHearts} 颗`}</Typography.Text>
-            <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>{row.orderId}</Typography.Text>
-            {!lg ? <Typography.Text type="secondary">
-              到账 {actualHearts(row)} · 实收 <Money cents={row.amounts?.receivedCents} /> · 净实收 <Money cents={row.amounts?.netReceivedCents} /> · 团费净额 <Money cents={row.amounts?.clubNetCents} />
-            </Typography.Text> : null}
-          </Flex> },
-          { title: "派发时间", responsive: ["xl"], render: (_, row) => date(row.publishedAt) },
-          { title: "实际到账", responsive: ["lg"], render: (_, row) => actualHearts(row) },
-          { title: "客户实收 / 净实收", responsive: ["lg"], render: (_, row) => <Flex vertical>
-            <Money cents={row.amounts?.receivedCents} /><Money cents={row.amounts?.netReceivedCents} />
-          </Flex> },
-          { title: "团费净额", responsive: ["lg"], render: (_, row) => <Money cents={row.amounts?.clubNetCents} /> },
-          { title: "结算状态", render: (_, row) => "priceUnit" in row ? giftSettlementStatusLabel[row.status]
-            : row.finalCalculation ? "曾生成" : "待核对" },
-          { title: "操作", width: 80, render: (_, row) => <Button size="small" onClick={() => onOpen(row.orderId)}>核对</Button> },
-        ]} />}
-    {cursor || next ? <Flex gap="small">
-      <Button disabled={pending || !cursor} onClick={() => loadPage()}>返回首页</Button>
-      <Button disabled={pending || !next} onClick={() => loadPage(next ?? undefined)}>下一页</Button>
-    </Flex> : null}
+function optionList<T extends string>(options: Record<T, string>) {
+  return Object.entries(options).map(([value, label]) => ({ value: value as T, label: label as string }));
+}
+
+function localDate(value?: string) {
+  const parsed = value ? dayjs(value) : null;
+  return parsed?.format("YYYY-MM-DD") === value ? parsed : null;
+}
+
+function closedTime(value: string | null) {
+  return value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "—";
+}
+
+function MobileCloseDates({ id, value, onChange }: {
+  id?: string; value?: SettlementFilters["closed"]; onChange?: (dates: SettlementFilters["closed"]) => void;
+}) {
+  const [from, through] = value ?? [null, null];
+  return <Flex align="center" gap={6}>
+    <Input type="date" id={id} aria-label="结单开始日期" value={from?.format("YYYY-MM-DD") ?? ""}
+      max={through?.format("YYYY-MM-DD")} onChange={event => onChange?.([localDate(event.target.value), through])} />
+    <span aria-hidden="true">至</span>
+    <Input type="date" aria-label="结单结束日期" value={through?.format("YYYY-MM-DD") ?? ""}
+      min={from?.format("YYYY-MM-DD")} onChange={event => onChange?.([from, localDate(event.target.value)])} />
   </Flex>;
 }
 
-function actualHearts(row: SettlementOrderRow | GiftSettlementRow) {
-  const { actualReceivedHearts, knownReceivedHearts } = row.amounts ?? {};
-  if (actualReceivedHearts != null) return `${actualReceivedHearts} 颗`;
+function SettlementSearchForm({ values, onApply, onRefresh, pending }: {
+  values: SettlementFilters; onApply: (values: SettlementFilters) => void; onRefresh: () => void; pending: boolean;
+}) {
+  const [form] = Form.useForm<SettlementFilters>();
+  const { sm } = Grid.useBreakpoint();
+  return <Form form={form} layout="vertical" onFinish={onApply} initialValues={values}>
+    <Flex wrap align="start" gap="small">
+      <Form.Item name="orderId" label="订单 ID" rules={[{
+        transform: (value?: string) => value?.trim(),
+        pattern: /^[a-f\d]{1,24}$/i, message: "请输入完整订单 ID 或十六进制前缀",
+      }]}>
+        <Input allowClear placeholder="完整 ID 或前缀" style={{ width: 210, maxWidth: "100%" }} />
+      </Form.Item>
+      <Form.Item name="businessType" label="业务板块">
+        <Select allowClear placeholder="全部业务" options={optionList(settlementBusinessLabels)} style={{ width: 130 }} />
+      </Form.Item>
+      <Form.Item name="closed" label="结单时间范围（北京时间）" style={{ maxWidth: "100%" }}>
+        {sm ? <DatePicker.RangePicker allowEmpty={[true, true]} format="YYYY-MM-DD" placeholder={["开始日期", "结束日期"]}
+          style={{ maxWidth: "100%" }} /> : <MobileCloseDates />}
+      </Form.Item>
+      <Form.Item name="status" label="结算状态">
+        <Select allowClear placeholder="全部状态" options={optionList(settlementOrderStatusLabels)} style={{ width: 145 }} />
+      </Form.Item>
+      <Flex gap="small" style={{ paddingTop: 30 }}>
+        <Button type="primary" htmlType="submit">筛选</Button>
+        <Button onClick={() => {
+          form.setFieldsValue({ orderId: "", businessType: undefined, closed: [null, null], status: undefined });
+          onApply({});
+        }}>重置</Button>
+        <Button onClick={onRefresh} loading={pending}>刷新列表</Button>
+      </Flex>
+    </Flex>
+  </Form>;
+}
+
+function SettlementList({ onOpen, revision }: { onOpen: (id: string, type: SettlementBusiness) => void; revision: number }) {
+  const [params, setParams] = useSearchParams();
+  const orderId = params.get("filterOrder") ?? undefined;
+  const businessType = knownOption(settlementBusinessLabels,
+    params.get("filterBusiness") ?? (params.has("serviceOrder") ? null : params.get("business")));
+  const closedFrom = params.get("closedFrom") ?? undefined;
+  const closedThrough = params.get("closedThrough") ?? undefined;
+  const status = knownOption(settlementOrderStatusLabels, params.get("status"));
+  const page = parsePage(params.get("page"));
+  const pageSize = parsePageSize(params.get("pageSize"));
+  const [settled, setSettled] = useState<{ key: string; data?: SettlementOrderListPage; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const { md, lg } = Grid.useBreakpoint();
+  const filterKey = JSON.stringify([orderId, businessType, closedFrom, closedThrough, status]);
+  const key = JSON.stringify([orderId, businessType, closedFrom, closedThrough, status, page, pageSize, attempt, revision]);
+  const data = settled?.data ?? emptySettlementPage;
+  const pending = settled?.key !== key;
+  const error = pending ? undefined : settled?.error;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getSettlementOrders({ orderId, businessType, closedFrom, closedThrough, status, page, pageSize }, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSettled({ key, data: result });
+    }).catch(reason => {
+      if (!controller.signal.aborted) setSettled({ key, error: requestError(reason) });
+    });
+    return () => controller.abort();
+  }, [orderId, businessType, closedFrom, closedThrough, status, page, pageSize, key]);
+
+  function updateFilters(values: SettlementFilters) {
+    const inputs = [values.orderId?.trim(), values.businessType, values.closed?.[0]?.format("YYYY-MM-DD"),
+      values.closed?.[1]?.format("YYYY-MM-DD"), values.status];
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete("page");
+      if (!next.has("serviceOrder")) next.delete("business");
+      settlementFilterKeys.forEach((key, index) => {
+        const value = inputs[index];
+        if (value) next.set(key, value);
+        else next.delete(key);
+      });
+      return next;
+    });
+  }
+
+  function changePage(newPage: number, newPageSize: number) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("page", String(newPage));
+      next.set("pageSize", String(newPageSize));
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    const maximum = lastPage(data.total, pageSize);
+    if (pending || error || page <= maximum) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("page", String(maximum));
+      return next;
+    }, { replace: true });
+  }, [data, error, page, pageSize, pending, setParams]);
+
+  return <Flex vertical gap="small">
+    <SettlementSearchForm key={filterKey} values={{
+      orderId, businessType, closed: closedFrom || closedThrough ? [localDate(closedFrom), localDate(closedThrough)] : undefined, status,
+    }} onApply={updateFilters} onRefresh={() => setAttempt(value => value + 1)} pending={pending} />
+    {error ? <Alert type="error" showIcon title={error} /> : null}
+    <Table<SettlementOrderListItem> rowKey={row => `${row.businessType}:${row.orderId}`} size="small" dataSource={error ? [] : data.items} loading={pending}
+        pagination={false} locale={{ emptyText: "暂无结算订单" }} columns={[
+          { title: "订单", render: (_, row) => <Flex vertical>
+            <Typography.Text strong>{sources[row.source]} · {row.agreedQuantity} {settlementUnits[row.unit]}</Typography.Text>
+            <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>{row.orderId}</Typography.Text>
+            {!lg ? <Typography.Text type="secondary">
+              实绩 {actualQuantity(row)} · 实收 <Money cents={row.receivedCents} /> · 净实收 <Money cents={row.netReceivedCents} /> · 团费净额 <Money cents={row.clubNetCents} />
+            </Typography.Text> : null}
+            {!md && row.closedAt ? <Typography.Text type="secondary">结单 {closedTime(row.closedAt)}</Typography.Text> : null}
+          </Flex> },
+          { title: "业务板块", dataIndex: "businessType", render: (value: SettlementBusiness) => settlementBusinessLabels[value] },
+          { title: "派发时间", responsive: ["xl"], render: (_, row) => date(row.publishedAt) },
+          { title: "结单时间", responsive: ["md"], render: (_, row) => closedTime(row.closedAt) },
+          { title: "实际到账 / 验收", responsive: ["lg"], render: (_, row) => actualQuantity(row) },
+          { title: "客户实收 / 净实收", responsive: ["lg"], render: (_, row) => <Flex vertical>
+            <Money cents={row.receivedCents} /><Money cents={row.netReceivedCents} />
+          </Flex> },
+          { title: "团费净额", responsive: ["lg"], render: (_, row) => <Money cents={row.clubNetCents} /> },
+          { title: "结算状态", dataIndex: "status", render: (value: SettlementOrderStatus) => settlementOrderStatusLabels[value] },
+          { title: "操作", width: 80, render: (_, row) => <Button size="small" onClick={() => onOpen(row.orderId, row.businessType)}>核对</Button> },
+        ]} />
+    <ListPagination page={page} pageSize={pageSize} total={error ? 0 : data.total} onChange={changePage} disabled={pending} label="结算订单分页" />
+  </Flex>;
+}
+
+function actualQuantity({ unit, actualQuantity, knownReceivedHearts }: SettlementOrderListItem) {
+  const actualUnit = unit === "gift_times" ? "颗" : settlementUnits[unit];
+  if (actualQuantity != null) return `${actualQuantity} ${actualUnit}`;
   return knownReceivedHearts ? `已知 ${knownReceivedHearts} 颗` : "待核对";
 }
 
@@ -270,8 +404,9 @@ function SettlementDetail({ orderId, calculationId, compact, onChange, onClosed 
     <Collapse items={[
       { key: "quote", label: "派发报价段", children: pricing?.segments.map((segment, index) =>
         <Typography.Paragraph key={index}>第 {index + 1} 段 · {periods[segment.period]} · 付费 {segment.hearts} 颗 × <Money cents={segment.unitPriceCents} unit="颗" /> = <Money cents={segment.hearts * segment.unitPriceCents} />{segment.giftHearts ? ` · 赠心 ${segment.giftHearts} 颗` : ""}</Typography.Paragraph>) },
-      { key: "reports", label: `日报依据（${data.reports.length}）`, children: <Table rowKey="id" size="small"
-        dataSource={data.reports} pagination={{ pageSize: 10 }} columns={[
+      { key: "reports", label: `日报依据（${data.reports.length}）`, children: <FilterableTable rowKey="id" size="small"
+        dataSource={data.reports} listLabel="历史日报依据" filterLabel="搜索业务日、送心员或日报编号"
+        searchText={report => [report.businessDate, name(report.userId), report.id].join(" ")} columns={[
           { title: "日报", render: (_, report) => <Flex vertical>
             <span>{report.businessDate} · {name(report.userId)} · {kinds[report.kind]} V{report.version}</span>
             <Typography.Text style={{ overflowWrap: "anywhere" }}>{report.accountName} · {report.accountId}</Typography.Text>

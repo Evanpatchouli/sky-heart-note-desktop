@@ -28,6 +28,7 @@ export class UserModel {
     const [list, total] = await Promise.all([
       this.model
         .find(filter)
+        .sort({ _id: 1 })
         .skip((page - 1) * size)
         .limit(size)
         .populate('roles')

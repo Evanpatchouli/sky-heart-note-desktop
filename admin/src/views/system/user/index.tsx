@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as UserManageAPI from "@/api/user-manage.api";
 import * as RoleAPI from "@/api/role.api";
 import {
+  Alert,
   Button,
   Dropdown,
   Flex,
@@ -28,6 +29,7 @@ import {
   MoreOutlined,
 } from "@ant-design/icons";
 import type { PaginatedResult } from "@sky-club/common";
+import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "@sky-club/common/pagination";
 import { ifFalsy } from "@/utils/value";
 import USpan from "@/components/unimportant/uspan";
 import UA from "@/components/unimportant/ua";
@@ -36,16 +38,9 @@ import { useTitle } from "@evanpatchouli/react-hooks-kit";
 
 export default function UserManageView() {
   useTitle("用户管理 - WebApp");
-  const [userPage, setUserPage] = useState<
-    PaginatedResult<Record<string, any>>
-  >({
-    list: [],
-    total: 0,
-    page: 1,
-    size: 10,
-    totalPages: 1,
-  });
-  const [userQuery, setUserQuery] = useState({ page: 1, size: 10, id: "" });
+  const [userQuery, setUserQuery] = useState({ page: 1, size: DEFAULT_PAGE_SIZE, id: "" });
+  const [result, setResult] = useState<{ query: typeof userQuery; data?: PaginatedResult<UserManageAPI.ManagedUser>; error?: string }>();
+  const current = result?.query === userQuery ? result : undefined;
   const [phoneModal, setPhoneModal] = useState({ open: false, userId: "" });
   const [emailModal, setEmailModal] = useState({ open: false, userId: "" });
   const [roleModal, setRoleModal] = useState({ open: false, userId: "" });
@@ -53,7 +48,7 @@ export default function UserManageView() {
   const [emailForm] = Form.useForm();
   const [roleForm] = Form.useForm();
 
-  const [roles, setRoles] = useState<Array<Record<string, any>>>([]);
+  const [roles, setRoles] = useState<RoleAPI.RoleSummary[]>([]);
 
   const loadData = (page?: number, size?: number, id?: string) => {
     setUserQuery((current) => ({
@@ -73,7 +68,7 @@ export default function UserManageView() {
   }
 
   const handleMenuClick =
-    (record: Record<string, any>): MenuProps["onClick"] =>
+    (record: UserManageAPI.ManagedUser): MenuProps["onClick"] =>
     (info) => {
       switch (info.key) {
         case "bind_phone":
@@ -91,7 +86,7 @@ export default function UserManageView() {
           setRoleModal({ open: true, userId: record.id });
           roleForm.setFieldsValue({
             roles: record.roles
-              ? record.roles.map((role: Record<string, any>) => role.id)
+              ? record.roles.map(role => role.id)
               : [],
           });
           break;
@@ -125,7 +120,7 @@ export default function UserManageView() {
       }
     };
 
-  const createItems = (record: Record<string, any>): MenuProps["items"] => {
+  const createItems = (record: UserManageAPI.ManagedUser): MenuProps["items"] => {
     return [
       {
         label: "绑定手机",
@@ -164,7 +159,7 @@ export default function UserManageView() {
     ];
   };
 
-  const columns: ColumnsType<Record<string, any>> = [
+  const columns: ColumnsType<UserManageAPI.ManagedUser> = [
     {
       title: "昵称与用户 ID",
       dataIndex: "nickname",
@@ -202,10 +197,10 @@ export default function UserManageView() {
     {
       title: "角色",
       dataIndex: "roles",
-      render: (roles) =>
+      render: (roles: RoleAPI.RoleSummary[] | undefined) =>
         roles && roles.length > 0 ? (
           <Flex wrap="wrap" gap="small">
-            {roles.map((role: Record<string, any>) => (
+            {roles.map(role => (
               <Tag key={role.id} color="blue">
                 {role.role_name}
               </Tag>
@@ -275,23 +270,19 @@ export default function UserManageView() {
     const { page, size, id } = userQuery;
     UserManageAPI.queryUserPage({ page, size, id: id || undefined }).then((resp) => {
       if (cancelled) return;
-      setUserPage(
-        resp.getData() || {
-          list: [],
-          total: 0,
-          page,
-          size,
-          totalPages: 1,
-        },
-      );
-    });
+      const data = resp.getData();
+      if (!data) throw new Error(resp.getMessage());
+      const end = lastPage(data.total, size);
+      if (page > end) setUserQuery({ ...userQuery, page: end });
+      else setResult({ query: userQuery, data });
+    }).catch(() => { if (!cancelled) setResult({ query: userQuery, error: "用户加载失败" }); });
     return () => { cancelled = true; };
   }, [userQuery]);
 
   useEffect(() => {
-    RoleAPI.queryAllRoles({ withPermission: false }).then((resp) => {
+    void RoleAPI.queryAllRoles({ withPermission: false }).then((resp) => {
       setRoles(resp.getData() || []);
-    });
+    }).catch(() => { void message.error("角色选项加载失败"); });
   }, []);
   return (
     <div>
@@ -303,17 +294,17 @@ export default function UserManageView() {
         onSearch={searchById}
         style={{ width: 260, maxWidth: "100%", marginBottom: 16 }}
       />
+      {current?.error && <Alert type="error" title={current.error} action={<Button onClick={() => loadData()}>重试</Button>} />}
       <Table
-        dataSource={userPage.list}
+        loading={!current}
+        dataSource={current?.data?.list ?? []}
         rowKey={"id"}
         columns={columns}
-        pagination={{
-          pageSize: userPage.size,
-          total: userPage.total,
-          current: userPage.page,
-          onChange: (page, size) => loadData(page, size),
-        }}
+        scroll={{ x: "max-content" }}
+        pagination={false}
       />
+      <ListPagination label="用户分页" pageSize={userQuery.size} page={userQuery.page} total={current?.data?.total ?? 0}
+        disabled={!current} onChange={(page, size) => loadData(page, size)} />
       <Modal
         title="更新手机号"
         open={phoneModal.open}

@@ -1,17 +1,29 @@
 import type Resp from "@/models/Resp";
 import { createAppRequest } from "./request";
 import type { PaginatedResult } from "@sky-club/common";
+import type { RoleSummary } from "./role.api";
 
 const appRequest = createAppRequest("/admin/user-manage");
+
+export interface ManagedUser {
+  id: string;
+  nickname?: string;
+  username?: string;
+  email?: string;
+  phone?: string;
+  roles?: RoleSummary[];
+  status: number;
+  is_bootstrap_admin?: boolean;
+}
 
 export const queryUserPage = (params: {
   page: number;
   size: number;
   id?: string;
-}): Promise<Resp<PaginatedResult<Record<string, any>>>> =>
+}): Promise<Resp<PaginatedResult<ManagedUser>>> =>
   appRequest.get("/", { params });
 
-export const getUserDetail = (id: string): Promise<Resp<Record<string, any>>> =>
+export const getUserDetail = (id: string): Promise<Resp<Record<string, unknown>>> =>
   appRequest.get(`/${id}`);
 
 export const toggleUserStatus = (id: string): Promise<Resp<void>> =>

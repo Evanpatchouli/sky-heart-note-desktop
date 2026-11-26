@@ -140,6 +140,12 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.deepEqual(closed.close, confirmed);
   assert.equal(closed.finalCalculation.id, closeInput.calculationId);
   assert.equal(closed.canClose, false);
+  const closedDay = new Date(Date.parse(confirmed.closedAt) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const listedClosed = await admin('/settlements/orders?' + new URLSearchParams({
+    orderId: id, businessType: 'heart_delivery', status: 'closed', closedFrom: closedDay, closedThrough: closedDay,
+  }));
+  assert.equal(listedClosed.total, 1);
+  assert.equal(listedClosed.items[0].closedAt, confirmed.closedAt);
   const frozen = await ownAdmin(settlement + '/calculations/' + closeInput.calculationId);
   assert.equal(frozen.canClose, false);
   assert.deepEqual(frozen.postings, closed.postings);
@@ -154,6 +160,13 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.equal(firstPage.items.length, 1);
   assert.equal(secondPage.nextCursor, null);
   assert.equal(new Set([...firstPage.items, ...secondPage.items].map(row => `${row.eventId}:${row.memberUserId}`)).size, expectedPenalty ? 5 : 3);
+  const numberedPage = await ledger({ page: 2, pageSize: 1 });
+  assert.equal(numberedPage.total, expectedPenalty ? 5 : 3);
+  assert.deepEqual(numberedPage.items, secondPage.items.slice(0, 1));
+  const lastNumberedPage = await ledger({ page: 2, pageSize: 2, account: 'member', memberUserId: sender.id });
+  assert.equal(lastNumberedPage.total, expectedPenalty ? 2 : 1);
+  assert.deepEqual(lastNumberedPage.items, []);
+  assert.equal(lastNumberedPage.balanceCents, 100 - expectedPenalty);
   assert.deepEqual((await ledger({ account: 'club' })).items.map(({ memberUserId: _account, ...row }) => row), (await team()).entries);
   assert.equal((await ledger({ account: 'member', memberUserId: sender.id })).balanceCents, 100 - expectedPenalty);
   await admin('/finance/ledger?after=invalid', undefined, 'GET', 400);
@@ -269,18 +282,23 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
     assert.equal(summary.receivedCents, 50_110);
     assert.equal(summary.netReceivedCents, 50_080);
     assert.equal(summary.clubBalanceCents, 5000 - 25 + expectedPenalty);
-    const found = [];
+    const allPostings = [];
     let after;
     do {
       const page = await ledger({ account: 'club', limit: 100, ...(after ? { after } : {}) });
       assert.ok(page.items.length <= 100);
       assert.equal(page.balanceCents, summary.clubBalanceCents);
-      found.push(...page.items.filter(row => row.kind === 'service_club_fee'));
+      allPostings.push(...page.items);
       after = page.nextCursor;
     } while (after);
+    const found = allPostings.filter(row => row.kind === 'service_club_fee');
     assert.equal(found.length, 500);
     assert.equal(new Set(found.map(row => row.eventId)).size, 500);
     assert.equal(found.filter(row => row.businessType === 'companionship').length, 250);
+    const farPage = await ledger({ account: 'club', page: 26, pageSize: 20 });
+    assert.equal(farPage.total, allPostings.length);
+    assert.equal(farPage.balanceCents, summary.clubBalanceCents);
+    assert.deepEqual(farPage.items, allPostings.slice(500));
 
     const { close: _close, ...unposted } = service;
     const { insertedId } = await db.collection('club_service_orders').insertOne({ ...unposted, businessType: 'daily_run',

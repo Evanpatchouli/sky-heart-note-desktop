@@ -1,4 +1,5 @@
-import { Descriptions, Flex, Grid, Table, Typography } from "antd";
+import { Descriptions, Flex, Grid, Typography } from "antd";
+import { FilterableTable } from "@/components/FilterableTable";
 import { commissionBasisLabel, deliveryPeriodPreferenceLabel, type DashboardOrderDetail, type GiftDayAllocation, type GiftWindow } from "@sky-club/common";
 import { orderMoney, orderPerson, orderProgress, orderStatus, received, sourceLabels } from "./dashboard-shared";
 
@@ -50,7 +51,8 @@ export default function OrderFacts({ row }: { row: DashboardOrderDetail }) {
         {row.reportedGiftTimes !== null ? ` · 实际已送 ${row.reportedGiftTimes} 次` : ""}
         {row.claimableGiftTimes ? ` · 可承接 ${row.claimableGiftTimes} 次` : ""}
         {` · 到账 ${received(row.knownReceivedHearts, row.unknownReceivedLines, row.knownReceivedLines)}`}</Typography.Paragraph>
-      <Table<DashboardOrderDetail["members"][number]> rowKey="userId" size="small" pagination={false} dataSource={row.members}
+      <FilterableTable rowKey="userId" size="small" dataSource={row.members}
+        listLabel="承接与交付明细" filterLabel="搜索送心员昵称或 ID" searchText={member => [member.nickname, member.userId].join(" ")}
         locale={{ emptyText: "暂无承接记录" }} columns={[
           { title: "送心员", key: "member", render: (_, member) => orderPerson(member.nickname, member.userId, "未登记") },
           ...(sm || row.priceUnit === "hearts" ? [{ title: "承接份额", dataIndex: "assigned", align: "right" as const,

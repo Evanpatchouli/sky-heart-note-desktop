@@ -9,7 +9,6 @@ import type {
   AdminSettlement,
   AdminGiftSettlement,
   GiftSettlementCalculation,
-  GiftSettlementRow,
   PersonalGiftSettlement,
   PersonalSettlement,
   SettlementCalculation,
@@ -46,14 +45,14 @@ type CalculationMetadata = Pick<
   ClubSettlementCalculation,
   '_id' | 'version' | 'calculatedAt'
 >;
-const settlementOrders: QueryFilter<ClubOrder> = {
+export const settlementOrders = {
   $or: [
     ...giftSettlementOrders,
     { dispatchStatus: 'published', 'heartDelivery.requestedHearts': { $exists: true } },
   ],
-};
+} satisfies QueryFilter<ClubOrder>;
 
-function isGiftOrder(order: ClubOrder) {
+export function isGiftOrder(order: ClubOrder) {
   return order.dispatchPricing?.priceUnit === 'gift_times' ||
     !!order.giftTermination && order.receipt?.quote.priceUnit === 'gift_times';
 }
@@ -89,45 +88,47 @@ export class ClubSettlementService {
       .limit(limit + 1)
       .lean();
     const visible = orders.slice(0, limit);
-    const legacy = visible.filter(order => !isGiftOrder(order));
-    const existing = legacy.length
-      ? await this.calculations.aggregate<
-          CalculationMetadata & { orderId: Types.ObjectId }
-        >([
-          {
-            $match: {
-              clubId,
-              orderId: { $in: legacy.map((order) => order._id) },
+    const legacy = await this.legacyRows(clubId, visible.filter(order => !isGiftOrder(order)));
+    const items = await Promise.all(visible.map(order =>
+      isGiftOrder(order) ? this.gift.row(clubId, order._id) : legacy.get(order._id.toHexString())!,
+    ));
+    return {
+      items,
+      nextCursor: orders.length > limit ? items[limit - 1].orderId : null,
+    };
+  }
+
+  async legacyRows(clubId: string, legacy: ClubOrder[]) {
+    if (!legacy.length) return new Map<string, SettlementOrderRow>();
+    const orderIds = legacy.map(order => order._id);
+    const [existing, reports] = await Promise.all([
+      this.calculations.aggregate<CalculationMetadata & { orderId: Types.ObjectId }>([
+        { $match: { clubId, orderId: { $in: orderIds } } },
+        { $sort: { orderId: 1, calculatedAt: -1, _id: -1 } },
+        { $group: {
+          _id: '$orderId',
+          entry: {
+            $first: {
+              _id: '$_id',
+              orderId: '$orderId',
+              version: '$version',
+              calculatedAt: '$calculatedAt',
             },
           },
-          { $sort: { orderId: 1, calculatedAt: -1, _id: -1 } },
-          {
-            $group: {
-              _id: '$orderId',
-              entry: {
-                $first: {
-                  _id: '$_id',
-                  orderId: '$orderId',
-                  version: '$version',
-                  calculatedAt: '$calculatedAt',
-                },
-              },
-            },
-          },
-          { $replaceWith: '$entry' },
-        ])
-      : [];
+        } },
+        { $replaceWith: '$entry' },
+      ]),
+      this.reports.find({ orderId: { $in: orderIds } }).sort({ _id: 1 }).lean(),
+    ]);
     const byOrder = new Map(
       existing.map((item) => [item.orderId.toHexString(), item]),
     );
-    const reports = legacy.length ? await this.reports.find({ orderId: { $in: legacy.map(order => order._id) } }).sort({ _id: 1 }).lean() : [];
     const reportsByOrder = groupByOrder(reports, report => report.orderId.toHexString());
-    const items = await Promise.all(visible.map(async (order): Promise<SettlementOrderRow | GiftSettlementRow> => {
-      if (isGiftOrder(order)) return this.gift.row(clubId, order._id);
+    return new Map(legacy.map((order): [string, SettlementOrderRow] => {
       const orderId = order._id.toHexString();
       const calculation = calculateSettlement(order, reportsByOrder.get(orderId) ?? []);
       const { activity, totals } = calculation;
-      return {
+      return [orderId, {
         orderId, source: order.source, requestedHearts: order.heartDelivery.requestedHearts ?? 0,
         ...activityQuantities(order), publishedAt: order.publishedAt?.toISOString() ?? null,
         finalCalculation: settlementReference(byOrder.get(orderId)), amounts: {
@@ -135,12 +136,8 @@ export class ClubSettlementService {
           actualReceivedHearts: calculation.reports.length ? calculation.observedHearts : null,
           clubNetCents: activity?.kind === 'buy_and_gift' ? activity.clubNetCents : activity ? null : totals.clubFeeCents,
         },
-      };
+      }];
     }));
-    return {
-      items,
-      nextCursor: orders.length > limit ? items[limit - 1].orderId : null,
-    };
   }
 
   adminClose(clubId: string, actor: SessionUser, orderId: string, input: CloseGiftSettlementDto) {

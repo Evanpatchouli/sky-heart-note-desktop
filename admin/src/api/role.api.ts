@@ -4,10 +4,13 @@ import { createAppRequest } from "./request";
 
 const appRequest = createAppRequest("/admin/role");
 
-interface Role {
+export interface RoleSummary {
   id: string;
   role_name: string;
   role_code: string;
+}
+
+export interface Role extends RoleSummary {
   description: string;
   permissions: Permission[];
 }
@@ -22,6 +25,6 @@ interface Permission {
 export const queryAllRoles = (params: {
   withPermission?: boolean;
   simplify?: boolean;
-}): Promise<Resp<Array<Role>>> => appRequest.get("/all", { params });
+}): Promise<Resp<Role[]>> => appRequest.get("/all", { params });
 
-export const queryRolePage = (params: BaseQueryPageParams): Promise<Resp<PaginatedResult<Role>>> => appRequest.get("/", { params });
+export const queryRolePage = (params: BaseQueryPageParams & { q?: string }): Promise<Resp<PaginatedResult<Role>>> => appRequest.get("/", { params });

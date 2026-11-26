@@ -27,6 +27,7 @@ export type ClubAdjustmentList = {
 export type ClubPenaltyList = ClubAdjustmentList & {
   canPublish: boolean;
   candidates: ClubAdjustmentCandidate[];
+  total?: number;
 };
 
 export type OrderAdjustmentList = ClubAdjustmentList & {
@@ -91,7 +92,7 @@ export type ClubBalance = { balanceCents: number; entries: ClubBalanceEntry[] };
 
 export type ClubLedgerEntry = ClubBalanceEntry & { memberUserId: string | null; transferReference?: string };
 export type ClubLedgerAccount = 'all' | 'club' | 'member';
-export type ClubLedgerPage = { balanceCents: number | null; items: ClubLedgerEntry[]; nextCursor: string | null; memberNames: Record<string, string> };
+export type ClubLedgerPage = { balanceCents: number | null; items: ClubLedgerEntry[]; nextCursor: string | null; memberNames: Record<string, string>; total?: number };
 
 export type ClubFinanceOverview = {
   receivedCents: number;

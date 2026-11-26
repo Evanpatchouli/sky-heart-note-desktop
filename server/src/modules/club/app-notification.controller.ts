@@ -1,6 +1,9 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { isObjectIdOrHexString } from 'mongoose';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsMongoId, IsOptional, Max, Min } from 'class-validator';
+import { NumberedPageQuery } from '../../common/dto/numbered-page.dto';
 import { checkOrigin, type SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
@@ -15,6 +18,23 @@ function noticeId(value: unknown): string {
   return value;
 }
 
+class InboxQuery extends NumberedPageQuery {
+  @IsOptional()
+  @IsMongoId()
+  after?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsIn(['normal', 'important'])
+  kind?: 'normal' | 'important';
+}
+
 class AppNotificationController {
   constructor(
     protected readonly notices: AppNotificationService,
@@ -22,13 +42,12 @@ class AppNotificationController {
   ) {}
 
   @Get('notifications')
-  async list(@Req() req: Request, @AuthUser() user: SessionUser, @Query('after') after?: string, @Query('limit') rawLimit?: string) {
+  async list(@Req() req: Request, @AuthUser() user: SessionUser, @Query() query: InboxQuery) {
     checkOrigin(req, user.app, true);
-    const limit = rawLimit === undefined ? 25 : Number(rawLimit);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || Array.isArray(rawLimit)) {
-      throw new BadRequestException('通知页大小须介于 1 至 100');
+    if (query.after && (query.page !== undefined || query.pageSize !== undefined)) {
+      throw new BadRequestException('页码与通知游标不能同时使用');
     }
-    return Resp.success(await this.notices.list(user.app, user.id, after === undefined ? undefined : noticeId(after), limit));
+    return Resp.success(await this.notices.list(user.app, user.id, query));
   }
 
   @Get('notifications/:id')

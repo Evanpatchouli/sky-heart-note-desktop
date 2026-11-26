@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { appNames, AuthGate, useAppLinks, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { registerPwa } from "@sky-club/common/pwa";
 import { NotificationBell } from "@sky-club/common/notifications";
+import { parsePage, parsePageSize } from "@sky-club/common/pagination";
 import { CustomerActivation } from "./customer-activation";
 import ClubInvitation from "./club-invitation";
 import { NavigationIcon, useMobileViewport } from "@sky-club/common/mobile-navigation";
@@ -29,7 +30,9 @@ function ClientApp() {
   const serviceHref = (selected?: string) => `${isCreate && !selected ? "/order" : "/"}?${new URLSearchParams({ business: business ?? "daily_run", ...(selected ? { serviceOrder: selected } : {}) })}`;
   const cursor = orderCursor();
   const source = orderSource();
-  const list = isOrderList ? orderListHref(cursor, source) : rememberedOrderList(userId);
+  const page = parsePage(query.get("page"));
+  const pageSize = parsePageSize(query.get("pageSize"));
+  const list = isOrderList ? orderListHref(cursor, source, page, pageSize) : rememberedOrderList(userId);
   const lastDetail = readClientContext(userId, "detail");
   const ordersTab = !isDetail && !isOrderList && lastDetail?.startsWith("/order-detail?") ? lastDetail : list;
   const previousOwner = readClientNavigationOwner();
@@ -52,12 +55,14 @@ function ClientApp() {
     if (isOrderList) {
       rememberClientContext(userId, "cursor", cursor ?? "");
       rememberClientContext(userId, "source", source ?? "");
+      rememberClientContext(userId, "page", String(page));
+      rememberClientContext(userId, "pageSize", String(pageSize));
       rememberClientContext(userId, "detail", "");
     }
     if (isDetail && orderId && orderIdPattern.test(orderId)) {
       rememberClientContext(userId, "detail", `/order-detail?${new URLSearchParams({ order: orderId })}`);
     }
-  }, [isOrderList, isDetail, orderId, userId, cursor, source, restoreAccount, returnTo]);
+  }, [isOrderList, isDetail, orderId, userId, cursor, source, page, pageSize, restoreAccount, returnTo]);
 
   if (restoreAccount) return null;
 

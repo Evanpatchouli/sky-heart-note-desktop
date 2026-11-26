@@ -1,4 +1,4 @@
-import type { DeliveryPeriodBreakdown, GiftDispatchSegment, PricingPeriod } from "@sky-club/common";
+import { personalAssignmentHearts, personalAssignmentStatus, personalAssignmentStatuses, type DeliveryPeriodBreakdown, type GiftDispatchSegment, type PricingPeriod } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
 
 export type ExecutionAccount = {
@@ -60,7 +60,12 @@ export type GiftAssignmentDetail = GiftAssignment & {
   segments: Pick<GiftDispatchSegment, "segmentIndex" | "startDate" | "endDate" | "quotePeriod" | "shares">[];
 };
 
-export type AssignmentRow = AssignedOrder | GiftAssignment;
+type HistoricalAssignmentRow = Pick<AssignedOrder, "id" | "recipientGameAccount" | "personalSchedule" | "dispatcher" | "customer"> & {
+  shares: Pick<AssignmentShare, "hearts">[];
+  delivery?: Pick<DeliveryProgress, "myGiftTimes" | "myObservedHearts" | "myCreditedHearts" | "myRemainingHearts" |
+    "myExcessHearts" | "myStoppedHearts" | "myPendingReports" | "myReportSyncPending" | "holdReason">;
+};
+export type AssignmentRow = HistoricalAssignmentRow | GiftAssignment;
 
 export function personLabel(person?: { userId?: string; nickname: string | null } | null) {
   return person ? [person.nickname, person.userId].filter(Boolean).join(' · ') || '未设置昵称' : '—';
@@ -135,35 +140,9 @@ export function requestMessage(error: unknown) {
     ? error.message : "请求未确认，请检查网络后重试";
 }
 
-export function totalHearts(order: AssignedOrder) {
-  return order.shares.reduce((sum, share) => sum + share.hearts, 0);
-}
-
-export const assignmentStatuses = {
-  ready: "未开始",
-  active: "进行中",
-  review: "待核对",
-  waiting: "待协商",
-  stopped: "已停送",
-  done: "份额已完成",
-} as const;
-
-export function assignmentStatus(order: AssignmentRow): keyof typeof assignmentStatuses {
-  if (isGiftAssignment(order)) {
-    const p = order.giftProgress;
-    if (p.stopped) return "stopped";
-    if (p.reportSyncPending || Number(p.excessGiftTimes) > 0 || Number(p.pendingPromotionalGiftTimes) > 0) return "review";
-    if (!p.remainingGiftTimes) return "done";
-    if (!p.canSubmitDaily) return "waiting";
-    return p.deliveredGiftTimes || Number(p.observedGiftTimes) ? "active" : "ready";
-  }
-  const delivery = order.delivery;
-  if (delivery?.myStoppedHearts) return "stopped";
-  if (delivery?.myPendingReports || delivery?.myReportSyncPending || Number(delivery?.myExcessHearts) > 0) return "review";
-  if (delivery?.myRemainingHearts === 0) return "done";
-  if (delivery?.holdReason) return "waiting";
-  return delivery?.myObservedHearts || delivery?.myGiftTimes ? "active" : "ready";
-}
+export const totalHearts = personalAssignmentHearts;
+export const assignmentStatuses = personalAssignmentStatuses;
+export const assignmentStatus = personalAssignmentStatus;
 
 export function scheduleLabel({ startDate, endDate }: ScheduleDates) {
   if (!startDate || !endDate) return "未排期";

@@ -22,3 +22,4 @@ export * from './club-fulfillment';
 export * from './club-settlement';
 export * from "./club-dashboard";
 export * from "./club-service-order";
+export * from "./club-assignment-list";

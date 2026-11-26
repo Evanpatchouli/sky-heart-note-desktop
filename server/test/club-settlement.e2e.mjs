@@ -78,6 +78,7 @@ test('按次结算隔离各端权限，以有效日报生成可复验的预计�
 
   const order = await paidOrder();
   await admin('/settlements', undefined, 'GET', 403);
+  await admin('/settlements/orders', undefined, 'GET', 403);
   await admin(settlement(order.id), undefined, 'GET', 403);
   await seedClub('position', administrator.id, 'leader');
   await admin(settlement(order.id), undefined, 'GET', 403);
@@ -86,6 +87,10 @@ test('按次结算隔离各端权限，以有效日报生成可复验的预计�
   await call('client', customer, '/employee' + order.path + '/settlement', undefined, 'GET', 403);
   await asCustomer(outsider, '/' + order.id, undefined, 'GET', 404);
   assert.equal((await admin('/settlements')).items[0].status, 'in_progress');
+  const unclosed = await admin('/settlements/orders?status=in_progress');
+  assert.equal(unclosed.total, 1);
+  assert.equal(unclosed.items[0].orderId, order.id);
+  assert.equal(unclosed.items[0].closedAt, null);
 
   const [aRoute, bRoute] = await Promise.all([claim(a, order, 5), claim(b, order, 5)]);
   const forecast = await admin(settlement(order.id));
@@ -103,6 +108,11 @@ test('按次结算隔离各端权限，以有效日报生成可复验的预计�
     const [report] = await Promise.all([record(a, aRoute, day, [line(5)]), record(b, bRoute, day, [line(5)])]);
     firstReport ??= report;
   }
+  const readOnlyList = await admin('/settlements/orders?status=ready_to_close');
+  assert.equal(readOnlyList.total, 1);
+  assert.equal(readOnlyList.items[0].orderId, order.id);
+  assert.equal(await db.collection('club_settlement_calculations').countDocuments(), 0);
+  assert.equal(await db.collection('club_settlement_evidence').countDocuments(), 0);
   const peer = await startPeer();
   const [final, replay] = await Promise.all([
     admin(settlement(order.id)), admin(settlement(order.id), undefined, 'GET', 200, peer),
@@ -455,6 +465,12 @@ test('按次结算隔离各端权限，以有效日报生成可复验的预计�
   assert.deepEqual(money(prePublicationRefund.totals), [0, 0, 0, 0]);
   const financeRow = (await admin('/settlements')).items.find(row => row.orderId === unpublished.id);
   assert.equal(financeRow.status, 'ready_to_close');
+  const readyRefund = await admin(`/settlements/orders?orderId=${unpublished.id}&businessType=heart_delivery&status=ready_to_close`);
+  assert.equal(readyRefund.total, 1);
+  assert.deepEqual(
+    [readyRefund.items[0].publishedAt, readyRefund.items[0].closedAt, readyRefund.items[0].netReceivedCents],
+    [null, null, 0],
+  );
   const customerRefund = (await asCustomer(customer, '/' + unpublished.id)).settlement;
   assert.equal(customerRefund.status, 'ready_to_close');
   assert.deepEqual(customerRefund.cash, prePublicationRefund.cash);
@@ -467,4 +483,94 @@ test('按次结算隔离各端权限，以有效日报生成可复验的预计�
   await seedClub('revoke', administrator.id, 'CLUB_FINANCE_READ');
   await admin('/settlements', undefined, 'GET', 403);
   await admin(history(order.id, originalId), undefined, 'GET', 403);
+});
+
+test('财务订单按业务、真实结单日期和当前状态组合筛选后分页', { timeout: 150000 }, async (t) => {
+  const { db, api, administrator, seedClub } = await startClubSystem(t, {
+    database: 'club_settlement_list_e2e', adminUsername: 'settlement_list_admin',
+  });
+  const list = (query = {}, status = 200) => api('admin', '/admin/club/settlements/orders?' + new URLSearchParams(query), {
+    token: administrator.token, status,
+  });
+  await list({}, 403);
+  await seedClub('member', administrator.id, 'active');
+  await seedClub('grant', administrator.id, 'CLUB_FINANCE_READ');
+
+  const oid = number => new mongoose.Types.ObjectId('abcd' + number.toString(16).padStart(20, '0'));
+  const dayStart = '2026-11-24T16:00:00.000Z';
+  const dayEnd = '2026-11-25T15:59:59.999Z';
+  const nextDay = '2026-11-25T16:00:00.000Z';
+  const beforeStart = '2026-11-24T15:59:59.999Z';
+  const orderBase = number => ({
+    _id: oid(number), clubId: 'club', source: 'client_order', requestId: randomUUID(),
+    createdByUserId: administrator.id, dispatcherUserId: administrator.id, publishedAt: new Date(dayStart),
+  });
+  const heart = number => ({
+    ...orderBase(number), dispatchStatus: 'published', heartDelivery: { requestedHearts: 7 }, shares: [],
+  });
+  const service = (number, businessType = 'daily_run') => ({
+    ...orderBase(number), businessType, status: 'completed', units: 1, executorUserId: administrator.id,
+    quote: { unitPriceCents: 2000, dispatchFeeCents: 200, clubFeeCents: 100 },
+    receipt: { amountCents: 2000, occurredAt: new Date(dayStart) },
+    deliveries: [{ acceptedAt: new Date(dayStart), evidence: '不应出现在结算列表' }],
+  });
+  const closedService = (number, at, type) => ({
+    ...service(number, type), close: { closedAt: new Date(at), acceptedUnits: 1, netReceivedCents: 2000, postings: [] },
+  });
+  await db.collection('club_orders').insertMany([
+    { ...heart(1), closedAt: new Date(dayStart) }, heart(2), heart(3),
+  ]);
+  await db.collection('club_settlement_calculations').insertOne({
+    _id: 'test-legacy-calculation', clubId: 'club', orderId: oid(2), version: 1, calculatedAt: new Date(dayStart), chunkCount: 0,
+  });
+  const ready = Array.from({ length: 120 }, (_, i) => service(100 + i, i % 2 ? 'daily_run' : 'companionship'));
+  await db.collection('club_service_orders').insertMany([
+    ...ready,
+    closedService(4, dayEnd, 'companionship'), closedService(5, beforeStart), closedService(6, nextDay),
+    { ...service(7), status: 'stopped', receipt: null },
+    { ...service(8), status: 'stopped', deliveries: [] },
+    { ...service(9), clubId: 'another_club' },
+    { ...service(10), status: 'pending_dispatch', receipt: null },
+  ]);
+  const id = number => oid(number).toHexString();
+  const orderedIds = page => page.items.map(row => row.orderId);
+  const firstPage = await list();
+  assert.equal(firstPage.items.length, 10);
+  assert.equal(firstPage.total, 128);
+  assert.equal(new Set(firstPage.items.map(row => row.businessType)).size, 2);
+  assert.deepEqual(orderedIds(firstPage), ready.slice(-10).reverse().map(row => row._id.toHexString()));
+  assert.equal(firstPage.items[0].actualQuantity, 1);
+  assert.equal(firstPage.items[0].status, 'ready_to_close');
+  assert.equal(firstPage.items[0].receivedCents, 2000);
+  assert.ok(!JSON.stringify(firstPage).includes('不应出现在结算列表'));
+  assert.equal((await list({ page: 2, pageSize: 20 })).items[0].orderId, id(199));
+  assert.equal((await list({ page: 1, pageSize: 50 })).items.length, 50);
+  assert.equal((await list({ page: 2, pageSize: 100 })).items.length, 28);
+  assert.equal(new Set((await list({ page: 13 })).items.map(row => row.businessType)).size, 3);
+  assert.deepEqual(await list({ page: 99 }), { total: 128, items: [] });
+
+  const dateRange = { closedFrom: '2026-11-25', closedThrough: '2026-11-25' };
+  assert.deepEqual(orderedIds(await list(dateRange)), [id(4), id(1)]);
+  assert.deepEqual(orderedIds(await list({ ...dateRange, status: 'closed', businessType: 'heart_delivery' })), [id(1)]);
+  assert.deepEqual(orderedIds(await list({ status: 'closed', businessType: 'daily_run' })), [id(6), id(5)]);
+  assert.deepEqual(orderedIds(await list({ ...dateRange, status: 'review_required' })), []);
+  assert.deepEqual(orderedIds(await list({ status: 'legacy_calculated' })), [id(2)]);
+  assert.deepEqual(orderedIds(await list({ status: 'review_required' })), [id(3)]);
+  assert.deepEqual(orderedIds(await list({ status: 'void' })), [id(7)]);
+  assert.deepEqual(orderedIds(await list({ status: 'refund_pending' })), [id(8)]);
+  const readyPage = await list({ status: 'ready_to_close', businessType: 'daily_run', page: 3, pageSize: 20 });
+  assert.equal(readyPage.total, 60);
+  assert.deepEqual(orderedIds(readyPage), ready.filter(row => row.businessType === 'daily_run').reverse()
+    .slice(40).map(row => row._id.toHexString()));
+  assert.equal(readyPage.items.at(-1).closedAt, null);
+  assert.deepEqual(orderedIds(await list({ orderId: id(4).toUpperCase(), ...dateRange })), [id(4)]);
+  assert.equal((await list({ orderId: 'ABCD' })).total, 128);
+  assert.deepEqual(await list({ orderId: id(9) }), { total: 0, items: [] });
+  await list({ pageSize: 101 }, 400);
+  await list({ page: 0 }, 400);
+  await list({ orderId: '订单123' }, 400);
+  await list({ closedFrom: '2026-02-30' }, 400);
+  await list({ closedFrom: '2026-11-26', closedThrough: '2026-11-25' }, 400);
+  assert.equal(await db.collection('club_settlement_calculations').countDocuments(), 1);
+  assert.equal(await db.collection('club_settlement_evidence').countDocuments(), 0);
 });

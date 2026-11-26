@@ -156,6 +156,20 @@ test('生产入口、Mongo 角色与三端授权', { timeout: 120000 }, async t 
     assert.equal((await b.borrow('client', 'admin', userIds.admin)).id, userIds.admin);
   });
 
+  await t.test('角色按名称和编码筛选后分页，标点按字面匹配', async () => {
+    const list = (page, q) => manager.request('admin', '/admin/role/?' + new URLSearchParams({
+      page: String(page), size: '1', q,
+    }), { token: bootstrap.token });
+    const first = await list(1, '');
+    const second = await list(2, '');
+    assert.ok(first.total >= 3);
+    assert.equal(first.total, second.total);
+    assert.notEqual(first.list[0].id, second.list[0].id);
+    assert.equal((await list(1, '团员')).list[0].role_code, 'employee');
+    assert.equal((await list(1, 'EMPLOYEE')).total, 1);
+    assert.equal((await list(1, '.*')).total, 0);
+  });
+
   await t.test('官网匿名可读，团员工作区、设置和共享变量需要团员端授权', async () => {
     const response = await fetch(base + '/site', { headers: { origin: 'https://site.sky.test' } });
     assert.equal(response.status, 200);

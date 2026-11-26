@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Empty, Flex, Form, Input, Modal, Select, Spin, Table, Tag, Typography } from "antd";
 import { clubAdjustmentStatusLabel, clubPenaltyPostingLabel, formatCentsAsYuan, parseYuanAsCents, type ClubAdjustmentRecord, type ClubPenaltyList } from "@sky-club/common";
+import { ListPagination } from "@sky-club/common/pagination";
 import { useOutletContext } from "react-router";
 import { getClubPenalties, publishClubPenalty } from "@/api/club-finance.api";
 import type { AdminClubContext } from "../home";
+import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 type PenaltyFields = { memberUserId: string; orderId?: string; amount: string; reason: string };
 
@@ -22,20 +24,25 @@ export default function ClubPenalties() {
 }
 
 function PenaltyList() {
-  const [data, setData] = useState<ClubPenaltyList>();
-  const [error, setError] = useState("");
+  const { params, page, pageSize, update, changePage } = useListSearchParams();
+  const statusValue = params.get("status") ?? "";
+  const status = Object.hasOwn(clubAdjustmentStatusLabel, statusValue) ? statusValue as ClubAdjustmentRecord["status"] : undefined;
+  const [result, setResult] = useState<{ key: string; data?: ClubPenaltyList; error?: string }>();
   const [attempt, setAttempt] = useState(0);
   const [requestId, setRequestId] = useState<string>();
   const [success, setSuccess] = useState("");
   const refresh = () => setAttempt(value => value + 1);
+  const key = JSON.stringify([status, page, pageSize, attempt]);
+  const current = result?.key === key ? result : undefined;
+  const data = current?.data;
 
   useEffect(() => {
     let active = true;
-    setError("");
-    getClubPenalties().then(value => { if (active) setData(value); })
-      .catch(reason => { if (active) setError(errorText(reason)); });
+    getClubPenalties({ status, page, pageSize }).then(value => { if (active) setResult({ key, data: value }); })
+      .catch(reason => { if (active) setResult({ key, error: errorText(reason) }); });
     return () => { active = false; };
-  }, [attempt]);
+  }, [status, page, pageSize, key]);
+  usePageCorrection(page, pageSize, data?.total, changePage);
 
   function name(userId?: string) {
     if (!userId) return "—";
@@ -44,21 +51,25 @@ function PenaltyList() {
   }
 
   return <>
-    <Flex gap="small" wrap="wrap" justify="flex-end">
-      <Button onClick={refresh}>刷新列表</Button>
-      {data?.canPublish ? <Button type="primary" onClick={() => {
-        setSuccess("");
-        setRequestId(crypto.randomUUID());
-      }}>发布罚款</Button> : null}
+    <Flex gap="small" wrap="wrap" justify="space-between">
+      <Select<ClubAdjustmentRecord["status"] | "all"> aria-label="罚款状态" value={status ?? "all"} style={{ minWidth: 140 }}
+        options={[{ value: "all", label: "全部状态" }, ...Object.entries(clubAdjustmentStatusLabel).map(([value, label]) => ({ value, label }))]}
+        onChange={value => update({ status: value === "all" ? undefined : value, page: undefined })} />
+      <Flex gap="small" wrap="wrap">
+        <Button onClick={refresh}>刷新列表</Button>
+        {data?.canPublish ? <Button type="primary" onClick={() => {
+          setSuccess("");
+          setRequestId(crypto.randomUUID());
+        }}>发布罚款</Button> : null}
+      </Flex>
     </Flex>
     {success ? <Alert type="success" showIcon title={success} /> : null}
-    {error ? <Alert type="error" showIcon title={error} /> :
-      <Table<ClubAdjustmentRecord> rowKey="id" size="small" dataSource={data?.records} loading={!data}
+    {current?.error ? <Alert type="error" showIcon title={current.error} /> : <>
+      <Table<ClubAdjustmentRecord> rowKey="id" size="small" dataSource={data?.records} loading={!data} pagination={false}
         scroll={{ x: 780 }} locale={{ emptyText: "暂无罚款记录" }} columns={[
           { title: "被罚款团员", width: 125, render: (_, row) => name(row.memberUserId) },
           { title: "金额", width: 100, render: (_, row) => `¥${formatCentsAsYuan(row.amountCents)}` },
-          { title: "状态", width: 125, filters: Object.entries(clubAdjustmentStatusLabel).map(([value, text]) => ({ value, text })),
-            onFilter: (value, row) => row.status === value, render: (_, { status, penaltyPosting }) => <Flex vertical align="start">
+          { title: "状态", width: 125, render: (_, { status, penaltyPosting }) => <Flex vertical align="start">
               <Tag color={status === "approved" ? "green" : status === "rejected" ? "default" : "orange"}>{clubAdjustmentStatusLabel[status]}</Tag>
               {penaltyPosting ? <Typography.Text type="secondary">{clubPenaltyPostingLabel[penaltyPosting]}</Typography.Text> : null}
             </Flex> },
@@ -69,7 +80,9 @@ function PenaltyList() {
           </Flex> },
           { title: "提交", width: 170, render: (_, row) => <>{name(row.requestedByUserId)}<br />{showDate(row.createdAt)}</> },
           { title: "决定", width: 170, render: (_, row) => row.decidedByUserId ? <>{name(row.decidedByUserId)}<br />{showDate(row.decidedAt)}</> : "—" },
-        ]} />}
+        ]} />
+      {data ? <ListPagination page={page} pageSize={pageSize} total={data.total ?? 0} onChange={changePage} label="罚款分页" /> : null}
+    </>}
     {data?.canPublish && requestId ? <PublishPenalty key={requestId} requestId={requestId} list={data}
       close={() => setRequestId(undefined)} onSaved={() => { setRequestId(undefined); setSuccess("罚款已生效"); refresh(); }} /> : null}
   </>;

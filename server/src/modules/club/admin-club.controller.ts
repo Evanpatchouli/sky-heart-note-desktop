@@ -16,13 +16,15 @@ import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClubAdminMembersService } from './club-admin-members.service';
 import { ClubDirectoryService } from './club-directory.service';
-import { ClubOrderQuery, DispatchPricingQuery, MemberOrderQuery } from './club-order.dto';
+import { ClubMemberListQuery, ClubOrderQuery, DispatchPricingQuery, MemberOrderQuery } from './club-order.dto';
 import { ClubOrderService } from './club-order.service';
 import { UpdateCommissionRuleDto } from './club-pricing.dto';
 import { IssueClubCouponDto, UpdateClubPromotionDto } from './club-promotion.dto';
 import { ClubPromotionService } from './club-promotion.service';
 import { ClubSettlementService } from './club-settlement.service';
 import { CloseGiftSettlementDto } from './club-settlement-close.dto';
+import { ClubSettlementListQuery } from './club-settlement-list.dto';
+import { ClubSettlementListService } from './club-settlement-list.service';
 
 class UpdateDispatcherDto {
   @IsBoolean()
@@ -44,6 +46,7 @@ export class AdminClubController {
     private readonly orders: ClubOrderService,
     private readonly promotions: ClubPromotionService,
     private readonly settlements: ClubSettlementService,
+    private readonly settlementList: ClubSettlementListService,
     private readonly members: ClubAdminMembersService,
   ) {}
 
@@ -114,6 +117,11 @@ export class AdminClubController {
     return Resp.success(await this.settlements.adminList(CLUB_ID, actor, query));
   }
 
+  @Get('settlements/orders')
+  async listSettlementOrders(@AuthUser() actor: SessionUser, @Query() query: ClubSettlementListQuery) {
+    return Resp.success(await this.settlementList.list(CLUB_ID, actor, query));
+  }
+
   @Get('orders/:orderId/settlement')
   async settlement(
     @AuthUser() actor: SessionUser,
@@ -149,8 +157,9 @@ export class AdminClubController {
   @Get('members')
   async listMembers(
     @AuthUser() actor: SessionUser,
+    @Query() query: ClubMemberListQuery,
   ) {
-    return Resp.success(await this.members.list(CLUB_ID, actor));
+    return Resp.success(await this.members.list(CLUB_ID, actor, query));
   }
 
   @Get('members/:userId/orders')

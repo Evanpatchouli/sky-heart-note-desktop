@@ -40,6 +40,7 @@ export class RoleService {
     const [list, total] = await Promise.all([
       this.model
         .find(filter)
+        .sort({ sort_order: 1, _id: 1 })
         .skip((page - 1) * size)
         .limit(size)
         .populate('permissions')

@@ -374,6 +374,14 @@ test('三端通知分级、接待和生效罚款使用同一套可靠投递', { 
     assert.deepEqual(items.map(item => item.title).sort(), [app + ' important', app + ' normal']);
     const normal = items.find(item => item.type === 'normal');
     const important = items.find(item => item.type === 'important');
+    const first = await request(app, 'notifications?page=1&pageSize=1');
+    const second = await request(app, 'notifications?page=2&pageSize=1');
+    assert.equal(first.total, 2);
+    assert.equal(second.total, 2);
+    assert.deepEqual([first.items[0].id, second.items[0].id], items.map(item => item.id));
+    const filtered = await request(app, 'notifications?kind=important&page=1&pageSize=10');
+    assert.equal(filtered.total, 1);
+    assert.deepEqual(filtered.items.map(item => item.id), [important.id]);
     assert.equal(await jobs.countDocuments({ publicationId: objectId(events[app].normal.id) }), 0);
     const system = await notices.findOne({ publicationId: objectId(events[app].system.id) });
     assert.deepEqual(payloadFor(events[app].important.id, device).map(payload =>
@@ -388,6 +396,7 @@ test('三端通知分级、接待和生效罚款使用同一套可靠投递', { 
     await request(app, 'notifications/' + important.id + '/read', actors[app], 'PATCH');
     assert.deepEqual((await list(app)).items.map(item => item.id), [important.id]);
     assert.equal((await list(app)).hasUnread, false);
+    assert.equal((await request(app, 'notifications?kind=normal&page=1&pageSize=10')).total, 0);
   }
   assert.deepEqual((await list('employee', member)).items, []);
 
