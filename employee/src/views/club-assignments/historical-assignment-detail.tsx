@@ -5,6 +5,7 @@ import { employeeRequest } from "#/service/request";
 import DeliveryDiary from "./delivery-diary";
 import PersonalSettlementCard from "./personal-settlement";
 import PersonalScheduleDialog from "./personal-schedule";
+import { AssignmentPeople } from "./record-views";
 import {
   type AssignedOrder, type AssignmentShare, type DeliveryProgress, type LinkableAccount,
   type PersonalSchedule, requestMessage, scheduleLabel, totalHearts,
@@ -117,6 +118,7 @@ export default function AssignmentDetail({ route, onSaved, onScheduleSaved, onRe
       <div>
         <Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>接收游戏账号 {order.recipientGameAccount}</Typography.Title>
         <code className="club-order-number">{order.id}</code>
+        <div><AssignmentPeople order={order} /></div>
         <dl className="club-order-facts">
           <div><dt>本人承接 / 全单交付</dt><dd>{totalHearts(order)} / {order.fulfillmentHearts ?? order.requestedHearts} 颗</dd></div>
         </dl>

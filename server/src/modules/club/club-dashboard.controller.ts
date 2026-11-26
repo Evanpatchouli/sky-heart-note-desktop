@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import type { DashboardMetric } from '@sky-club/common';
-import { IsIn, ValidateIf } from 'class-validator';
+import { dashboardOrderStatuses, type DashboardMetric, type DashboardOrderStatus } from '@sky-club/common';
+import { Transform } from 'class-transformer';
+import { IsIn, IsString, Length, ValidateIf } from 'class-validator';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
@@ -9,8 +10,18 @@ import { ClubOrderQuery } from './club-order.dto';
 
 export class ClubDashboardOrderQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(['all', 'pending_dispatch', 'claimable', 'fulfilled', 'received', 'action_required', 'ready_to_close'] satisfies DashboardMetric[])
+  @IsIn(['all', 'pending_dispatch', 'claimable', 'fulfilled', 'received', 'action_required', 'attention', 'ready_to_close'] satisfies DashboardMetric[])
   metric?: DashboardMetric;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(Object.keys(dashboardOrderStatuses))
+  status?: DashboardOrderStatus;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(1, 120)
+  q?: string;
 }
 
 @AppAccess('admin')

@@ -191,7 +191,8 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
   const query = preferences.search.trim().toLocaleLowerCase();
   const { status } = preferences;
   const filtered = useMemo(() => orders?.filter(order => (!status || assignmentStatus(order) === status)
-    && (!query || order.recipientGameAccount.toLocaleLowerCase().includes(query) || order.id.includes(query))) ?? [],
+    && (!query || [order.recipientGameAccount, order.id, order.dispatcher?.userId, order.dispatcher?.nickname,
+      order.customer?.userId, order.customer?.nickname].some(value => value?.toLocaleLowerCase().includes(query)))) ?? [],
   [orders, status, query]);
   const counts = orders?.reduce((summary, order) => {
     if (!isGiftAssignment(order)) return summary;
@@ -234,7 +235,7 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
           </button>)}
         </div>
         <div className="assignment-controls">
-          <label><SearchOutlined /><input ref={search} type="search" maxLength={120} placeholder="搜索订单名称或单号" aria-label="搜索承接订单"
+          <label><SearchOutlined /><input ref={search} type="search" maxLength={120} placeholder="搜索收心号、单号或派单人" aria-label="搜索承接订单"
             value={preferences.search} onChange={event => setPreferences(previous => ({ ...previous, search: event.target.value }))} /></label>
           <label><FilterOutlined /><select aria-label="筛选承接状态" value={preferences.status}
             onChange={event => setPreferences(previous => ({ ...previous, status: event.target.value }))}>

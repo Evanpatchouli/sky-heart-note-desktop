@@ -98,4 +98,9 @@ export class EmployeeClubServiceOrderController extends ServiceOrderController {
 @Controller('admin/club/service-orders')
 export class AdminClubServiceOrderController extends ServiceOrderController {
   constructor(service: ClubServiceOrderService) { super(service); }
+
+  @Post(':id/close')
+  async close(@AuthUser() actor: SessionUser, @Param('id') id: string, @Body() input: ServiceOrderRequestDto) {
+    return Resp.success(await this.serviceOrders.close(actor, id, input));
+  }
 }

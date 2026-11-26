@@ -1,4 +1,4 @@
-import { servicePostingLabel, type ClubBalanceEntry, type ServiceOrderAccounting } from '@sky-club/common';
+import { servicePostingLabel, type ClubBalanceEntry, type ClubLedgerEntry, type ServiceOrderAccounting } from '@sky-club/common';
 import type { ClubServiceOrder, ServiceOrderPosting } from './club-service-order.schema';
 
 export function serviceOrderAccounting(order: ClubServiceOrder) {
@@ -40,11 +40,15 @@ export function serviceOrderPostings(order: ClubServiceOrder, amounts: ReturnTyp
 }
 
 export function serviceBalanceEntries(order: Pick<ClubServiceOrder, '_id' | 'businessType' | 'close'>, memberUserId: string | null): ClubBalanceEntry[] {
+  return serviceLedgerEntries(order, memberUserId).map(({ memberUserId: _user, ...entry }) => entry);
+}
+
+export function serviceLedgerEntries(order: Pick<ClubServiceOrder, '_id' | 'businessType' | 'close'>, account?: string | null): ClubLedgerEntry[] {
   const { close, businessType } = order;
   if (!close) return [];
   const orderId = order._id.toHexString();
   const scope = { orderId, businessType, closeRequestId: close.requestId, occurredAt: close.closedAt.toISOString() };
-  return close.postings.filter(posting => posting.memberUserId === memberUserId).map(({ kind, amountCents }) => ({
-    ...scope, kind, amountCents, eventId: `club.service.close:${orderId}:${kind}`, reason: servicePostingLabel[kind],
+  return close.postings.filter(posting => account === undefined || account === posting.memberUserId).map(({ kind, amountCents, memberUserId }) => ({
+    ...scope, kind, amountCents, memberUserId, eventId: `club.service.close:${orderId}:${kind}`, reason: servicePostingLabel[kind],
   }));
 }

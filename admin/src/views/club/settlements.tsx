@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
-import { Alert, Button, Card, Collapse, Descriptions, Drawer, Empty, Flex, Grid, Spin, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Collapse, Descriptions, Drawer, Empty, Flex, Grid, Spin, Table, Tabs, Tag, Typography } from "antd";
 import {
   commissionBasisLabel, commissionUnit, formatCentsAsYuan, priceAdjustmentStateLabel, settlementIssueLabel,
   giftSettlementStatusLabel, type GiftSettlementRow, type AdminGiftSettlement,
@@ -11,6 +11,7 @@ import type { AdminClubContext } from "../home";
 import GiftSettlementDetail from "./gift-settlement-detail";
 import ClubBalanceCard from "./club-balance";
 import WithdrawalPayments from "./withdrawal-payments";
+import FinanceOverview from "./finance-overview";
 import { ServiceOrders } from "@sky-club/common/service-orders";
 import { useLoginStore } from "@/auth/store";
 
@@ -45,18 +46,19 @@ export default function Settlements() {
   const calculationId = params.get("calculation") ?? undefined;
   const business = params.get("business") === "companionship" ? "companionship" : params.get("business") === "daily_run" ? "daily_run" : undefined;
   const serviceOrderId = business ? params.get("serviceOrder") : null;
+  const view = params.get("view") === "ledger" ? "ledger" : "orders";
   const { md } = Grid.useBreakpoint();
 
   function showOrder(order?: string, calculation?: string) {
     if (!selected) return;
-    setParams({ ...(order ? { order } : {}), ...(calculation ? { calculation } : {}) }, { replace: true });
+    setParams({ ...(view === "ledger" ? { view } : {}), ...(order ? { order } : {}), ...(calculation ? { calculation } : {}) }, { replace: true });
   }
-  function showBalanceOrder(id: string, business?: ServiceBusinessType) {
-    if (business) setParams({ business, serviceOrder: id });
-    else showOrder(id);
+  function showBalanceOrder(id: string, business?: ServiceBusinessType, calculationId?: string) {
+    if (business) setParams({ view: "ledger", business, serviceOrder: id });
+    else showOrder(id, calculationId);
   }
   function showServiceOrder(id?: string) {
-    if (business && selected) setParams({ business, ...(id ? { serviceOrder: id } : {}) });
+    if (business && selected) setParams({ ...(view === "ledger" ? { view } : {}), business, ...(id ? { serviceOrder: id } : {}) });
   }
 
   return <Flex vertical gap="middle">
@@ -67,35 +69,41 @@ export default function Settlements() {
         <Typography.Text strong>{club?.name}</Typography.Text>
         {mayPay ? <WithdrawalPayments onSaved={refreshBalance} /> : null}
         {selected ? <>
-          <ClubBalanceCard key={balanceRevision} onOpen={showBalanceOrder} />
-          <nav aria-label="财务业务类型" className="service-business-switch">
-            <Button type={!business ? "primary" : "default"} onClick={() => setParams({})}>送心</Button>
-            <Button type={business === "daily_run" ? "primary" : "default"} onClick={() => setParams({ business: "daily_run" })}>代跑</Button>
-            <Button type={business === "companionship" ? "primary" : "default"} onClick={() => setParams({ business: "companionship" })}>陪玩</Button>
-          </nav>
-          {business ? <ServiceOrders key={`${userId}:${business}`} app="admin" userId={userId} token={token}
-            business={business} scope="finance" onOpen={showServiceOrder} /> : <SettlementList onOpen={showOrder} />}
+          <FinanceOverview revision={balanceRevision} onRefresh={refreshBalance} />
+          <Tabs activeKey={view} onChange={key => setParams(key === "ledger" ? { view: "ledger" } : {})} items={[
+            { key: "orders", label: "结算订单", children: <>
+              <nav aria-label="财务业务类型" className="service-business-switch">
+                <Button aria-current={!business ? "page" : undefined} onClick={() => setParams({})}>送心</Button>
+                <Button aria-current={business === "daily_run" ? "page" : undefined} onClick={() => setParams({ business: "daily_run" })}>代跑</Button>
+                <Button aria-current={business === "companionship" ? "page" : undefined} onClick={() => setParams({ business: "companionship" })}>陪玩</Button>
+              </nav>
+              {business ? <ServiceOrders key={`${userId}:${business}:${balanceRevision}`} app="admin" userId={userId} token={token}
+                business={business} scope="finance" onOpen={showServiceOrder} /> : <SettlementList onOpen={showOrder} revision={balanceRevision} />}
+            </> },
+            { key: "ledger", label: "全部入账流水", children: <ClubBalanceCard revision={balanceRevision} onOpen={showBalanceOrder} /> },
+          ]} />
           {business && serviceOrderId ? <Drawer title="订单结算核对" open onClose={() => showServiceOrder()} size={md ? 760 : "100%"}>
             <ServiceOrders key={serviceOrderId} app="admin" userId={userId} token={token} business={business}
-              scope="finance" orderId={serviceOrderId} onOpen={showServiceOrder} />
+              scope="finance" orderId={serviceOrderId} onOpen={showServiceOrder} onWrite={refreshBalance} />
           </Drawer> : null}
         </> : null}
         {selected && !business ? <Drawer title="订单结算核算" open={!!orderId} onClose={() => showOrder()} size={md ? 760 : "100%"} destroyOnHidden>
           {orderId ? <SettlementDetail key={`${orderId}/${calculationId ?? ""}`}
             orderId={orderId} calculationId={calculationId} compact={!md}
-            onChange={id => showOrder(orderId, id)} /> : null}
+            onChange={id => showOrder(orderId, id)} onClosed={refreshBalance} /> : null}
         </Drawer> : null}
       </>}
   </Flex>;
 }
 
-function SettlementList({ onOpen }: { onOpen: (id: string) => void }) {
+function SettlementList({ onOpen, revision }: { onOpen: (id: string) => void; revision: number }) {
   const [rows, setRows] = useState<(SettlementOrderRow | GiftSettlementRow)[]>([]);
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const { lg } = Grid.useBreakpoint();
 
   useEffect(() => {
     let active = true;
@@ -107,7 +115,7 @@ function SettlementList({ onOpen }: { onOpen: (id: string) => void }) {
       if (active) setError(requestError(reason));
     }).finally(() => { if (active) setPending(false); });
     return () => { active = false; };
-  }, [cursor, attempt]);
+  }, [cursor, attempt, revision]);
 
   function loadPage(after?: string) {
     setPending(true);
@@ -124,8 +132,16 @@ function SettlementList({ onOpen }: { onOpen: (id: string) => void }) {
           { title: "订单", render: (_, row) => <Flex vertical>
             <Typography.Text strong>{sources[row.source]} · {"priceUnit" in row ? `${row.agreedGiftTimes} 次` : `${row.fulfillmentHearts ?? row.requestedHearts} 颗`}</Typography.Text>
             <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>{row.orderId}</Typography.Text>
+            {!lg ? <Typography.Text type="secondary">
+              到账 {actualHearts(row)} · 实收 <Money cents={row.amounts?.receivedCents} /> · 净实收 <Money cents={row.amounts?.netReceivedCents} /> · 团费净额 <Money cents={row.amounts?.clubNetCents} />
+            </Typography.Text> : null}
           </Flex> },
-          { title: "派发时间", responsive: ["md"], render: (_, row) => date(row.publishedAt) },
+          { title: "派发时间", responsive: ["xl"], render: (_, row) => date(row.publishedAt) },
+          { title: "实际到账", responsive: ["lg"], render: (_, row) => actualHearts(row) },
+          { title: "客户实收 / 净实收", responsive: ["lg"], render: (_, row) => <Flex vertical>
+            <Money cents={row.amounts?.receivedCents} /><Money cents={row.amounts?.netReceivedCents} />
+          </Flex> },
+          { title: "团费净额", responsive: ["lg"], render: (_, row) => <Money cents={row.amounts?.clubNetCents} /> },
           { title: "结算状态", render: (_, row) => "priceUnit" in row ? giftSettlementStatusLabel[row.status]
             : row.finalCalculation ? "曾生成" : "待核对" },
           { title: "操作", width: 80, render: (_, row) => <Button size="small" onClick={() => onOpen(row.orderId)}>核对</Button> },
@@ -137,8 +153,14 @@ function SettlementList({ onOpen }: { onOpen: (id: string) => void }) {
   </Flex>;
 }
 
-function SettlementDetail({ orderId, calculationId, compact, onChange }: {
-  orderId: string; calculationId?: string; compact: boolean; onChange: (id?: string) => void;
+function actualHearts(row: SettlementOrderRow | GiftSettlementRow) {
+  const { actualReceivedHearts, knownReceivedHearts } = row.amounts ?? {};
+  if (actualReceivedHearts != null) return `${actualReceivedHearts} 颗`;
+  return knownReceivedHearts ? `已知 ${knownReceivedHearts} 颗` : "待核对";
+}
+
+function SettlementDetail({ orderId, calculationId, compact, onChange, onClosed }: {
+  orderId: string; calculationId?: string; compact: boolean; onChange: (id?: string) => void; onClosed: () => void;
 }) {
   const [data, setData] = useState<AdminSettlement | AdminGiftSettlement>();
   const [error, setError] = useState("");
@@ -156,7 +178,7 @@ function SettlementDetail({ orderId, calculationId, compact, onChange }: {
   if (error) return <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>重试</Button>} />;
   if (!data) return <Spin aria-label="加载结算核算" />;
   if ("priceUnit" in data) return <GiftSettlementDetail data={data} history={!!calculationId}
-    compact={compact} onChange={onChange} refresh={refresh} />;
+    compact={compact} onChange={onChange} refresh={refresh} onClosed={() => { onClosed(); refresh(); }} />;
 
   const { pricing, receipt, totals, planned, activity, termination, priceAdjustment, priceAdjustmentHistory, finalCalculation, previousCalculation: previous } = data;
   const adjustments = [...(priceAdjustmentHistory ?? []), ...(priceAdjustment ? [priceAdjustment] : [])];

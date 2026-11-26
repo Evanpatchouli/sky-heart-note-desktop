@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router";
-import { Alert, Button, Card, Col, Empty, Flex, Row, Spin, Statistic, Typography } from "antd";
+import { Alert, Button, Card, Col, Empty, Flex, Progress, Row, Spin, Statistic, Typography } from "antd";
 import { formatCentsAsYuan, type ClubDashboard, type DashboardMetric } from "@sky-club/common";
 import { getDashboard } from "@/api/club-dashboard.api";
 import { useLoginStore } from "@/auth/store";
 import type { AdminClubContext } from "../home";
-import { dispatchStatusLabel, orderUrl, received, sourceLabels } from "../club/dashboard-shared";
+import { orderPerson, orderProgress, orderStatus, orderUrl, progressPercent, received, sourceLabels } from "../club/dashboard-shared";
 
 const money = (cents: number) => `${cents < 0 ? "−" : ""}¥${formatCentsAsYuan(Math.abs(cents))}`;
 
@@ -74,16 +74,24 @@ function DashboardContent() {
           <Card size="small" hoverable style={{ height: "100%" }}><Statistic title={metric.title} value={metric.value} suffix={metric.unit} />{metric.hint ? <Typography.Text type="secondary">{metric.hint}</Typography.Text> : null}</Card>
         </Link>
       </Col>)}</Row>
-      <Card size="small" title="派单与履约待办" extra={<Link to={orderUrl()}>订单监管</Link>}>
-        {operations.attention.length ? <Flex vertical gap="small">{operations.attention.map(row => <Flex key={row.orderId} justify="space-between" align="center" gap="small" wrap>
-          <div><Typography.Text strong>{sourceLabels[row.source]} · {row.recipientGameAccount}</Typography.Text><div><Typography.Text type="secondary">{row.actionLabel ?? (row.pendingDispatch ? "待派单" : dispatchStatusLabel(row.dispatchStatus))} · {row.orderId}</Typography.Text></div></div>
-          <Link to={orderUrl({ metric: row.actionLabel ? "action_required" : row.pendingDispatch ? "pending_dispatch" : "all", order: row.orderId })} aria-label={`查看待办 ${row.orderId}`}>查看详情</Link>
+      <Card size="small" title="派单与履约待办" extra={<Link to={orderUrl({ metric: "attention" })}>全部待办（{operations.attentionOrders}）</Link>}>
+        {operations.attention.length ? <Flex vertical gap="middle">{operations.attention.map(row => <Flex key={row.orderId} justify="space-between" align="center" gap="small" wrap>
+          <Flex vertical gap={2} style={{ overflowWrap: "anywhere" }}>
+            <Typography.Text strong>{row.recipientGameAccount}</Typography.Text>
+            <Typography.Text type="secondary">{row.orderId} · {sourceLabels[row.source]}</Typography.Text>
+          </Flex>
+          <Typography.Text>派单人 {orderPerson(row.dispatcherNickname, row.dispatcherUserId, "待分配")}</Typography.Text>
+          <Typography.Text>{orderProgress(row).label}</Typography.Text>
+          {orderStatus(row)}
+          <Link to={orderUrl({ metric: "attention", order: row.orderId })} aria-label={`查看待办 ${row.orderId}`}>查看详情</Link>
         </Flex>)}</Flex> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待处理订单" />}
       </Card>
       <Card size="small" title="订单来源与交付">
         <Row gutter={[16, 16]}>{operations.sources.map(source => <Col key={source.source} xs={24} md={12}>
-          <Flex vertical gap="small"><Typography.Text strong>{sourceLabels[source.source]} · {source.orders} 笔</Typography.Text>
-            <Link to={orderUrl({ source: source.source, metric: "all" })}>查看全部订单</Link>
+          <Flex vertical gap={4}>
+            <Link to={orderUrl({ source: source.source, metric: "all" })}>{sourceLabels[source.source]} · {source.orders} 笔</Link>
+            <Progress size="small" percent={progressPercent(source.deliveredGiftTimes, source.agreedGiftTimes)} aria-label={`${sourceLabels[source.source]}赠送次数履约比例`} />
+            <Typography.Text type="secondary">已履约 {source.deliveredGiftTimes} / 约定 {source.agreedGiftTimes} 次</Typography.Text>
             <Link to={orderUrl({ source: source.source, metric: "fulfilled" })}>已履约 {source.deliveredGiftTimes} 次</Link>
             <Link to={orderUrl({ source: source.source, metric: "received" })}>实际到账 {received(source.knownReceivedHearts, source.unknownReceivedLines, source.knownReceivedLines)}</Link>
           </Flex>

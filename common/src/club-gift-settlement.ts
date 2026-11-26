@@ -148,6 +148,7 @@ export interface GiftSettlementRow {
   status: GiftSettlementStatus;
   finalCalculation: GiftSettlementReference | null;
   close?: GiftSettlementClose;
+  amounts?: import('./club-financial-adjustments').SettlementListAmounts;
 }
 
 export interface GiftSettlementClose {
@@ -196,6 +197,8 @@ export interface AdminGiftSettlement extends GiftSettlementCalculation {
   finalCalculation: GiftSettlementReference | null;
   previousCalculation: GiftSettlementReference | null;
   memberNames: Record<string, string>;
+  canClose?: boolean;
+  postings?: import('./club-financial-adjustments').ClubLedgerEntry[];
 }
 
 export interface PersonalGiftSettlement {

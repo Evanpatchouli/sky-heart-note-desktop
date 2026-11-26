@@ -1,4 +1,4 @@
-import type { AdminGiftSettlement, AdminSettlement, ClubPromotionPolicy, CommissionRule, DispatchPricing, GiftSettlementRow, PlatformPromotionSource, SettlementOrderRow } from "@sky-club/common";
+import type { AdminGiftSettlement, AdminSettlement, ClubPromotionPolicy, CommissionBasis, CommissionRule, DispatchPricing, GiftSettlementRow, PlatformPromotionSource, ServiceBusinessType, SettlementOrderRow } from "@sky-club/common";
 import type Resp from "@/models/Resp";
 import { createAppRequest } from "./request";
 
@@ -10,12 +10,50 @@ export interface AdminClub {
   canDecideAdjustments: boolean;
 }
 
-export type DispatchPricingRow = CommissionRule & Partial<Pick<DispatchPricing, "dispatchFeeCents" | "segments" | "giftSegments" | "priceUnit">> & {
+type OrderSource = "direct_dispatch" | "client_order";
+
+export type DispatchPricingRow = CommissionRule & Partial<Pick<DispatchPricing, "dispatchFeeCents" | "segments" | "giftSegments" | "priceUnit" | "revision">> & {
   id: string;
-  source: "direct_dispatch" | "client_order";
-  dispatcherUserId: string;
-  publishedAt: string;
+  source: OrderSource;
+  recipientGameAccount: string;
+  dispatcherUserId: string | null;
+  dispatcherNickname: string | null;
+  publishedAt: string | null;
 };
+
+export type MemberOrderBusiness = "heart_delivery" | ServiceBusinessType;
+export type MemberOrderResponsibility = "dispatcher" | "executor";
+export interface ClubMember {
+  userId: string;
+  nickname: string | null;
+  active: boolean;
+  dispatcher: boolean;
+  orderCounts: Record<MemberOrderBusiness, Record<MemberOrderResponsibility, number>>;
+}
+
+export interface MemberOrderRecord {
+  id: string;
+  source: OrderSource;
+  status: string;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export async function getClubMembers() {
+  const response: Resp<ClubMember[]> = await request.get("/members");
+  return response.getData() ?? [];
+}
+
+export async function setClubMemberDispatcher(userId: string, dispatcher: boolean) {
+  return request.patch(`/members/${encodeURIComponent(userId)}/dispatcher`, { dispatcher });
+}
+
+export async function getClubMemberOrders(userId: string, business: MemberOrderBusiness, responsibility: MemberOrderResponsibility, after?: string) {
+  const response: Resp<{ items: MemberOrderRecord[]; nextCursor: string | null }> = await request.get(
+    `/members/${encodeURIComponent(userId)}/orders`, { params: { business, responsibility, after } },
+  );
+  return response.getData() ?? { items: [], nextCursor: null };
+}
 
 export async function getAdminClub() {
   const response: Resp<AdminClub> = await request.get("");
@@ -32,8 +70,8 @@ export async function saveCommissionRule(input: { expectedVersion: number; clubF
   return response.getData() ?? null;
 }
 
-export async function getDispatchHistory(after?: string) {
-  const response: Resp<{ items: DispatchPricingRow[]; nextCursor: string | null }> = await request.get("/dispatch-pricing", { params: { limit: 5, after } });
+export async function getDispatchHistory(query: { source?: OrderSource; basis?: CommissionBasis; version?: number; after?: string }) {
+  const response: Resp<{ items: DispatchPricingRow[]; nextCursor: string | null }> = await request.get("/dispatch-pricing", { params: { limit: 5, ...query } });
   return response.getData() ?? { items: [], nextCursor: null };
 }
 

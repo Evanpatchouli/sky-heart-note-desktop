@@ -1,4 +1,4 @@
-import type { ClubAdjustmentRecord, ClubBalance, ClubPenaltyList, PublishClubPenalty } from "@sky-club/common";
+import type { ClubAdjustmentRecord, ClubFinanceOverview, ClubLedgerAccount, ClubLedgerPage, ClubPenaltyList, GiftSettlementClose, PublishClubPenalty } from "@sky-club/common";
 import type Resp from "@/models/Resp";
 import { createAppRequest } from "./request";
 
@@ -16,9 +16,21 @@ export async function publishClubPenalty(input: PublishClubPenalty) {
   return response.getData();
 }
 
-export async function getClubBalance(memberId?: string) {
-  const response: Resp<ClubBalance> = await request.get(memberId ? `/balance/members/${encodeURIComponent(memberId)}` : "/balance");
+export async function getClubFinanceOverview() {
+  const response: Resp<ClubFinanceOverview> = await request.get("/finance/overview");
   const data = response.getData();
-  if (!data) throw new Error("余额加载失败");
+  if (!data) throw new Error("财务概览加载失败");
   return data;
+}
+
+export async function getClubLedger(account: ClubLedgerAccount, memberUserId?: string, after?: string) {
+  const response: Resp<ClubLedgerPage> = await request.get("/finance/ledger", { params: { account, memberUserId, after } });
+  const data = response.getData();
+  if (!data) throw new Error("入账流水加载失败");
+  return data;
+}
+
+export async function closeGiftSettlement(orderId: string, input: { requestId: string; calculationId: string }) {
+  const response: Resp<GiftSettlementClose> = await request.post(`/orders/${encodeURIComponent(orderId)}/settlement/close`, input);
+  return response.getData();
 }

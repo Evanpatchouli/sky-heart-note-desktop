@@ -1,6 +1,6 @@
 import { ArrowDownOutlined, ArrowUpOutlined, CalendarOutlined, RightOutlined } from "@ant-design/icons";
 import { useWorkspaceScroll } from "../workspace-scroll";
-import { type AssignmentRow, assignmentStatus, assignmentStatuses, isGiftAssignment, ownGiftHearts, scheduleLabel, totalHearts } from "./types";
+import { type AssignmentRow, assignmentStatus, assignmentStatuses, isGiftAssignment, ownGiftHearts, personLabel, scheduleLabel, totalHearts } from "./types";
 
 export type OpenOrder = (id: string) => void;
 export type SortKey = "name" | "hearts" | "observed" | "endDate";
@@ -14,6 +14,10 @@ export function StatusLabel({ order }: { order: AssignmentRow }) {
 export function AssignmentTitle({ order }: { order: AssignmentRow }) {
   return <span className="assignment-title"><strong>{order.recipientGameAccount}</strong>
     <code className="club-order-number">{order.id}</code></span>;
+}
+
+export function AssignmentPeople({ order }: { order: AssignmentRow }) {
+  return <span>派单人 {personLabel(order.dispatcher)}{order.customer ? ` · 老板 ${personLabel(order.customer)}${order.customer.verified ? "" : "（待核对）"}` : ""}</span>;
 }
 
 export function PersonalProgress({ order }: { order: AssignmentRow }) {
@@ -41,7 +45,7 @@ export function PersonalProgress({ order }: { order: AssignmentRow }) {
 export function AssignmentList({ orders, onOpen }: { orders: AssignmentRow[]; onOpen: OpenOrder }) {
   return <ul className="assignment-list">{orders.map(order => <li key={order.id}>
     <button type="button" data-assignment={order.id} className="assignment-list-row" onClick={() => onOpen(order.id)}>
-      <AssignmentTitle order={order} /><StatusLabel order={order} /><PersonalProgress order={order} />
+      <AssignmentTitle order={order} /><StatusLabel order={order} /><AssignmentPeople order={order} /><PersonalProgress order={order} />
       <span className="assignment-date"><CalendarOutlined /> {scheduleLabel(order.personalSchedule)}</span>
       <RightOutlined className="assignment-chevron" />
     </button>
@@ -87,10 +91,12 @@ export function AssignmentTable({ orders, sort, onSort, onOpen, scrollKey }: {
   </th>;
   return <div className="assignment-overflow" role="region" aria-label="承接属性表" tabIndex={0} {...scroll}>
     <table className="assignment-table">
-      <thead><tr>{header(columns[0])}<th scope="col">状态</th>{columns.slice(1).map(header)}<th scope="col">本人余量</th></tr></thead>
+      <thead><tr>{header(columns[0])}<th scope="col">状态</th><th scope="col">派单人</th><th scope="col">老板</th>{columns.slice(1).map(header)}<th scope="col">本人余量</th></tr></thead>
       <tbody>{sorted.map(order => <tr key={order.id}>
         <th scope="row"><button type="button" data-assignment={order.id} onClick={() => onOpen(order.id)}><AssignmentTitle order={order} /></button></th>
         <td><StatusLabel order={order} /></td>
+        <td>{personLabel(order.dispatcher)}</td>
+        <td>{personLabel(order.customer)}{order.customer && !order.customer.verified ? "（待核对）" : ""}</td>
         {isGiftAssignment(order) ? <>
           <td>{order.giftProgress.acceptedGiftTimes} 次 · 已送 {order.giftProgress.deliveredGiftTimes} 次</td>
           <td>{ownGiftHearts(order.giftProgress)}</td>
@@ -125,7 +131,7 @@ export function AssignmentKanban({ orders, onOpen, scrollKey }: {
       return <section key={status} className="assignment-kanban-column" aria-label={label}>
         <h2><span className="assignment-status" data-status={status}>{label}</span> <small>{items.length}</small></h2>
         {items.map(order => <button type="button" key={order.id} data-assignment={order.id} onClick={() => onOpen(order.id)}>
-          <AssignmentTitle order={order} /><PersonalProgress order={order} />
+          <AssignmentTitle order={order} /><AssignmentPeople order={order} /><PersonalProgress order={order} />
           <span className="assignment-date"><CalendarOutlined /> {scheduleLabel(order.personalSchedule)}</span>
         </button>)}
       </section>;

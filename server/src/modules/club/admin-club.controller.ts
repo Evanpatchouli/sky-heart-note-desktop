@@ -14,13 +14,15 @@ import { IsBoolean } from 'class-validator';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
+import { ClubAdminMembersService } from './club-admin-members.service';
 import { ClubDirectoryService } from './club-directory.service';
-import { ClubOrderQuery } from './club-order.dto';
+import { ClubOrderQuery, DispatchPricingQuery, MemberOrderQuery } from './club-order.dto';
 import { ClubOrderService } from './club-order.service';
 import { UpdateCommissionRuleDto } from './club-pricing.dto';
 import { IssueClubCouponDto, UpdateClubPromotionDto } from './club-promotion.dto';
 import { ClubPromotionService } from './club-promotion.service';
 import { ClubSettlementService } from './club-settlement.service';
+import { CloseGiftSettlementDto } from './club-settlement-close.dto';
 
 class UpdateDispatcherDto {
   @IsBoolean()
@@ -42,6 +44,7 @@ export class AdminClubController {
     private readonly orders: ClubOrderService,
     private readonly promotions: ClubPromotionService,
     private readonly settlements: ClubSettlementService,
+    private readonly members: ClubAdminMembersService,
   ) {}
 
   @Get()
@@ -86,7 +89,7 @@ export class AdminClubController {
   @Get('dispatch-pricing')
   async listDispatchPricing(
     @AuthUser() actor: SessionUser,
-    @Query() query: ClubOrderQuery,
+    @Query() query: DispatchPricingQuery,
   ) {
     return Resp.success(
       await this.orders.listAdminDispatchPricing(CLUB_ID, actor, query),
@@ -128,6 +131,11 @@ export class AdminClubController {
     return Resp.success(await this.settlements.historical(CLUB_ID, actor, orderId, calculationId));
   }
 
+  @Post('orders/:orderId/settlement/close')
+  async closeSettlement(@AuthUser() actor: SessionUser, @Param('orderId') orderId: string, @Body() input: CloseGiftSettlementDto) {
+    return Resp.success(await this.settlements.adminClose(CLUB_ID, actor, orderId, input));
+  }
+
   @Get('orders/:orderId')
   async getOrder(
     @AuthUser() actor: SessionUser,
@@ -142,7 +150,16 @@ export class AdminClubController {
   async listMembers(
     @AuthUser() actor: SessionUser,
   ) {
-    return Resp.success(await this.directory.listMembers(CLUB_ID, actor));
+    return Resp.success(await this.members.list(CLUB_ID, actor));
+  }
+
+  @Get('members/:userId/orders')
+  async listMemberOrders(
+    @AuthUser() actor: SessionUser,
+    @Param('userId') userId: string,
+    @Query() query: MemberOrderQuery,
+  ) {
+    return Resp.success(await this.members.orderRecords(CLUB_ID, actor, userId, query));
   }
 
   @Patch('members/:userId/dispatcher')

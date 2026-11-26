@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { ClubDashboard, DashboardMetric, DashboardOrderList, DashboardOrderRow, DashboardSourceTotals } from '@sky-club/common';
+import type { ClubDashboard, CommissionRule, DashboardMetric, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, DashboardOrderRow, DashboardSourceTotals } from '@sky-club/common';
 import { isObjectIdOrHexString, Model, Types, type QueryFilter } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
 import { ClubDailyReportStore } from './club-daily-report.store';
-import { type DashboardProjection, dashboardNumber, dashboardOrder, isDashboardGiftOrder, matchesDashboardMetric } from './club-dashboard';
+import { type DashboardProjection, dashboardNumber, dashboardOrder, dashboardOrderNames, isDashboardGiftOrder, matchesDashboardMetric } from './club-dashboard';
+import { dashboardOrderDetail, dashboardReceivedAmount } from './club-dashboard-detail';
 import { DailyReport } from './club-delivery.schema';
 import { ClubDirectoryService } from './club-directory.service';
 import { ClubFinancialAdjustment } from './club-financial-adjustment.schema';
@@ -12,7 +13,6 @@ import { ClubFinancialAdjustmentService } from './club-financial-adjustment.serv
 import { giftFactsForOrders } from './club-gift-delivery';
 import { giftSettlementOrders } from './club-gift-settlement.service';
 import { calculateGiftSettlement } from './club-gift-settlement';
-import type { ClubOrderQuery } from './club-order.dto';
 import { ClubOrder } from './club-order.schema';
 import { effectiveSettlementCash } from './club-settlement-cash';
 import { CLUB_ID } from './club.schema';
@@ -41,8 +41,16 @@ function groupByOrder<T extends { orderId?: Types.ObjectId }>(documents: readonl
 }
 
 function emptySource(source: DashboardSourceTotals['source']): DashboardSourceTotals {
-  return { source, orders: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0, knownReceivedLines: 0, unknownReceivedLines: 0 };
+  return { source, orders: 0, agreedGiftTimes: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0, knownReceivedLines: 0, unknownReceivedLines: 0 };
 }
+
+type DashboardReadOptions = {
+  ready?: boolean;
+  finance?: boolean;
+  detail?: { currentRule: CommissionRule | null };
+};
+
+type DashboardReadResult = DashboardProjection & { detail?: DashboardOrderDetail };
 
 @Injectable()
 export class ClubDashboardService {
@@ -79,27 +87,28 @@ export class ClubDashboardService {
     let pendingOrders = 0;
     let claimableGiftTimes = 0n;
     let actionOrders = 0;
-    const actionPreview: DashboardOrderRow[] = [];
-    const dispatchPreview: DashboardOrderRow[] = [];
+    let attentionOrders = 0;
+    const attention: DashboardOrderRow[] = [];
     let readyOrders = 0;
     let readyNetCents = 0n;
     const ready: NonNullable<ClubDashboard['finance']>['ready'] = [];
 
-    for await (const { row, readyNetCents: net } of this.projectedOrders(operations ? {} : readyScope, finance)) {
+    for await (const projection of this.projectedOrders(operations ? {} : readyScope, { ready: finance })) {
+      const { row, readyNetCents: net } = projection;
       if (operations) {
         const source = bySource[row.source];
         source.orders++;
+        source.agreedGiftTimes = dashboardNumber(source.agreedGiftTimes + (row.agreedGiftTimes ?? 0));
         source.deliveredGiftTimes = dashboardNumber(source.deliveredGiftTimes + (row.deliveredGiftTimes ?? 0));
         source.knownReceivedHearts = dashboardNumber(source.knownReceivedHearts + row.knownReceivedHearts);
         source.knownReceivedLines += row.knownReceivedLines;
         source.unknownReceivedLines += row.unknownReceivedLines;
         if (row.pendingDispatch) pendingOrders++;
         claimableGiftTimes += BigInt(row.claimableGiftTimes);
-        if (row.actionLabel) {
-          actionOrders++;
-          if (actionPreview.length < previewSize) actionPreview.push(row);
-        } else if ((row.pendingDispatch || row.dispatchStatus === 'pending_assignment') && dispatchPreview.length < previewSize) {
-          dispatchPreview.push(row);
+        if (row.actionLabel) actionOrders++;
+        if (matchesDashboardMetric(projection, 'attention')) {
+          attentionOrders++;
+          if (attention.length < previewSize) attention.push(row);
         }
       }
       if (finance && net !== null) {
@@ -112,12 +121,12 @@ export class ClubDashboardService {
     const sources = Object.values(bySource);
     const result: ClubDashboard = {};
     if (operations) result.operations = {
-      pendingOrders, claimableGiftTimes: dashboardNumber(claimableGiftTimes), actionOrders, sources,
+      pendingOrders, claimableGiftTimes: dashboardNumber(claimableGiftTimes), actionOrders, attentionOrders, sources,
       deliveredGiftTimes: dashboardNumber(sources.reduce((sum, source) => sum + source.deliveredGiftTimes, 0)),
       knownReceivedHearts: dashboardNumber(sources.reduce((sum, source) => sum + source.knownReceivedHearts, 0)),
       knownReceivedLines: sources.reduce((sum, source) => sum + source.knownReceivedLines, 0),
       unknownReceivedLines: sources.reduce((sum, source) => sum + source.unknownReceivedLines, 0),
-      attention: [...actionPreview, ...dispatchPreview].slice(0, previewSize),
+      attention: await this.withNames(attention),
     };
     if (finance) result.finance = {
       readyOrders, readyNetCents: dashboardNumber(readyNetCents), ready,
@@ -126,29 +135,56 @@ export class ClubDashboardService {
     return result;
   }
 
-  async list(actor: SessionUser, { metric = 'all', source, after, limit = 25 }: ClubOrderQuery & { metric?: DashboardMetric }): Promise<DashboardOrderList> {
+  async list(actor: SessionUser, { metric = 'all', source, status, q, after, limit = 25 }: DashboardOrderQuery): Promise<DashboardOrderList> {
     const { operations, finance } = await this.access(actor);
     const needSettlement = metric === 'ready_to_close';
     if (needSettlement ? !finance : !operations) throw new ForbiddenException('当前账号没有查阅该仪表盘明细的权限');
 
     const scope = { ...this.filterScope(metric), ...(source ? { source } : {}) };
     const items: DashboardOrderRow[] = [];
-    for await (const projection of this.projectedOrders(scope, needSettlement, after)) {
-      if (!matchesDashboardMetric(projection, metric)) continue;
-      if (items.length === limit) return { items, nextCursor: items[limit - 1].orderId };
+    for await (const projection of this.projectedOrders(scope, { ready: needSettlement, finance }, after, q)) {
+      if ((status && projection.row.status !== status) || !matchesDashboardMetric(projection, metric)) continue;
+      if (items.length === limit) return { items: await this.withNames(items), nextCursor: items[limit - 1].orderId };
       items.push(projection.row);
     }
-    return { items, nextCursor: null };
+    return { items: await this.withNames(items), nextCursor: null };
   }
 
-  async detail(actor: SessionUser, id: string): Promise<DashboardOrderRow> {
-    if (!(await this.access(actor)).operations) throw new ForbiddenException('当前账号没有查阅仪表盘订单的权限');
+  async detail(actor: SessionUser, id: string): Promise<DashboardOrderDetail> {
+    const { operations, finance } = await this.access(actor);
+    if (!operations) throw new ForbiddenException('当前账号没有查阅仪表盘订单的权限');
     if (!isObjectIdOrHexString(id)) throw new BadRequestException('订单标识格式无效');
     const order = await this.orders.findOne({ _id: new Types.ObjectId(id), clubId: CLUB_ID }).readConcern('majority').lean();
     if (!order) throw new NotFoundException('本单不存在');
-    const [projection] = await this.projectBatch([order], false);
-    if (!projection) throw new NotFoundException('本单不存在');
-    return projection.row;
+    const currentRule = isDashboardGiftOrder(order) && !order.dispatchPricing ? await this.directory.readCommissionRule(CLUB_ID) : null;
+    const [projection] = await this.projectBatch([order], { finance, detail: { currentRule } });
+    const detail = projection?.detail;
+    if (!detail) throw new NotFoundException('本单不存在');
+    const names = await this.names([detail], [
+      ...detail.members.map(member => member.userId),
+      ...detail.dispatchSegments.flatMap(segment => segment.directed.map(target => target.userId)),
+    ]);
+    return {
+      ...dashboardOrderNames(detail, names),
+      members: detail.members.map(member => ({ ...member, nickname: names.get(member.userId) ?? null })),
+      dispatchSegments: detail.dispatchSegments.map(segment => ({
+        ...segment, directed: segment.directed.map(target => ({ ...target, nickname: names.get(target.userId) ?? null })),
+      })),
+    };
+  }
+
+  private names(rows: DashboardOrderRow[], additionalIds: string[] = []) {
+    const ids = new Set(additionalIds);
+    for (const { customerUserId, dispatcherUserId } of rows) {
+      if (customerUserId) ids.add(customerUserId);
+      if (dispatcherUserId) ids.add(dispatcherUserId);
+    }
+    return this.directory.memberNicknames([...ids]);
+  }
+
+  private async withNames(rows: DashboardOrderRow[]) {
+    const names = await this.names(rows);
+    return rows.map(row => dashboardOrderNames(row, names));
   }
 
   private async access(actor: SessionUser) {
@@ -163,19 +199,37 @@ export class ClubDashboardService {
     return {};
   }
 
-  private async *projectedOrders(scope: QueryFilter<ClubOrder>, calculateReady: boolean, after?: string) {
+  private async *projectedOrders(scope: QueryFilter<ClubOrder>, options: DashboardReadOptions, after?: string, query?: string) {
     let next = after ? new Types.ObjectId(after) : undefined;
     for (;;) {
-      const orders = await this.orders.find({ clubId: CLUB_ID, ...scope, ...(next ? { _id: { $lt: next } } : {}) })
+      const filter = { clubId: CLUB_ID, ...scope, ...(next ? { _id: { $lt: next } } : {}) };
+      const orders = query ? await this.searchOrders(filter, query) : await this.orders.find(filter)
         .sort({ _id: -1 }).limit(batchSize).readConcern('majority').lean();
       if (!orders.length) return;
-      yield* await this.projectBatch(orders, calculateReady);
+      yield* await this.projectBatch(orders, options);
       if (orders.length < batchSize) return;
       next = orders[orders.length - 1]._id;
     }
   }
 
-  private async projectBatch(initial: ClubOrder[], calculateReady: boolean): Promise<DashboardProjection[]> {
+  private searchOrders(scope: QueryFilter<ClubOrder>, query: string) {
+    const keyword = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('\0', '\\x00'), 'i');
+    return this.orders.aggregate<ClubOrder>([
+      { $match: scope },
+      { $sort: { _id: -1 } },
+      { $set: { dashboardSearchUsers: ['$customerUserId', '$selectedCustomerUserId', '$dispatcherUserId'] } },
+      { $lookup: { from: 'users', localField: 'dashboardSearchUsers', foreignField: '_id', as: 'dashboardSearchNames', pipeline: [{ $project: { _id: 0, nickname: 1 } }] } },
+      { $match: { $or: [
+        { $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: keyword } } },
+        { recipientGameAccount: keyword }, { customerLabel: keyword }, { newCustomerNickname: keyword },
+        { dashboardSearchUsers: keyword }, { 'dashboardSearchNames.nickname': keyword },
+      ] } },
+      { $limit: batchSize },
+      { $unset: ['dashboardSearchUsers', 'dashboardSearchNames'] },
+    ]).readConcern('majority').exec();
+  }
+
+  private async projectBatch(initial: ClubOrder[], options: DashboardReadOptions): Promise<DashboardReadResult[]> {
     const scope = { clubId: CLUB_ID, _id: { $in: initial.map(order => order._id) } };
     let orders = initial;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -189,7 +243,7 @@ export class ClubDashboardService {
         continue;
       }
 
-      const result = await this.readBatch(orders, calculateReady);
+      const result = await this.readBatch(orders, options);
       const revisions = await this.orders.find(scope).select({
         fulfillmentRevision: 1, continuationRevision: 1, financialRevision: 1, settlementCorrectionRevision: 1,
         updatedAt: 1, closedAt: 1, pendingDailyReport: 1, pendingFinancialAdjustment: 1,
@@ -206,9 +260,9 @@ export class ClubDashboardService {
     throw new ConflictException('仪表盘正在同步最新订单，请刷新后重试');
   }
 
-  private async readBatch(orders: ClubOrder[], calculateReady: boolean) {
+  private async readBatch(orders: ClubOrder[], { ready, finance, detail }: DashboardReadOptions) {
     const giftOrders = orders.filter(isDashboardGiftOrder);
-    const candidates = calculateReady ? giftOrders.filter(isReadyCandidate) : [];
+    const candidates = ready ? giftOrders.filter(isReadyCandidate) : [];
     const reportsScope: QueryFilter<DailyReport>[] = [];
     const legacyIds = orders.filter(order => !isDashboardGiftOrder(order) && order.shares?.length).map(order => order._id);
     if (legacyIds.length) reportsScope.push({ orderId: { $in: legacyIds }, kind: 'daily', priceUnit: null });
@@ -222,29 +276,32 @@ export class ClubDashboardService {
       reportsScope.length ? this.reports.find({ $or: reportsScope }).sort({ _id: 1 }).readConcern('majority').lean() : [],
       giftOrders.length ? this.adjustments.find({
         clubId: CLUB_ID, orderId: { $in: giftOrders.map(order => order._id) },
-        ...(calculateReady ? {} : { kind: 'customer_compensation', status: 'approved' }),
+        ...(ready ? {} : { kind: 'customer_compensation', status: 'approved' }),
       }).sort({ _id: 1 }).readConcern('majority').lean() : [],
     ]);
     const factsByOrder = groupByOrder(facts.map(fact => ({ orderId: fact._id.orderId, fact })));
     const reportsByOrder = groupByOrder(reports);
     const adjustmentsByOrder = groupByOrder(adjustments);
 
-    return orders.map((order): DashboardProjection => {
+    return orders.map((order): DashboardReadResult => {
       const id = order._id.toHexString();
       const shareIds = new Set(this.giftShareIds(order));
       const orderFacts = (factsByOrder.get(id) ?? []).flatMap(({ fact }) => shareIds.has(fact._id.shareId.toHexString()) ? [fact] : []);
       const orderReports = reportsByOrder.get(id) ?? [];
       const orderAdjustments = adjustmentsByOrder.get(id) ?? [];
-      const readyCandidate = calculateReady && isReadyCandidate(order);
+      const gift = isDashboardGiftOrder(order);
+      const readyCandidate = ready && isReadyCandidate(order);
       const needsCash = !!order.giftTermination || order.giftPriceAdjustmentState === 'stopped' ||
         orderAdjustments.some(item => item.kind === 'customer_compensation' && item.status === 'approved');
       const giftReports = readyCandidate ? orderReports.filter(report => report.priceUnit === 'gift_times' ||
-        shareIds.has(report.shareId.toHexString()) || report.lines.some(line => line.shareId && shareIds.has(line.shareId.toHexString())),
+        shareIds.has(report.shareId.toHexString()) || report.lines?.some(line => line.shareId && shareIds.has(line.shareId.toHexString())),
       ) : [];
-      const calculation = readyCandidate || needsCash ? effectiveSettlementCash(order,
+      const calculation = gift && (readyCandidate || needsCash || detail && finance && order.receipt) ? effectiveSettlementCash(order,
         calculateGiftSettlement(order, orderFacts, giftReports, orderAdjustments)) : null;
+      const row = dashboardOrder(order, orderFacts, orderReports, calculation?.cash?.refundRemainingCents ?? null);
+      if (finance) row.receivedAmountCents = dashboardReceivedAmount(order, gift);
       return {
-        row: dashboardOrder(order, orderFacts, orderReports, calculation?.cash?.refundRemainingCents ?? null),
+        row, ...(detail ? { detail: dashboardOrderDetail(order, row, orderFacts, orderReports, !!finance, calculation, detail.currentRule) } : {}),
         readyNetCents: readyCandidate && calculation?.status === 'ready_to_close' ? calculation.cash?.netReceivedCents ?? null : null,
       };
     });

@@ -17,7 +17,12 @@ export type AssignmentShare = {
   claimedAt?: string;
   executionGameAccounts: ExecutionAccount[];
 };
-export type AssignedOrder = {
+export type AssignmentPeople = {
+  dispatcher?: { userId: string; nickname: string | null } | null;
+  customer?: { userId?: string; nickname: string | null; verified: boolean } | null;
+};
+
+export type AssignedOrder = AssignmentPeople & {
   id: string;
   recipientGameAccount: string;
   requestedHearts: number;
@@ -43,7 +48,7 @@ export type GiftAssignmentProgress = {
   stopped: boolean;
 };
 
-export type GiftAssignment = {
+export type GiftAssignment = AssignmentPeople & {
   id: string;
   priceUnit: "gift_times";
   recipientGameAccount: string;
@@ -56,6 +61,10 @@ export type GiftAssignmentDetail = GiftAssignment & {
 };
 
 export type AssignmentRow = AssignedOrder | GiftAssignment;
+
+export function personLabel(person?: { userId?: string; nickname: string | null } | null) {
+  return person ? [person.nickname, person.userId].filter(Boolean).join(' · ') || '未设置昵称' : '—';
+}
 
 export function isGiftAssignment(order: AssignmentRow): order is GiftAssignment {
   return "giftProgress" in order;

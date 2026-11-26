@@ -86,6 +86,7 @@ export interface SettlementOrderRow {
   giftHearts?: number;
   publishedAt: string | null;
   finalCalculation: FinalCalculation | null;
+  amounts?: import('./club-financial-adjustments').SettlementListAmounts;
 }
 
 export interface SettlementCalculation extends Omit<SettlementOrderRow, 'finalCalculation'> {

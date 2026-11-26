@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { ClubBalanceEntry, ClubWithdrawal } from '@sky-club/common';
+import type { ClubBalanceEntry, ClubLedgerEntry, ClubWithdrawal } from '@sky-club/common';
 import type { Model, Types } from 'mongoose';
 import { isDuplicateKey } from '../user-module/user-id';
 import { CLUB_WITHDRAWAL_EVENT_MODEL, type ClubWithdrawalEvent, type ClubWithdrawalMovement } from './club-withdrawal.schema';
@@ -44,15 +44,22 @@ export class ClubWithdrawalStore implements OnModuleInit {
   async balanceEntries(memberUserId: string): Promise<ClubBalanceEntry[]> {
     const payments = await this.events.find({ clubId: CLUB_ID, memberUserId, kind: 'payment' })
       .readConcern('majority').lean();
-    return payments.flatMap(event => event.kind === 'payment' ? [{
-      eventId: `club.withdrawal.payment:${event.requestId}`,
-      withdrawalId: event.withdrawalId.toHexString(),
-      kind: 'withdrawal_payment',
-      amountCents: -event.amountCents,
-      occurredAt: event.occurredAt.toISOString(),
-      reason: '提现实付',
-    }] : []);
+    return payments.flatMap(event => {
+      const entry = withdrawalLedgerEntry(event);
+      if (!entry) return [];
+      const { memberUserId: _user, transferReference: _reference, ...balanceEntry } = entry;
+      return [balanceEntry];
+    });
   }
+}
+
+export function withdrawalLedgerEntry(event: ClubWithdrawalEvent): ClubLedgerEntry | undefined {
+  if (event.kind !== 'payment') return;
+  return {
+    eventId: `club.withdrawal.payment:${event.requestId}`, withdrawalId: event.withdrawalId.toHexString(),
+    memberUserId: event.memberUserId, kind: 'withdrawal_payment', amountCents: -event.amountCents,
+    occurredAt: event.occurredAt.toISOString(), reason: '提现实付', transferReference: event.transferReference,
+  };
 }
 
 export function projectWithdrawals(events: readonly ClubWithdrawalEvent[]) {

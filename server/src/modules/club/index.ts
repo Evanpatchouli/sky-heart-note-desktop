@@ -6,8 +6,12 @@ import { UserDispatchActivationModule } from '../user-module/user-dispatch-activ
 import { User, UserSchema } from '../user-module/user.schema';
 import { AppSessionModule } from '../../auth/app-session.module';
 import { AdminClubController } from './admin-club.controller';
+import { ClubAdminFinanceController } from './club-admin-finance.controller';
+import { ClubAdminFinanceService } from './club-admin-finance.service';
+import { ClubAdminMembersService } from './club-admin-members.service';
 import { ClubClaimController } from './club-claim.controller';
 import { ClubClaimService } from './club-claim.service';
+import { ClubClientAccountService } from './club-client-account.service';
 import { ClubCustomerService } from './club-customer.service';
 import { ClubDashboardController } from './club-dashboard.controller';
 import { ClubDashboardService } from './club-dashboard.service';
@@ -103,6 +107,7 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ]),
   ],
   controllers: [
+    ClubAdminFinanceController,
     ClubDashboardController,
     AdminClubServiceOrderController,
     ClientClubServiceOrderController,
@@ -134,6 +139,8 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ClientClubOrderController,
   ],
   providers: [
+    ClubAdminFinanceService,
+    ClubAdminMembersService,
     ClubDashboardService,
     ClubServiceOrderService,
     ClubSettlementCorrectionService,
@@ -150,6 +157,7 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ClubCustomerService,
     ClubOrderService,
     ClubClaimService,
+    ClubClientAccountService,
     ClubDailyReportStore,
     ClubDeliveryService,
     ClubGiftDeliveryService,

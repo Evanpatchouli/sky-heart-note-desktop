@@ -23,6 +23,8 @@ export type OrderSummary = {
   fulfillmentHearts?: number;
   giftHearts?: number;
   deliveryPeriodPreference?: DeliveryPeriodPreference;
+  createdAt?: string;
+  publishedAt?: string | null;
 };
 
 export type Order = OrderSummary & {

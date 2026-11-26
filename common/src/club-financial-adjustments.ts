@@ -88,6 +88,26 @@ export type ClubBalanceEntry = {
 );
 
 export type ClubBalance = { balanceCents: number; entries: ClubBalanceEntry[] };
+
+export type ClubLedgerEntry = ClubBalanceEntry & { memberUserId: string | null; transferReference?: string };
+export type ClubLedgerAccount = 'all' | 'club' | 'member';
+export type ClubLedgerPage = { balanceCents: number | null; items: ClubLedgerEntry[]; nextCursor: string | null; memberNames: Record<string, string> };
+
+export type ClubFinanceOverview = {
+  receivedCents: number;
+  netReceivedCents: number;
+  readyOrders: number;
+  readyNetCents: number;
+  clubBalanceCents: number;
+};
+
+export type SettlementListAmounts = {
+  receivedCents: number | null;
+  netReceivedCents: number | null;
+  clubNetCents: number | null;
+  actualReceivedHearts: number | string | null;
+  knownReceivedHearts?: number | string;
+};
 export type PersonalClubBalance = ClubBalance & {
   pendingPenalties: (PersonalGiftPenalty & { penaltyPosting: "awaiting_close" | "not_in_settlement" })[];
 };

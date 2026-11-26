@@ -98,5 +98,12 @@ test('提现在实付登记时扣账，审批、分次付款和双实例重试�
   assert.deepEqual(completed.payments.map(row => row.transferReference), [firstPayment.transferReference, remaining.transferReference]);
   assert.ok(debits.every(row => row.withdrawalId === one.id));
   assert.deepEqual((await admin(finance, '/balance/members/' + member.id)).entries, personal.entries);
+  const ledger = await admin(finance, '/finance/ledger?account=member&memberUserId=' + member.id);
+  assert.equal(ledger.balanceCents, 0);
+  assert.deepEqual(new Set(ledger.items.filter(row => row.kind === 'withdrawal_payment').map(row => row.transferReference)),
+    new Set([firstPayment.transferReference, remaining.transferReference]));
+  await seedClub('revoke', finance.id, 'CLUB_FINANCE_READ');
+  await admin(finance, '/finance/ledger', undefined, 'GET', 403);
+  await seedClub('grant', finance.id, 'CLUB_FINANCE_READ');
   assert.deepEqual(await admin(finance, '/balance'), teamBefore);
 });

@@ -29,6 +29,12 @@
 
 没有合格候选时，客户可以提交待分配订单。网络结果不明时，客户端在当前标签页按客户账号保留原请求和未提交草稿，点击「重试本次提交」可取回已创建的订单。
 
+客户端「我的」通过 `GET /api/client/club/account-summary` 汇总本人送心、代跑和陪玩订单。返回订单数、累计净付分值字符串 `netPaidCents`、历史金额待核笔数 `unknownCashOrders` 和本人待处理事项。已确认的补款、退款与现金更正按有效金额计算。点击待办进入对应业务订单。送心详情通过 `GET /api/client/club/order-activity/:orderId` 获取本人已核验订单按业务日汇总的次数和到账颗数。
+
+团员端通过 `GET /api/employee/club/orders?responsibility=dispatcher&dispatchFilter=pending` 筛出本人待派发订单，`dispatchFilter=change` 筛出含改价、历史人工核价等记录的订单，筛选在分页前执行。承接成员可用派单人和游戏账号检索本人分工。兼任该单派单人时可查看该单客户的平台身份。
+
+三端账户菜单从 `GET /api/user/applications` 读取当前账号可访问的应用及部署地址，目标端独立验证会话。
+
 ## 俱乐部运营权限
 
 有效团长默认可办理成员管理和每次团抽配置。团长在「俱乐部运营」查看有效团员，逐项授予或收回业务权限，并可授予或收回副团长职务。副团长可按职务分配待分配订单，办理运营事项时按明确授予的权限执行。财务明细始终按财务权限或订单本人的具体职责读取。
@@ -55,6 +61,10 @@
 | `PATCH` | `/api/employee/club/authorizations/:userId/permission` | 团长提交 `{ permission, granted }`。 |
 | `PATCH` | `/api/employee/club/authorizations/:userId/deputy` | 团长提交 `{ deputy }`，授予或收回副团长职务。 |
 | `GET` | `/api/admin/club` | 读取本团名称及当前账号在管理端可用的业务权限。 |
+
+后台「团员管理」通过 `GET /api/admin/club/members` 读取成员和派接单计数，`GET /api/admin/club/members/:userId/orders` 分页读取来源订单，`PATCH /api/admin/club/members/:userId/dispatcher` 保存候选标记。三个业务共用成员身份。
+
+财务授权账号通过 `GET /api/admin/club/finance/overview` 查看全团收款与结单汇总，`GET /api/admin/club/finance/ledger` 读取账簿。流水可按 `account=all|club|member` 及成员编号 `memberUserId` 筛选，下一页使用返回的游标。原分录与后续更正分别保留。
 
 ## 按次派发、承接和注册邀请
 
@@ -109,10 +119,19 @@
 | `POST` | `/api/employee/club/claim-board/:orderId/claims` | 主动抢领公开份额或确认本人获指派的份额，现有协议按颗数提交。 |
 | `GET` | `/api/admin/club/orders` | 按本团业务授权监管订单，返回业务状态、客户归属及份额分配。 |
 | `GET` | `/api/admin/club/orders/:orderId` | 在同一监管范围内查询指定订单。 |
-| `GET` | `/api/admin/club/members` | 查询本团成员的昵称、四位 ID、成员状态和派单标记。 |
+| `GET` | `/api/admin/club/members` | 查询本团成员的昵称、四位 ID、成员状态、派单标记和按业务拆分的负责派单及参与承接笔数。 |
+| `GET` | `/api/admin/club/members/:userId/orders` | 凭 `CLUB_MEMBERS_MANAGE` 按 `business=heart_delivery\|daily_run\|companionship` 和 `responsibility=dispatcher\|executor` 分页查看团员订单摘要。也可按 `source` 筛选。打开监管详情另外要求 `CLUB_ORDERS_READ`。 |
 | `PATCH` | `/api/admin/club/members/:userId/dispatcher` | 用 `{"dispatcher": true}` 或 `{"dispatcher": false}` 更新有效成员的派单标记。 |
 | `GET`、`PATCH` | `/api/admin/club/commission-rule` | 读取或更新俱乐部的固定金额抽成规则。首次配置前返回 `null`。 |
-| `GET` | `/api/admin/club/dispatch-pricing` | 查看本团已派发订单的规则摘要及获授权的财务字段，支持与订单列表相同的筛选、分页参数。 |
+| `GET` | `/api/admin/club/dispatch-pricing` | 凭 `CLUB_COMMISSION_MANAGE` 和 `CLUB_ORDERS_READ` 查看本团已派发送心订单的规则快照。支持 `source`、`basis`、`version`、`limit`、`after`。派抽、报价修订号和价格分段要求 `CLUB_FINANCE_READ`。 |
+| `GET` | `/api/admin/club/finance/overview` | 凭 `CLUB_FINANCE_READ` 汇总送心、代跑及陪玩的客户实收、退款后净实收、待结单金额和团费已入账净额。 |
+| `GET` | `/api/admin/club/finance/ledger` | 凭 `CLUB_FINANCE_READ` 按 `account=all\|club\|member` 分页查阅已入账流水。个人账户可加 `memberUserId`，分页使用 `limit` 和前一页返回的 `nextCursor`。 |
+| `POST` | `/api/admin/club/orders/:orderId/settlement/close` | 获 `CLUB_FINANCE_READ` 的本单派单人可按当前按次计算单确认入账，提交 `{ requestId, calculationId }`。与团员端共用原子校验与幂等。 |
+| `POST` | `/api/admin/club/service-orders/:orderId/close` | 获 `CLUB_FINANCE_READ` 的本单派单人可确认代跑或陪玩结单，提交 `{ requestId }`。与团员端使用同一结单记录。 |
+
+管理端「团员管理」按昵称或四位 ID 查找成员，可筛选派单标记及按两类笔数排序。负责派单按已分配给该团员的订单计数，参与承接按已建立承接份额或已确认服务承接的订单计数。同一团员在同单有多份送心承接时只计一笔，尚待接受的定向份额不计入。笔数合计送心、代跑、陪玩三类业务。点笔数按业务查询订单 ID、来源、状态和创建及派发时间。
+
+财务概览的客户实收包括已登记的首款、续段款及补差款。净实收再扣实际退款及额外补偿实退，两项均反映已批准的现金更正。待结单只计履约和资金已核平、当前可按正式流程结单的订单，金额采用净实收。「全部入账流水」包括已结单分录和后续更正、罚款、补偿及提现实付。历史按颗订单的原报价、实收和核算记录可用于追溯，只有实际生成的入账分录才计入流水和团费净额。
 
 下单需要相应端的访问令牌和 JSON 请求体。两个下单入口共用 `requestId`、`recipientGameAccount`、`requestedGiftTimes`，可另填 `estimatedReceivedHearts`。历史 `requestedHearts` 允许同一俱乐部、来源、创建人和标识原样重试已保存的请求。新单一律使用赠送次数。新建、取消和分配各使用 UUID v4，请求重试时沿用相同的 `requestId` 与内容。相同标识配不同内容或争抢已处理的订单返回 HTTP 409。显式指定候选范围之外的账号返回 HTTP 400。随机候选为空时订单的 `dispatchStatus` 为 `pending_assignment`，派单人和归属方式返回 `null`。取消后为 `cancelled`。手动分配后为 `pending`，归属方式为 `manual`。
 
@@ -146,6 +165,8 @@ P1-02 首次激活走查覆盖派单人从原单复制链接、老板刷新后�
 ## 固定金额抽成与派单准备
 
 管理端只填写每次团抽，派单人只填写每次服务单价与每次派抽。金额使用整数分。规则更新请求包含 `expectedVersion` 和 `clubFeeCents`，首次配置使用版本 `0`。报价更新请求包含 `ruleVersion`、`expectedRevision`（首次为 `0`）、`dispatchFeeCents` 和 `giftSegments`。两类请求可省略 `basis`，显式填写时仅接受 `gift_times`。已有按颗团抽须由具备本俱乐部权限的管理员填写新的每次金额后启用。规则或报价版本已变化时，服务返回 HTTP 409。
+
+管理端的团抽试算可填写赠送次数，同时查看普通期与双倍期的预计到账颗数和团抽金额。例如每次团抽 0.05 元、赠送 100 次，普通期预计到账 100 颗，双倍期预计到账 200 颗，两种期别的团抽均为 5.00 元。编辑时显示拟启用的版本。已派发快照可按来源、计抽口径及规则版本筛选。
 
 按次报价的 `priceUnit` 为 `gift_times`。每段含 `period`（`normal` 或 `double`）、`paidGiftTimes`（付费赠送次数）、`dailyGiftTimes`（日量）和 `unitPriceCents`（每次服务单价）。各段付费次数合计等于原订购次数。按付费次数乘每次单价计算报价。建单预计实收颗数单列，普通期和双倍期的同量同价订单具有相同爱心款。
 
@@ -529,13 +550,17 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 ### 管理端运营仪表盘
 
-管理端首页 `/#/dashboard` 显示本俱乐部运营数据，回到前台、手动刷新或页面可见时的 15 秒轮询会重新读取。订单查看权限 `CLUB_ORDERS_READ` 与财务查看权限 `CLUB_FINANCE_READ` 分别控制订单和资金部分。指标及来源链接进入 `/#/club/orders` 的同口径清单，待结单行可直接打开原单财务核对。
+管理端首页 `/#/dashboard` 显示本俱乐部送心运营数据，回到前台、手动刷新或页面可见时的 15 秒轮询会重新读取。指标、来源和待办链接进入 `/#/club/orders` 的同口径清单。来源进度按有效履约次数除以约定赠送次数，实际到账按颗独立汇总。待办预览显示最多六笔，全部待办可从订单监管翻页查看。待结单行可直接打开原单财务核对。
 
 | 接口 | 口径 |
 | --- | --- |
-| `GET /api/admin/club/dashboard` | 订单部分统计有派单人且尚待发布的订单笔数、现可承接次数、有效履约次数、已知到账颗数和改价退款待办笔数。待分配订单在待办行单列。财务部分显示待结单笔数、对应净实收及已入账团费余额。 |
-| `GET /api/admin/club/dashboard/orders` | 用 `metric`、`source`、`after`、`limit` 筛选并翻页。指标包括 `pending_dispatch`、`claimable`、`fulfilled`、`received`、`action_required`、`ready_to_close` 和 `all`。待结单清单需要财务查看权限。 |
-| `GET /api/admin/club/dashboard/orders/:id` | 有订单查看权限的管理员可核对单笔来源、派单归属、可接次数、履约和到账。历史按颗订单保留到账观察，未知到账单独列明。 |
+| `GET /api/admin/club/dashboard` | 订单部分统计已分配派单人的待派单笔数、可承接次数、有效履约次数、已知到账颗数和改价退款待办笔数。财务部分显示待结单笔数、对应净实收及已入账团费余额。 |
+| `GET /api/admin/club/dashboard/orders` | `q` 对订单号、老板、收心游戏号和派单人昵称或 ID 做不区分大小写的字面匹配，同时支持 `source`、`status` 和 `metric`。结果按订单 ID 倒序，每页 `limit` 最大 100，使用返回的 `nextCursor` 作为下一页的 `after`。 |
+| `GET /api/admin/club/dashboard/orders/:id` | 有订单查看权限的管理员可核对身份、派发方式及对象、每位送心员承接份额、实际已送、有效履约、到账和原始报价版本。按次分段列出报价约定日量、派发执行窗口及定向待承接排期。团员排期按分段、执行日期汇总已承接的每日净份额，已改派的次数归入新的排期。历史按颗订单保留按颗份额及到账记录，未知到账单独列明。 |
+
+支持 `all`、`pending_dispatch`、`claimable`、`fulfilled`、`received`、`action_required`、`attention` 和 `ready_to_close`。`attention` 是待分配派单人、已分配但待派单和改价退款待办的并集。`status` 表示当前业务状态，取值由共享协议 `dashboardOrderStatuses` 定义。
+
+`CLUB_ORDERS_READ` 授权订单清单与详情，`CLUB_FINANCE_READ` 授权待结单清单和订单响应内的资金字段。累计实收包含原单实收、续段实收和改价实补。详情用登记记录和生效更正给出原报价、实收、应退、实退、净实收和变更依据。
 
 ### 个人余额提现
 

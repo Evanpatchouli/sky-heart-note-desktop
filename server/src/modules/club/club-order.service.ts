@@ -10,7 +10,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { calculateGiftQuote, calculateQuoteAmounts, estimateReceivedHearts, giftFulfillmentSegments } from '@sky-club/common';
+import { calculateGiftQuote, estimateReceivedHearts, giftFulfillmentSegments } from '@sky-club/common';
 import type {
   CommissionRule,
   CustomerQuote,
@@ -66,6 +66,7 @@ import type {
   ClubOrderQuery,
   CreateClientOrderDto,
   CreateDirectOrderDto,
+  DispatchPricingQuery,
   EmployeeClubOrderQuery,
 } from './club-order.dto';
 import type {
@@ -75,8 +76,8 @@ import type {
 } from './club-pricing.dto';
 import type { StoredOrderReceipt } from './club-pricing.schema';
 import { ClubPromotionService } from './club-promotion.service';
-import { activityQuantities, pendingQuoteActivity } from './club-order-pricing';
-import { ClubOrder, type PendingAssignmentDecision } from './club-order.schema';
+import { activityQuantities, calculateCustomerQuote, pendingQuoteActivity } from './club-order-pricing';
+import { ClubOrder, incompleteCustomerLink, type PendingAssignmentDecision } from './club-order.schema';
 
 const clientOrderScope = {
   source: 'client_order',
@@ -84,10 +85,6 @@ const clientOrderScope = {
 } as const;
 
 const PRE_DISPATCH_STATUSES = ['draft', 'pending'];
-const incompleteCustomerLink = {
-  newCustomerNickname: { $exists: true },
-  customerLinkStatus: 'pending_verification',
-};
 
 type Submission =
   | { source: 'direct_dispatch'; input: CreateDirectOrderDto }
@@ -118,36 +115,6 @@ function orderSummary(order: ClubOrder) {
     createdAt: order.createdAt,
     ...(stoppedAt ? { stoppedAt } : {}),
   };
-}
-
-function calculateCustomerQuote(pricing?: OrderPricing): CustomerQuote | null {
-  if (!pricing) return null;
-  const { revision, segments, discountedHeartsAmountCents, promotions } = pricing;
-  if (pricing.priceUnit === 'gift_times') {
-    const { giftSegments } = pricing;
-    const giftQuote = giftSegments && calculateGiftQuote(giftSegments);
-    if (!giftQuote) return null;
-    const original = giftQuote.amountCents;
-    const heartsAmountCents = promotions ? original - (promotions.platform?.amountCents ?? 0) - (promotions.personal?.amountCents ?? 0) :
-      discountedHeartsAmountCents ?? original;
-    const totalAmountCents = heartsAmountCents;
-    if (
-      !Number.isSafeInteger(totalAmountCents) ||
-      (discountedHeartsAmountCents !== undefined && heartsAmountCents >= original)
-    ) return null;
-    return {
-      revision,
-      priceUnit: pricing.priceUnit,
-      giftSegments,
-      segments,
-      ...(promotions ? { promotions } : {}),
-      heartsAmountCents,
-      totalAmountCents,
-      ...(discountedHeartsAmountCents === undefined && !promotions ? {} : { originalHeartsAmountCents: original }),
-    };
-  }
-  const amounts = calculateQuoteAmounts(segments, discountedHeartsAmountCents);
-  return amounts && { revision, segments, ...amounts };
 }
 
 function paymentStatus(receipt?: StoredOrderReceipt): PaymentStatus {
@@ -251,6 +218,21 @@ function orderOwnership(order: ClubOrder) {
   };
 }
 
+// 接单人只能看到自己承接的订单。客户平台身份仅对本单派单人开放；
+// 其他承接人仍可使用履约所需的收心游戏号检索。
+function assignmentPeople(order: ClubOrder, userId: string, names: ReadonlyMap<string, string>) {
+  const dispatcher = order.dispatcherUserId ? {
+    userId: order.dispatcherUserId, nickname: names.get(order.dispatcherUserId) ?? null,
+  } : null;
+  const maySeeCustomer = order.dispatcherUserId === userId;
+  const customer = maySeeCustomer && order.customerLinkStatus === 'verified' && order.customerUserId
+    ? { userId: order.customerUserId, nickname: names.get(order.customerUserId) ?? null, verified: true }
+    : maySeeCustomer && order.customerLabel
+      ? { nickname: order.customerLabel, verified: false }
+      : null;
+  return { dispatcher, customer };
+}
+
 function assignmentResult(order: ClubOrder, decision: PendingAssignmentDecision) {
   return {
     id: order._id.toHexString(),
@@ -296,6 +278,9 @@ function employeeView(
   return {
     ...orderSummary(order),
     ...(dispatches ? orderOwnership(order) : {}),
+    ...(dispatches && order.giftPriceAdjustmentState ? { giftPriceAdjustmentState: order.giftPriceAdjustmentState } : {}),
+    ...(dispatches && order.priceAdjustment ? { priceAdjustmentState: order.priceAdjustment.state } : {}),
+    ...(dispatches && order.priceAdjustmentReviews?.length ? { hasPriceReview: true } : {}),
     ...(assignment ? { personalSchedule: personalScheduleView(order, userId) } : {}),
     ...(mine.length
       ? {
@@ -576,26 +561,37 @@ export class ClubOrderService implements OnModuleInit {
         : query.responsibility === 'executor'
           ? personalAssignmentScope(clubId, userId)
           : this.employeeScope(clubId, userId);
-    const { orders, nextCursor } = await this.list(scope, query);
+    const dispatchFilter: QueryFilter<ClubOrder> = query.responsibility !== 'dispatcher' ? {} : query.dispatchFilter === 'pending'
+      ? { dispatchStatus: { $in: PRE_DISPATCH_STATUSES }, giftTermination: null, termination: null }
+      : query.dispatchFilter === 'change'
+        ? { $or: [{ 'giftPriceAdjustments.0': { $exists: true } }, { priceAdjustment: { $exists: true } },
+          { 'priceAdjustmentHistory.0': { $exists: true } }, { 'priceAdjustmentReviews.0': { $exists: true } }] }
+        : {};
+    const { orders, nextCursor } = await this.list({ ...scope, ...dispatchFilter }, query);
     const claimedOrderIds = orders
       .filter((order) => order.shares.some((share) => share.userId === userId))
       .map((order) => order._id);
     const personal = query.responsibility === 'executor';
-    const [totals, pendingReports, activationOrders, giftFacts] = await Promise.all([
+    const [totals, pendingReports, activationOrders, giftFacts, names] = await Promise.all([
       this.delivery.totals(claimedOrderIds),
       personal ? this.delivery.pendingPersonalReports(orders, userId) : undefined,
       personal ? undefined : this.customerActivationOrders(orders, userId),
       personal ? giftFactsForOrders(this.orders.db.collection('club_daily_reports'), orders) : [],
+      personal ? this.directory.memberNicknames([...new Set(orders.flatMap(order => [
+        ...(order.dispatcherUserId ? [order.dispatcherUserId] : []),
+        ...(order.dispatcherUserId === userId && order.customerLinkStatus === 'verified' && order.customerUserId ? [order.customerUserId] : []),
+      ]))]) : Promise.resolve(new Map<string, string>()),
     ]);
     const totalsByOrder = byDeliveryOrder(totals);
     const giftFactsById = giftFactsByShare(giftFacts);
     return {
       items: orders.map((order) => {
-        if (personal && order.dispatchPricing?.priceUnit === 'gift_times') return giftAssignment(order, userId, giftFactsById);
+        if (personal && order.dispatchPricing?.priceUnit === 'gift_times') return { ...giftAssignment(order, userId, giftFactsById), ...assignmentPeople(order, userId, names) };
         const orderId = order._id.toHexString();
         return {
           ...employeeView(order, userId, totalsByOrder.get(orderId), undefined,
             pendingReports ? pendingReports.get(orderId) ?? 0 : undefined),
+          ...(personal ? assignmentPeople(order, userId, names) : {}),
           ...(activationOrders?.has(orderId) ? { customerActivationAvailable: true } : {}),
         };
       }),
@@ -616,15 +612,20 @@ export class ClubOrderService implements OnModuleInit {
   async getPersonalAssignment(clubId: string, userId: string, orderId: string) {
     await this.directory.requireMember(clubId, userId);
     const order = await this.get(orderId, personalAssignmentScope(clubId, userId));
+    const names = await this.directory.memberNicknames([
+      ...(order.dispatcherUserId ? [order.dispatcherUserId] : []),
+      ...(order.dispatcherUserId === userId && order.customerLinkStatus === 'verified' && order.customerUserId ? [order.customerUserId] : []),
+    ]);
+    const people = assignmentPeople(order, userId, names);
     if (order.dispatchPricing?.priceUnit === 'gift_times') {
       const facts = await giftDayFacts(this.orders.db.collection('club_daily_reports'), order);
-      return giftAssignmentDetail(order, userId, giftFactsByShare(facts));
+      return { ...giftAssignmentDetail(order, userId, giftFactsByShare(facts)), ...people };
     }
     const [rows, pending] = await Promise.all([
       this.delivery.confirmedPeriodRows(order), this.delivery.pendingPersonalReports([order], userId),
     ]);
     const review = summarizeDeliveryPeriods(order, rows, userId);
-    return employeeView(order, userId, review.totals, review, pending.get(order._id.toHexString()) ?? 0);
+    return { ...employeeView(order, userId, review.totals, review, pending.get(order._id.toHexString()) ?? 0), ...people };
   }
 
   async recordPersonalSchedule(clubId: string, userId: string, orderId: string, input: PersonalScheduleDto) {
@@ -1286,7 +1287,7 @@ export class ClubOrderService implements OnModuleInit {
   async listAdminDispatchPricing(
     clubId: string,
     actor: SessionUser,
-    query: ClubOrderQuery,
+    query: DispatchPricingQuery,
   ) {
     const permissions = await this.directory.requireAdminPermission(
       clubId,
@@ -1301,25 +1302,32 @@ export class ClubOrderService implements OnModuleInit {
       {
         clubId,
         dispatchStatus: 'published',
-        'dispatchPricing.version': { $exists: true },
+        'dispatchPricing.version': query.version ?? { $exists: true },
+        ...(query.basis ? { 'dispatchPricing.basis': query.basis } : {}),
       },
       query,
     );
+    const names = await this.directory.memberNicknames(
+      [...new Set(orders.flatMap(({ dispatcherUserId }) => dispatcherUserId ? [dispatcherUserId] : []))],
+    );
     const items = orders.flatMap(
-      ({ _id, source, dispatcherUserId, publishedAt, dispatchPricing }) => {
+      ({ _id, source, recipientGameAccount, dispatcherUserId, publishedAt, dispatchPricing }) => {
         if (!dispatchPricing) return [];
-        const { version, basis, clubFeeCents, dispatchFeeCents, segments, priceUnit, giftSegments } =
+        const { version, basis, revision, clubFeeCents, dispatchFeeCents, segments, priceUnit, giftSegments } =
           dispatchPricing;
         return [
           {
             id: _id.toHexString(),
             source,
-            dispatcherUserId,
-            publishedAt,
+            recipientGameAccount,
+            dispatcherUserId: dispatcherUserId ?? null,
+            dispatcherNickname: dispatcherUserId ? names.get(dispatcherUserId) ?? null : null,
+            publishedAt: publishedAt ?? null,
             version,
             basis,
             clubFeeCents,
             ...(canReadFinance ? {
+              revision,
               dispatchFeeCents,
               ...(priceUnit === 'gift_times' ? { priceUnit, giftSegments } : { segments }),
             } : {}),

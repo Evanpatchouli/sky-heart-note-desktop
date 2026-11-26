@@ -5,7 +5,7 @@ import {
   AppstoreOutlined, BarsOutlined, CalendarOutlined, DownOutlined,
   LogoutOutlined, OrderedListOutlined, TableOutlined, UserOutlined,
 } from "@ant-design/icons";
-import { useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
+import { appNames, useAppLinks, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import MemberBrand from "#/components/MemberBrand";
 import { employeeRequest } from "#/service/request";
 import DispatchNotices from "./DispatchNotices";
@@ -27,6 +27,7 @@ export default function Header() {
   const personalWorkspace = currentPath === "/" || currentPath === "/workspace";
   const [menuOpen, setMenuOpen] = useState(false);
   const user = useAuthSession();
+  const appLinks = useAppLinks("employee", user.token);
   const [club, setClub] = useState<{ token: typeof user.token; canDecideAdjustments: boolean }>();
   const { logout, loggingOut, logoutError } = useSessionActions();
   const name = user.nickname || user.username || "我的账号";
@@ -107,6 +108,7 @@ export default function Header() {
                     { key: "club-operations", label: "俱乐部运营" },
                     ...(membership?.canDecideAdjustments ? [{ key: "financial-adjustments", label: "调整审批" }] : []),
                     ...(membership ? [{ key: "balance", label: "个人余额" }] : []),
+                    ...appLinks.map(link => ({ key: `app:${link.app}`, label: <a href={link.origin}>前往{appNames[link.app]}</a> })),
                     { key: "logout", icon: <LogoutOutlined />, label: "退出登录", disabled: loggingOut },
                   ],
                 },

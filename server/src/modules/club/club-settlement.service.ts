@@ -33,6 +33,8 @@ import {
 } from './club-settlement';
 import { ClubSettlementCalculation } from './club-settlement.schema';
 import { ClubSettlementEvidenceService, settlementReference } from './club-settlement-evidence.service';
+import { groupByOrder, legacyFinanceCash } from './club-finance-cash';
+import type { CloseGiftSettlementDto } from './club-settlement-close.dto';
 
 function objectId(value: string) {
   if (!isObjectIdOrHexString(value))
@@ -83,8 +85,6 @@ export class ClubSettlementService {
         ...(query.source ? { source: query.source } : {}),
         ...(query.after ? { _id: { $lt: objectId(query.after) } } : {}),
       })
-      .select({ source: 1, publishedAt: 1, 'heartDelivery.requestedHearts': 1, 'dispatchPricing.segments': 1,
-        'dispatchPricing.priceUnit': 1, 'receipt.quote.priceUnit': 1, 'giftTermination.id': 1 })
       .sort({ _id: -1 })
       .limit(limit + 1)
       .lean();
@@ -120,19 +120,31 @@ export class ClubSettlementService {
     const byOrder = new Map(
       existing.map((item) => [item.orderId.toHexString(), item]),
     );
-    const items = await Promise.all(visible.map(async (order): Promise<SettlementOrderRow | GiftSettlementRow> =>
-      isGiftOrder(order) ? this.gift.row(clubId, order._id) : ({
-      orderId: order._id.toHexString(),
-      source: order.source,
-      requestedHearts: order.heartDelivery.requestedHearts ?? 0,
-      ...activityQuantities(order),
-      publishedAt: order.publishedAt?.toISOString() ?? null,
-      finalCalculation: settlementReference(byOrder.get(order._id.toHexString())),
-    })));
+    const reports = legacy.length ? await this.reports.find({ orderId: { $in: legacy.map(order => order._id) } }).sort({ _id: 1 }).lean() : [];
+    const reportsByOrder = groupByOrder(reports, report => report.orderId.toHexString());
+    const items = await Promise.all(visible.map(async (order): Promise<SettlementOrderRow | GiftSettlementRow> => {
+      if (isGiftOrder(order)) return this.gift.row(clubId, order._id);
+      const orderId = order._id.toHexString();
+      const calculation = calculateSettlement(order, reportsByOrder.get(orderId) ?? []);
+      const { activity, totals } = calculation;
+      return {
+        orderId, source: order.source, requestedHearts: order.heartDelivery.requestedHearts ?? 0,
+        ...activityQuantities(order), publishedAt: order.publishedAt?.toISOString() ?? null,
+        finalCalculation: settlementReference(byOrder.get(orderId)), amounts: {
+          ...legacyFinanceCash(order),
+          actualReceivedHearts: calculation.reports.length ? calculation.observedHearts : null,
+          clubNetCents: activity?.kind === 'buy_and_gift' ? activity.clubNetCents : activity ? null : totals.clubFeeCents,
+        },
+      };
+    }));
     return {
       items,
       nextCursor: orders.length > limit ? items[limit - 1].orderId : null,
     };
+  }
+
+  adminClose(clubId: string, actor: SessionUser, orderId: string, input: CloseGiftSettlementDto) {
+    return this.gift.adminClose(clubId, actor, orderId, input);
   }
 
   async adminDetail(
@@ -176,13 +188,17 @@ export class ClubSettlementService {
       actor,
       'CLUB_FINANCE_READ',
     );
-    const { calculation, finalCalculation } = await this.evidence.read<SettlementCalculation | GiftSettlementCalculation>(clubId, objectId(orderId), id);
-    const memberNames = await this.memberNames(calculation);
+    const mongoOrderId = objectId(orderId);
+    const { calculation, finalCalculation } = await this.evidence.read<SettlementCalculation | GiftSettlementCalculation>(clubId, mongoOrderId, id);
+    const [memberNames, posted] = await Promise.all([this.memberNames(calculation),
+      'priceUnit' in calculation ? this.gift.frozenPostings(clubId, mongoOrderId, id) : {},
+    ]);
     return {
       ...calculation,
       finalCalculation,
       previousCalculation: null,
       memberNames,
+      ...posted,
     };
   }
 

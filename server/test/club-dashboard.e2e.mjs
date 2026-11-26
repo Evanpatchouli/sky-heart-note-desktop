@@ -28,6 +28,10 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const settlement = (id, actor = administrator, status) => get('admin', actor, `/admin/club/orders/${id}/settlement`, status);
   const metricRows = async (metric, actor) => (await list({ metric }, actor)).items;
   const ids = rows => rows.map(row => row.orderId).sort();
+  async function detailRow(id, actor = operations) {
+    const { dispatchSegments, members, reportedGiftTimes, pricing, finance, ...row } = await detail(id, actor);
+    return row;
+  }
 
   assert.deepEqual(await dashboard(), {});
   await list({}, operations, 403);
@@ -38,12 +42,12 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   await seedClub('grant', finance.id, 'CLUB_FINANCE_READ');
   await write('admin', administrator, '/admin/club/commission-rule', { expectedVersion: 0, clubFeeCents: 5 }, 'PATCH');
   const emptySources = ['client_order', 'direct_dispatch'].map(source => ({
-    source, orders: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0, knownReceivedLines: 0, unknownReceivedLines: 0,
+    source, orders: 0, agreedGiftTimes: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0, knownReceivedLines: 0, unknownReceivedLines: 0,
   }));
   const empty = await dashboard();
   assert.deepEqual({ ...empty.operations, sources: empty.operations.sources.toSorted((a, b) => a.source.localeCompare(b.source)) }, {
     pendingOrders: 0, claimableGiftTimes: 0, deliveredGiftTimes: 0, knownReceivedHearts: 0,
-    knownReceivedLines: 0, unknownReceivedLines: 0, actionOrders: 0, sources: emptySources, attention: [],
+    knownReceivedLines: 0, unknownReceivedLines: 0, actionOrders: 0, attentionOrders: 0, sources: emptySources, attention: [],
   });
   assert.deepEqual(empty.finance, { readyOrders: 0, readyNetCents: 0, clubBalanceCents: 0, ready: [] });
   assert.deepEqual(await list(), { items: [], nextCursor: null });
@@ -53,6 +57,8 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   await list({ metric: 'ready_to_close' }, operations, 403);
   await list({ metric: 'claimable' }, finance, 403);
   await list({ metric: 'unknown' }, administrator, 400);
+  await list({ status: 'unknown' }, administrator, 400);
+  await list({ q: '  ' }, administrator, 400);
   await list({ after: 'invalid' }, administrator, 400);
 
   const employeeOrders = '/employee/club/orders';
@@ -64,7 +70,10 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.equal((await detail(unassigned.id)).pendingDispatch, false);
   assert.deepEqual(await metricRows('pending_dispatch'), []);
   assert.equal((await dashboard()).operations.pendingOrders, 0);
+  assert.deepEqual(ids(await metricRows('attention', operations)), [unassigned.id]);
   await seedClub('member', dispatcher.id, 'active', 'dispatcher');
+  await db.collection('users').updateOne({ _id: dispatcher.id }, { $set: { nickname: '派单昵称.+检索' } });
+  await db.collection('users').updateOne({ _id: customer.id }, { $set: { nickname: '老板昵称检索' } });
 
   const normal = await write('employee', dispatcher, employeeOrders, {
     ...requested('直接派单核对', 4), existingCustomerUserId: customer.id,
@@ -76,7 +85,22 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.deepEqual(ids(pendingRows), [normal.id, refused.id].sort());
   assert.equal((await dashboard()).operations.pendingOrders, pendingRows.length);
   assert.deepEqual((await list({ metric: 'pending_dispatch', source: 'direct_dispatch' }, operations)).items,
-    [await detail(normal.id, operations)]);
+    [await detailRow(normal.id)]);
+  assert.deepEqual(ids(await metricRows('attention', operations)), [unassigned.id, normal.id, refused.id].sort());
+  const identity = await detail(normal.id, operations);
+  assert.equal(identity.dispatcherNickname, '派单昵称.+检索');
+  assert.equal(identity.customerName, '老板昵称检索');
+  assert.equal(identity.pricing.ruleVersion, 1);
+  assert.equal(identity.pricing.basis, 'gift_times');
+  assert.equal(identity.pricing.stage, 'unquoted');
+  assert.equal((await detail(normal.id)).pricing.clubFeeCents, 5);
+  for (const q of [normal.id.toUpperCase(), '派单昵称.+', dispatcher.id.toLowerCase(), '老板昵称', '直接派单核对']) {
+    const result = await list({ q, status: identity.status, source: 'direct_dispatch', metric: 'attention', limit: '1' }, operations);
+    assert.deepEqual(ids(result.items), [normal.id]);
+    assert.equal(result.nextCursor, null);
+  }
+  assert.deepEqual((await list({ q: '派单昵称.*' }, operations)).items, []);
+  assert.deepEqual((await list({ q: normal.id, status: 'cancelled' }, operations)).items, []);
   await detail(normal.id, finance, 403);
   await detail('0'.repeat(24), operations, 404);
   await settlement(normal.id, operations, 403);
@@ -86,7 +110,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const [personalAccount] = await get('employee', worker, '/employee/songxinhao/linkable');
   const firstDay = '2026-11-20';
   const nextDay = '2026-11-21';
-  async function payAndPublish(id, paidGiftTimes, dailyGiftTimes, period, endDate) {
+  async function payAndPublish(id, paidGiftTimes, dailyGiftTimes, period, endDate, directed = []) {
     const path = orderPath(id);
     const { quote } = await write('employee', dispatcher, `${path}/pricing`, {
       expectedRevision: 0, ruleVersion: 1, dispatchFeeCents: 5,
@@ -97,7 +121,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     });
     await write('employee', dispatcher, `${path}/publish`, {
       requestId: randomUUID(), pricingRevision: 1, ruleVersion: 1, commissionReviewRevision: 0,
-      giftDispatchSegments: [{ segmentIndex: 0, startDate: firstDay, endDate, openToClaim: true, directed: [] }],
+      giftDispatchSegments: [{ segmentIndex: 0, startDate: firstDay, endDate, openToClaim: true, directed }],
     });
   }
   async function claim(id, dailyGiftTimes) {
@@ -116,19 +140,35 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const published = (await dashboard()).operations;
   assert.equal(published.pendingOrders, 1);
   assert.equal(published.claimableGiftTimes, 4);
-  const claimableRow = await detail(normal.id, operations);
+  const claimableRow = await detailRow(normal.id);
+  assert.equal(claimableRow.status, 'published');
   assert.equal(claimableRow.claimableGiftTimes, published.claimableGiftTimes);
   assert.deepEqual(await metricRows('claimable', operations), [claimableRow]);
   const normalReports = await claim(normal.id, 2);
+  assert.equal((await detail(normal.id, operations)).status, 'in_progress');
   assert.equal((await dashboard()).operations.claimableGiftTimes, 0);
   assert.deepEqual(await metricRows('claimable', operations), []);
   await report(normalReports, firstDay, 'normal', 2, null);
   const firstReport = (await dashboard()).operations;
   assert.deepEqual([firstReport.deliveredGiftTimes, firstReport.knownReceivedHearts, firstReport.knownReceivedLines,
     firstReport.unknownReceivedLines], [2, 0, 0, 1]);
-  assert.deepEqual(await metricRows('fulfilled', operations), [await detail(normal.id, operations)]);
-  assert.deepEqual(await metricRows('received', operations), [await detail(normal.id, operations)]);
+  assert.deepEqual(await metricRows('fulfilled', operations), [await detailRow(normal.id)]);
+  assert.deepEqual(await metricRows('received', operations), [await detailRow(normal.id)]);
   await report(normalReports, nextDay, 'normal', 2, 2);
+  const delivered = await detail(normal.id);
+  assert.equal(delivered.status, 'fulfilled');
+  assert.equal(delivered.reportedGiftTimes, 4);
+  assert.equal(delivered.pricing.stage, 'published');
+  assert.equal(delivered.pricing.segments[0].unitPriceCents, 50);
+  assert.equal(delivered.receivedAmountCents, 200);
+  assert.equal(delivered.finance.netReceivedCents, 200);
+  assert.deepEqual(delivered.dispatchSegments, [{
+    segmentIndex: 0, public: true, window: { startDate: firstDay, endDate: nextDay }, period: 'normal', dailyGiftTimes: 2, directed: [],
+  }]);
+  assert.equal(delivered.pricing.segments[0].dailyGiftTimes, 2);
+  assert.deepEqual(delivered.members[0].schedules, [{ segmentIndex: 0, days: [{ startDate: firstDay, endDate: nextDay, dailyGiftTimes: 2 }] }]);
+  assert.deepEqual(delivered.members.map(member => [member.userId, member.assigned, member.reportedGiftTimes, member.knownReceivedHearts, member.unknownReceivedLines]),
+    [[worker.id, 4, 4, 2, 1]]);
   assert.deepEqual((await dashboard(finance)).finance, {
     readyOrders: 1, readyNetCents: 200, clubBalanceCents: 0, ready: [{ orderId: normal.id, netReceivedCents: 200 }],
   });
@@ -154,7 +194,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
       occurredAt: '2026-11-21T08:00:00+08:00',
     });
   async function assertAction(id) {
-    const row = await detail(id, operations);
+    const row = await detailRow(id);
     assert.ok(row.actionLabel);
     const { operations: snapshot } = await dashboard(operations);
     assert.equal(snapshot.actionOrders, 1);
@@ -171,20 +211,28 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.notEqual(refundAction, priceAction);
   const partiallyRefunded = await recordAdjustmentPayment(refused.id, declined, 'refund', 100);
   assert.equal(await assertAction(refused.id), refundAction);
+  const { finance: refundFinance, status: refundStatus } = await detail(refused.id);
+  assert.equal(refundStatus, 'refund_pending');
+  assert.deepEqual([refundFinance.originalReceivedCents, refundFinance.refundDueCents, refundFinance.refundedCents,
+    refundFinance.refundRemainingCents, refundFinance.netReceivedCents], [5000, 250, 100, 150, 4900]);
+  assert.deepEqual(refundFinance.changes.map(({ amount, reason, supplementDueCents, refundBasisCents }) =>
+    [amount, reason, supplementDueCents, refundBasisCents]), [[5, '跨期剩余五次的约定单价', 50, 250]]);
   await recordAdjustmentPayment(refused.id, partiallyRefunded, 'refund', 150);
   const afterRefund = await dashboard();
   assert.equal(afterRefund.operations.actionOrders, 0);
   assert.deepEqual(await metricRows('action_required', operations), []);
   assert.deepEqual(afterRefund.operations.sources.toSorted((a, b) => a.source.localeCompare(b.source)), [
-    { source: 'client_order', orders: 2, deliveredGiftTimes: 95, knownReceivedHearts: 190, knownReceivedLines: 1, unknownReceivedLines: 0 },
-    { source: 'direct_dispatch', orders: 1, deliveredGiftTimes: 4, knownReceivedHearts: 2, knownReceivedLines: 1, unknownReceivedLines: 1 },
+    { source: 'client_order', orders: 2, agreedGiftTimes: 101, deliveredGiftTimes: 95, knownReceivedHearts: 190, knownReceivedLines: 1, unknownReceivedLines: 0 },
+    { source: 'direct_dispatch', orders: 1, agreedGiftTimes: 4, deliveredGiftTimes: 4, knownReceivedHearts: 2, knownReceivedLines: 1, unknownReceivedLines: 1 },
   ]);
   assert.deepEqual([afterRefund.operations.deliveredGiftTimes, afterRefund.operations.knownReceivedHearts,
     afterRefund.operations.knownReceivedLines, afterRefund.operations.unknownReceivedLines], [99, 192, 2, 1]);
   for (const source of afterRefund.operations.sources) {
+    const { items: all } = await list({ source: source.source }, operations);
     const { items: fulfilled } = await list({ metric: 'fulfilled', source: source.source }, operations);
     const { items: received } = await list({ metric: 'received', source: source.source }, operations);
     assert.equal(fulfilled.reduce((sum, row) => sum + row.deliveredGiftTimes, 0), source.deliveredGiftTimes);
+    assert.equal(all.reduce((sum, row) => sum + row.agreedGiftTimes, 0), source.agreedGiftTimes);
     assert.equal(received.reduce((sum, row) => sum + row.knownReceivedHearts, 0), source.knownReceivedHearts);
     assert.equal(received.reduce((sum, row) => sum + row.unknownReceivedLines, 0), source.unknownReceivedLines);
   }
@@ -214,7 +262,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const secondPage = await list({ metric: 'received', source: 'client_order', limit: '1', after: firstPage.nextCursor }, operations);
   assert.deepEqual(ids([...firstPage.items, ...secondPage.items]), [refused.id, supplemented.id].sort());
   assert.equal(secondPage.nextCursor, null);
-  for (const item of [...firstPage.items, ...secondPage.items]) assert.deepEqual(item, await detail(item.orderId, operations));
+  for (const item of [...firstPage.items, ...secondPage.items]) assert.deepEqual(item, await detailRow(item.orderId));
 
   for (const [id, clubBalanceCents, readyNetCents] of [[normal.id, 20, 4750], [refused.id, 495, 0]]) {
     const { finalCalculation } = await settlement(id, finance);
@@ -240,7 +288,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   await legacyOrders.insertOne({
     _id: legacyOrderId, clubId: 'club', source: 'direct_dispatch', businessType: 'heart_delivery',
     createdByUserId: dispatcher.id, dispatcherUserId: dispatcher.id, dispatcherAssignment: 'creator',
-    requestId: randomUUID(), recipientGameAccount: '历史按颗价差', customerLinkStatus: 'pending_verification',
+    requestId: randomUUID(), recipientGameAccount: '历史按颗价差', customerLabel: '旧单线下老板', customerLinkStatus: 'pending_verification',
     dispatchStatus: 'published', publishedAt: legacyPublishedAt, createdAt: legacyPublishedAt, shares: [],
     heartDelivery: { requestedHearts: 4 },
     dispatchPricing: { revision: 1, version: 1, basis: 'received_hearts', dispatchFeeCents: 5, clubFeeCents: 5, segments: legacySegments },
@@ -252,6 +300,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     },
   });
   assert.equal((await detail(legacyId, operations)).actionLabel, null);
+  assert.deepEqual(ids((await list({ q: '旧单线下老板' }, operations)).items), [legacyId]);
   const legacyShift = { quoteSegment: 1, hearts: 2, targetPeriod: 'double', targetUnitPriceCents: 60 };
   const legacyAdjustment = `${orderPath(legacyId)}/historical-price-adjustment`;
   const legacyPreview = () => write('employee', dispatcher, `${orderPath(legacyId)}/fulfillment/historical-price-preview`, legacyShift);
@@ -260,7 +309,13 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     requestId: randomUUID(), expectedVersion: manualPreview.manualReviewVersion, reason: '旧单需先核对客户归属', shift: legacyShift,
   });
   assert.equal(await assertAction(legacyId), '改价待人工核对');
-  assert.equal((await detail(legacyId, operations)).priceUnit, 'hearts');
+  const historicalDetail = await detail(legacyId, operations);
+  assert.equal(historicalDetail.priceUnit, 'hearts');
+  assert.deepEqual(historicalDetail.dispatchSegments, [{ segmentIndex: 0, public: true, directed: [] }]);
+  assert.equal(historicalDetail.pricing.segments[0].dailyGiftTimes, undefined);
+  assert.equal((await detail(legacyId)).finance.quoteCents, 200);
+  assert.equal((await detail(legacyId)).finance.hasSettlement, true);
+  assert.equal((await settlement(legacyId, finance)).orderId, legacyId);
 
   await legacyOrders.updateOne({ _id: legacyOrderId }, { $set: { customerUserId: customer.id, customerLinkStatus: 'verified' } });
   const formalPreview = await legacyPreview();
@@ -278,6 +333,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   });
   assert.equal((await legacyOrders.findOne({ _id: legacyOrderId })).priceAdjustmentReviews[0].id, legacyReview.id);
   assert.equal((await detail(legacyId, operations)).actionLabel, null);
+  assert.equal((await detail(legacyId)).finance.supplementReceivedCents, 20);
   assert.deepEqual(await metricRows('action_required', operations), []);
 
   const opsOnly = await dashboard(operations);
@@ -295,6 +351,100 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.deepEqual(await dashboard(), {});
   await list({}, administrator, 403);
   await detail(normal.id, administrator, 403);
+
+  const sampledOrders = [];
+  const sampledReports = [];
+  const sampledIds = [];
+  for (let i = 0; i < 500; i++) {
+    const _id = new mongoose.Types.ObjectId();
+    const source = i % 2 ? 'direct_dispatch' : 'client_order';
+    const published = i % 4 < 2;
+    const accountName = `批量核验汇总-${i}`;
+    const order = {
+      _id, clubId: 'club', source, businessType: 'heart_delivery', createdByUserId: dispatcher.id,
+      requestId: randomUUID(), dispatcherUserId: dispatcher.id, customerUserId: customer.id, customerLinkStatus: 'verified',
+      recipientGameAccount: accountName, dispatchStatus: published ? 'published' : 'pending', createdAt: legacyPublishedAt,
+      heartDelivery: { requestedGiftTimes: 4 }, shares: [],
+    };
+    if (published) {
+      const window = { startDate: firstDay, endDate: firstDay };
+      const shares = [dispatcher.id, worker.id].map((userId, index) => {
+        const giftTimes = index + 1;
+        const reportId = new mongoose.Types.ObjectId();
+        const shareId = new mongoose.Types.ObjectId();
+        sampledReports.push({
+          _id: reportId, originalId: reportId, orderId: _id, userId, shareId, accountId: new mongoose.Types.ObjectId(),
+          accountName, businessDate: firstDay, requestId: randomUUID(), version: 1, submittedAt: legacyPublishedAt,
+          kind: 'daily', priceUnit: 'gift_times', lines: [{ period: 'normal', giftTimes, receivedHearts: index ? null : 1 }],
+        });
+        return { id: shareId.toHexString(), userId, kind: index ? 'public' : 'directed', giftTimes, dailyGiftTimes: giftTimes,
+          ...window, days: [{ ...window, dailyGiftTimes: giftTimes }] };
+      });
+      order.dispatchPricing = { priceUnit: 'gift_times', basis: 'gift_times', version: 1, revision: 1,
+        dispatchFeeCents: 5, clubFeeCents: 5, segments: [], giftSegments: [{ period: 'normal', paidGiftTimes: 4, dailyGiftTimes: 4, unitPriceCents: 50 }] };
+      order.publishedAt = legacyPublishedAt;
+      order.giftDispatch = { segments: [{ ...window, segmentIndex: 0, openToClaim: true, shares,
+        offers: [{ ...shares[0], id: new mongoose.Types.ObjectId().toHexString(), accepted: true }] }] };
+    } else if (source === 'direct_dispatch') sampledIds.push(_id.toHexString());
+    sampledOrders.push(order);
+  }
+  await legacyOrders.insertMany(sampledOrders);
+  await db.collection('club_daily_reports').insertMany(sampledReports);
+  const progressDetail = await detail(sampledOrders[0]._id, operations);
+  assert.deepEqual(progressDetail.members.map(member => [member.userId, member.assigned, member.reportedGiftTimes, member.knownReceivedHearts, member.unknownReceivedLines]),
+    [[dispatcher.id, 1, 1, 1, 0], [worker.id, 2, 2, 0, 1]]);
+  assert.deepEqual(progressDetail.dispatchSegments[0].directed,
+    [{ userId: dispatcher.id, nickname: '派单昵称.+检索', amount: 1, accepted: true }]);
+
+  await seedClub('grant', administrator.id, 'CLUB_ORDERS_READ');
+  await seedClub('grant', administrator.id, 'CLUB_FINANCE_READ');
+  const startedAt = performance.now();
+  const { operations: largeDashboard, finance: largeFinance } = await dashboard();
+  const dashboardMs = performance.now() - startedAt;
+  assert.ok(dashboardMs < 8_000, `500 笔订单仪表盘耗时 ${dashboardMs.toFixed()} ms`);
+  assert.equal(largeDashboard.attention.length, 6);
+  assert.equal(largeDashboard.attentionOrders, opsOnly.operations.attentionOrders + 250);
+  assert.equal(largeDashboard.deliveredGiftTimes, opsOnly.operations.deliveredGiftTimes + 750);
+  assert.equal(largeDashboard.unknownReceivedLines, opsOnly.operations.unknownReceivedLines + 250);
+  assert.ok(largeFinance.ready.length <= 6);
+  const paginatedIds = [];
+  let after;
+  const searchStartedAt = performance.now();
+  do {
+    const query = { q: '批量核验汇总', metric: 'attention', source: 'direct_dispatch', status: 'pending_dispatch', limit: '20' };
+    const page = await list({ ...query, ...(after ? { after } : {}) }, operations);
+    assert.ok(page.items.length <= 20);
+    paginatedIds.push(...ids(page.items));
+    after = page.nextCursor;
+  } while (after);
+  const searchMs = performance.now() - searchStartedAt;
+  assert.deepEqual(paginatedIds.sort(), sampledIds.sort());
+  t.diagnostic(`500 笔订单、500 条日报的仪表盘 ${dashboardMs.toFixed()} ms，组合搜索遍历 ${paginatedIds.length} 笔共 ${searchMs.toFixed()} ms`);
+
+  const scheduled = await write('employee', dispatcher, employeeOrders, {
+    ...requested('核对团员每日排期', 10), existingCustomerUserId: customer.id,
+  });
+  const directedDays = [{ startDate: firstDay, endDate: firstDay, dailyGiftTimes: 3 }];
+  await payAndPublish(scheduled.id, 10, 5, 'normal', nextDay, [{ userId: dispatcher.id, ...directedDays[0] }]);
+  const unclaimed = await detail(scheduled.id, operations);
+  assert.equal(unclaimed.pricing.segments[0].dailyGiftTimes, 5);
+  assert.deepEqual(unclaimed.dispatchSegments[0].directed, [{
+    userId: dispatcher.id, nickname: '派单昵称.+检索', amount: 3, accepted: false, pendingSchedule: directedDays,
+  }]);
+  const claims = `/employee/club/gift-claims/${scheduled.id}`;
+  const offer = (await get('employee', dispatcher, claims)).segments[0].offers[0];
+  await write('employee', dispatcher, claims, { requestId: randomUUID(), kind: 'directed', segmentIndex: 0, offerId: offer.id });
+  await write('employee', worker, claims, { requestId: randomUUID(), kind: 'public', segmentIndex: 0, dailyGiftTimes: 5 });
+  const acceptedSchedule = await detail(scheduled.id, operations);
+  assert.deepEqual(Object.fromEntries(acceptedSchedule.members.map(member => [member.userId, [member.assigned, member.schedules]])), {
+    [dispatcher.id]: [3, [{ segmentIndex: 0, days: directedDays }]],
+    [worker.id]: [7, [{ segmentIndex: 0, days: [
+      { startDate: firstDay, endDate: firstDay, dailyGiftTimes: 2 },
+      { startDate: nextDay, endDate: nextDay, dailyGiftTimes: 5 },
+    ] }]],
+  });
+  assert.equal(acceptedSchedule.dispatchSegments[0].directed[0].pendingSchedule, undefined);
+  assert.doesNotMatch(JSON.stringify(acceptedSchedule), /"[^"]*Cents":/);
 });
 
 test('团费读取期间若发生结单，仪表盘重读待结单和团费余额', async () => {

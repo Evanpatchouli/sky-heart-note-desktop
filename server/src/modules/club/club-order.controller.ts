@@ -38,6 +38,7 @@ import {
   OrderRequestDto,
 } from './club-order.dto';
 import { ClubOrderService } from './club-order.service';
+import { ClubClientAccountService } from './club-client-account.service';
 import { ClubPriceAdjustmentService } from './club-price-adjustment.service';
 import { ClubTerminationService } from './club-termination.service';
 import { ClubGiftTerminationService } from './club-gift-termination.service';
@@ -413,7 +414,20 @@ export class EmployeeClubOrderController {
 @AppAccess('client')
 @Controller('client/club')
 export class ClientClubController {
-  constructor(private readonly directory: ClubDirectoryService, private readonly orders: ClubOrderService) {}
+  constructor(private readonly directory: ClubDirectoryService, private readonly orders: ClubOrderService,
+    private readonly account: ClubClientAccountService) {}
+
+  @Get('account-summary')
+  @Header('Cache-Control', 'no-store')
+  async accountSummary(@AuthUser() user: SessionUser) {
+    return Resp.success(await this.account.summary(user.id));
+  }
+
+  @Get('order-activity/:orderId')
+  @Header('Cache-Control', 'no-store')
+  async orderActivity(@AuthUser() user: SessionUser, @Param('orderId') orderId: string) {
+    return Resp.success(await this.account.activity(user.id, orderId));
+  }
 
   @Get('order-options')
   async orderOptions(@AuthUser() user: SessionUser) {

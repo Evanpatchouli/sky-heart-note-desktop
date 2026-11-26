@@ -1,12 +1,13 @@
 import { createRoot } from "react-dom/client";
 import { useEffect } from "react";
-import { AuthGate, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
+import { appNames, AuthGate, useAppLinks, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { registerPwa } from "@sky-club/common/pwa";
 import { NotificationBell } from "@sky-club/common/notifications";
 import { CustomerActivation } from "./customer-activation";
 import ClubInvitation from "./club-invitation";
 import { NavigationIcon, useMobileViewport } from "@sky-club/common/mobile-navigation";
 import { MyOrders, OrderDetail } from "./my-orders";
+import { useClientRead } from "./order-api";
 import { NewOrder } from "./new-order";
 import { ServiceOrders } from "@sky-club/common/service-orders";
 import { orderCursor, orderListHref, orderSource, readClientContext, readClientNavigationOwner, rememberClientContext, rememberClientNavigationOwner, rememberedOrderList } from "./navigation";
@@ -84,10 +85,35 @@ function ClientApp() {
 
 function ClientAccount() {
   const user = useAuthSession();
+  const appLinks = useAppLinks("client", user.token);
   const { logout, loggingOut, logoutError } = useSessionActions();
+  const { data, loading, error, reload } = useClientRead<{
+    orderCount: number; netPaidCents: string; unknownCashOrders: number;
+    pending: { orderId: string; business: "heart_delivery" | "daily_run" | "companionship"; name: string; actions: string[] }[];
+  }>("/client/club/account-summary", "暂时无法读取账户摘要，请稍后重试。");
+  const amount = (cents: string) => {
+    const value = BigInt(cents), abs = value < 0n ? -value : value;
+    return `${value < 0n ? "−" : ""}¥${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
+  };
   return <section className="client-orders__panel client-account">
     <h1>我的</h1>
     <dl><dt>账号</dt><dd>{user.nickname || user.username}</dd><dt>用户 ID</dt><dd>{user.id}</dd></dl>
+    <h2>账户摘要</h2>
+    {error ? <p role="alert">{error} <button type="button" onClick={reload}>重试</button></p> : loading || !data ? <p role="status">正在读取账户摘要…</p> : <>
+      <dl><dt>我的订单</dt><dd>{data.orderCount} 笔</dd>
+        <dt>累计净付</dt><dd>{amount(data.netPaidCents)}{data.unknownCashOrders ? `（另有 ${data.unknownCashOrders} 笔款项待核对）` : ""}</dd></dl>
+      <p><a href="/">查看我的订单</a></p>
+      <h2>待我处理</h2>
+      {data.pending.length ? <ul>{data.pending.map(item => <li key={`${item.business}:${item.orderId}`}>
+        <a href={item.business === "heart_delivery" ? `/order-detail?${new URLSearchParams({ order: item.orderId })}`
+          : `/?${new URLSearchParams({ business: item.business, serviceOrder: item.orderId })}`}>
+          {item.name} · {item.actions.join("、")}
+        </a>
+      </li>)}</ul> : <p>当前没有待处理事项。</p>}
+    </>}
+    {appLinks.length ? <nav aria-label="切换应用"><h2>其他应用</h2><ul>{appLinks.map(link => <li key={link.app}>
+      <a href={link.origin}>前往{appNames[link.app]}</a>
+    </li>)}</ul></nav> : null}
     <button type="button" disabled={loggingOut} onClick={() => void logout()}>退出登录</button>
     {logoutError ? <p className="client-orders__error" role="alert">{logoutError}</p> : null}
   </section>;

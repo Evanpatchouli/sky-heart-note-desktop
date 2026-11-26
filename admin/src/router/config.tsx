@@ -47,6 +47,11 @@ export const routeConfigs: RouteConfig[] = [
         component: lazy(() => import("@/views/club/orders")),
       },
       {
+        path: "/club/members",
+        label: "团员管理",
+        component: lazy(() => import("@/views/club/members")),
+      },
+      {
         path: "/club/rules",
         label: "抽成规则",
         component: lazy(() => import("@/views/club/rules")),

@@ -5,6 +5,22 @@ import type { AppSession, Candidate, WebApp } from "./api";
 import "./style.css";
 
 export * from "./api";
+
+export function useAppLinks(app: WebApp, token: string | null | undefined) {
+  const [result, setResult] = useState<{ token: string; links: { app: WebApp; origin: string }[] }>();
+  useEffect(() => {
+    if (!token) return;
+    const controller = new AbortController();
+    authRequest<{ app: WebApp; origin: string }[]>("/user/applications", {
+      headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+    }).then(links => {
+      if (!controller.signal.aborted) setResult({ token, links: links.filter(link => link.app !== app) });
+    }).catch(() => { if (!controller.signal.aborted) setResult({ token, links: [] }); });
+    return () => controller.abort();
+  }, [app, token]);
+  return result && result.token === token ? result.links : [];
+}
+
 const SessionContext = createContext<AppSession | null>(null);
 interface SessionActions {
   logout: () => Promise<void>;

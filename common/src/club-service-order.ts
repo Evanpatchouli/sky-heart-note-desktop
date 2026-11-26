@@ -56,6 +56,7 @@ export interface ServiceOrderView {
   receipt?: { amountCents: number; occurredAt: string };
   stop?: { reason: string; stoppedAt: string };
   accounting?: ServiceOrderAccounting;
+  postings?: import('./club-financial-adjustments').ClubLedgerEntry[];
 }
 
 export interface ServiceOrderPage {

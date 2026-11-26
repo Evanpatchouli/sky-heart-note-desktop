@@ -41,6 +41,9 @@ export type Order = {
   deliveryPeriodPreference?: DeliveryPeriodPreference;
   doubleGiftTimes?: number;
   stoppedAt?: string;
+  giftPriceAdjustmentState?: "awaiting_decision" | "awaiting_supplement" | "continuing" | "stopped" | "needs_requote" | "superseded";
+  priceAdjustmentState?: string;
+  hasPriceReview?: boolean;
 } & (
   | { requestedHearts: number; requestedGiftTimes?: never; estimatedReceivedHearts?: never }
   | { requestedHearts?: never; requestedGiftTimes: number; estimatedReceivedHearts?: number }
@@ -62,6 +65,10 @@ type ReceiptResult = { receipt: OrderReceipt; paymentStatus: PaymentStatus };
 type Page = { items: Order[]; nextCursor: string | null };
 
 const statuses = { draft: "直接派单草稿", pending: "待派发", published: "已派发" };
+const giftChangeStatuses = {
+  awaiting_decision: "待老板答复", awaiting_supplement: "待登记补款", continuing: "已补款",
+  stopped: "已停送", needs_requote: "待重新核对改价", superseded: "改价已失效",
+};
 const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
 const periods = { normal: "普通期", double: "双倍期" };
 
@@ -74,7 +81,7 @@ export default function ClubDispatch() {
   const clientOrders = useClientOrderNotices(true);
   const { id, token } = useAuthSession();
   const [params] = useSearchParams();
-  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through")]);
+  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter")]);
   const [readyContext, setReadyContext] = useState<string>();
   const scroll = useWorkspaceScroll(context, readyContext === context);
   const [club, setClub] = useState<EmployeeClub | null>();
@@ -130,11 +137,13 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
   };
   const after = readId("after");
   const selectedId = readId("orderId");
+  const filter = params.get("filter") === "pending" || params.get("filter") === "change" ? params.get("filter")! : "all";
   const rawDate = params.get("through");
   const through = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
   const [loadedPage, setPage] = useState<Page>();
-  const [loadedAfter, setLoadedAfter] = useState<string | null>();
-  const page = loadedAfter === (after ?? null) ? loadedPage : undefined;
+  const [loadedPageKey, setLoadedPageKey] = useState<string>();
+  const pageKey = `${filter}:${after ?? ""}`;
+  const page = loadedPageKey === pageKey ? loadedPage : undefined;
   const [exceptionOrder, setExceptionOrder] = useState<Order>();
   const [fulfillmentRevision, setFulfillmentRevision] = useState(0);
   const [settledOrderId, setSettledOrderId] = useState<string>();
@@ -166,15 +175,16 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     setError("");
     const query = new URLSearchParams({ responsibility: "dispatcher" });
     if (after) query.set("after", after);
+    if (filter !== "all") query.set("dispatchFilter", filter);
     employeeRequest<Page>(`${route}?${query}`, "GET", undefined, controller.signal).then(data => {
-      if (!controller.signal.aborted) { setPage(data); setLoadedAfter(after ?? null); }
+      if (!controller.signal.aborted) { setPage(data); setLoadedPageKey(pageKey); }
     }).catch(err => {
       if (!controller.signal.aborted) setError(requestError(err));
     });
     return () => controller.abort();
-  }, [route, after, attempt]);
+  }, [route, after, filter, pageKey, attempt]);
 
-  function setContext(changes: { after?: string; orderId?: string; through?: string }) {
+  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string }) {
     setParams(previous => {
       const next = new URLSearchParams(previous);
       for (const [name, value] of Object.entries(changes)) {
@@ -224,6 +234,13 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     <FulfillmentQueue route={route} through={through} revision={fulfillmentRevision} onOpen={openException}
       onCheck={date => { setThrough(date); refreshFulfillment(); }} onRefresh={refreshFulfillment} />
     <Card size="small" title="我负责派发的订单" extra={<Button onClick={() => setCreating(true)}>新建直接派单草稿</Button>}>
+      <Flex gap="small" wrap role="group" aria-label="筛选派发记录" style={{ marginBottom: 12 }}>
+        {[["all", "全部"], ["pending", "待派发"], ["change", "改价"]].map(([value, label]) =>
+          <Button key={value} type={filter === value ? "primary" : "default"} aria-pressed={filter === value}
+            onClick={() => { setExceptionOrder(undefined); setContext({ filter: value === "all" ? undefined : value, after: undefined, orderId: undefined }); }}>
+            {label}
+          </Button>)}
+      </Flex>
       {linkError && selectedId === linkedId && <Alert type="error" showIcon title={linkError}
         action={<Button onClick={() => { setLinkError(""); setAttempt(value => value + 1); }}>重试</Button>} />}
       {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
@@ -234,7 +251,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
             <span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{data.label}</span>
             <code className="club-order-number">{data.value}</code>
           </Flex>}
-          options={page.items.map(value => ({ value: value.id, label: `${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : statuses[value.dispatchStatus]}` }))} />
+          options={page.items.map(value => ({ value: value.id, label: `${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : value.giftPriceAdjustmentState ? giftChangeStatuses[value.giftPriceAdjustmentState] : value.priceAdjustmentState === "awaiting_customer" ? "待老板答复" : value.priceAdjustmentState === "awaiting_supplement" ? "待登记补款" : value.hasPriceReview ? "有改价核对记录" : statuses[value.dispatchStatus]}` }))} />
           : <Empty description="本页没有你负责派发的订单" />
         : <Spin aria-label="加载订单" />}
       {page?.nextCursor || after ? <Flex gap="small" style={{ marginTop: 8 }}>

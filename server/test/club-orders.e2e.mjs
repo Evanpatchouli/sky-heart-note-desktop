@@ -235,7 +235,7 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     assert.equal((await post('client', clientOrders, owner, { ...orderInput(), dispatcherUserId: dispatcher.id })).dispatcherUserId, dispatcher.id);
   });
 
-  await t.test('管理端按本团单项职责授权，已登录会话立即体现授权变更', async () => {
+  await t.test('管理端按本团单项职责授权，已登录会话立即体现授权变更', async (t) => {
     const secondAdmin = await register('club_second_admin', 'admin');
     assert.deepEqual(secondAdmin.roles, administrator.roles);
     await member(administrator, 'active', 'dispatcher');
@@ -244,6 +244,8 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     const adminClub = '/admin/club';
     const adminOrders = adminClub + '/orders';
     const membersRoute = adminClub + '/members';
+    const recordsRoute = (userId, business = 'heart_delivery', responsibility = 'executor') =>
+      `${membersRoute}/${userId}/orders?business=${business}&responsibility=${responsibility}`;
     const markRoute = (userId) => `${membersRoute}/${userId}/dispatcher`;
     const adminGet = (route, actor = administrator, status) => get('admin', route, actor, status);
     const mark = (userId, body, actor = administrator, status) => api('admin', markRoute(userId), {
@@ -260,6 +262,7 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     await adminGet(adminOrders, administrator, 403);
     await adminGet(`${adminOrders}/${direct.id}`, administrator, 403);
     await adminGet(membersRoute, administrator, 403);
+    await adminGet(recordsRoute(executor.id), administrator, 403);
     await mark(executor.id, { dispatcher: true }, administrator, 403);
 
     await grant(administrator, 'CLUB_ORDERS_READ');
@@ -278,6 +281,7 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     await adminGet(adminOrders, adminEmployee, 403);
     await adminGet(adminOrders, secondAdmin, 403);
     await adminGet(membersRoute, administrator, 403);
+    await adminGet(recordsRoute(executor.id), administrator, 403);
 
     await grant(administrator, 'CLUB_MEMBERS_MANAGE');
     const nickname = '同名团员';
@@ -290,6 +294,65 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
       new Set([dispatcher.id, executor.id]));
     assert.ok(!roster.some((member) => member.userId === outsider.id && member.active));
     assert.ok(roster.every((member) => member.permissions === undefined && member.email === undefined));
+    await t.test('三类业务按团员职责统计，分段承接只计一笔且记录可分页', async (t) => {
+      const createdAt = new Date();
+      const heartFixture = { clubId: 'club', businessType: 'heart_delivery', source: 'direct_dispatch',
+        dispatcherUserId: dispatcher.id, dispatchStatus: 'published', createdAt, publishedAt: createdAt,
+        giftDispatch: { segments: [
+          { shares: [{ userId: executor.id }], offers: [{ userId: dispatcher.id }] },
+          { shares: [{ userId: executor.id }] },
+        ] },
+      };
+      const heartFixtures = await orders.insertMany([
+        { ...heartFixture, requestId: randomUUID() },
+        { ...heartFixture, requestId: randomUUID(), clubId: 'side' },
+        { ...heartFixture, requestId: randomUUID(), dispatcherUserId: executor.id, dispatchStatus: 'draft',
+          newCustomerNickname: '未完成开户', customerLinkStatus: 'pending_verification' },
+      ]);
+      t.after(() => orders.deleteMany({ _id: { $in: Object.values(heartFixtures.insertedIds) } }));
+      const serviceOrders = db.collection('club_service_orders');
+      const serviceFixture = { clubId: 'club', status: 'claimed', source: 'client_order', createdAt, publishedAt: createdAt,
+        dispatcherUserId: executor.id, executorUserId: executor.id, customerUserId: owner.id, recipientGameAccount: '不应返回的游戏号' };
+      const serviceFixtures = await serviceOrders.insertMany([
+        { ...serviceFixture, businessType: 'daily_run', requestId: randomUUID() },
+        { ...serviceFixture, businessType: 'companionship', requestId: randomUUID() },
+        { ...serviceFixture, businessType: 'daily_run', requestId: randomUUID(), clubId: 'side' },
+      ]);
+      t.after(() => serviceOrders.deleteMany({ _id: { $in: Object.values(serviceFixtures.insertedIds) } }));
+
+      const currentRoster = await adminGet(membersRoute);
+      const before = roster.find(row => row.userId === executor.id).orderCounts;
+      const executorCounts = currentRoster.find(row => row.userId === executor.id).orderCounts;
+      assert.deepEqual(executorCounts, {
+        heart_delivery: { dispatcher: before.heart_delivery.dispatcher, executor: 3 },
+        daily_run: { dispatcher: 1, executor: 1 },
+        companionship: { dispatcher: 1, executor: 1 },
+      });
+      assert.equal(currentRoster.find(row => row.userId === dispatcher.id).orderCounts.heart_delivery.executor, 1);
+
+      const route = recordsRoute(executor.id);
+      const first = await adminGet(route + '&limit=1');
+      assert.equal(first.items[0].id, heartFixtures.insertedIds[0].toHexString());
+      assert.equal(first.nextCursor, first.items[0].id);
+      const rest = await adminGet(route + '&after=' + first.nextCursor);
+      assert.deepEqual(new Set(rest.items.map(({ id }) => id)), new Set([direct.id, selected.id]));
+      assert.equal(rest.nextCursor, null);
+      const client = await adminGet(route + '&source=client_order');
+      assert.deepEqual(client.items.map(({ id }) => id), [selected.id]);
+      for (const [index, business] of ['daily_run', 'companionship'].entries()) {
+        for (const responsibility of ['dispatcher', 'executor']) {
+          const response = await adminGet(recordsRoute(executor.id, business, responsibility));
+          assert.deepEqual(response.items, [{ id: serviceFixtures.insertedIds[index].toHexString(), source: 'client_order',
+            status: 'claimed', createdAt: createdAt.toISOString(), publishedAt: createdAt.toISOString() }]);
+        }
+      }
+      await adminGet(recordsRoute('invalid'), administrator, 400);
+      await adminGet(recordsRoute(outsider.id), administrator, 404);
+      await adminGet(recordsRoute(executor.id, 'invalid'), administrator, 400);
+      await adminGet(recordsRoute(executor.id, 'heart_delivery', 'invalid'), administrator, 400);
+      await adminGet(route, secondAdmin, 403);
+      await get('admin', route, adminEmployee, 403);
+    });
     await mark(executor.id, { dispatcher: true }, secondAdmin, 403);
     for (const forbidden of [{ active: true }, { clubId: 'side' }, { permissions: ['CLUB_FINANCE_READ'] }]) {
       await mark(executor.id, { dispatcher: true, ...forbidden }, administrator, 400);
@@ -301,8 +364,11 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     assert.deepEqual(await mark(executor.id, { dispatcher: true }), {
       userId: executor.id, active: true, dispatcher: true, nickname,
     });
+    assert.equal((await get('employee', '/employee/club/members', adminEmployee)).find(row => row.userId === executor.id).dispatcher, true);
+    assert.ok((await get('client', clientOptions, owner)).dispatchers.some(row => row.userId === executor.id));
     assert.equal((await post('client', clientOrders, owner, requested())).dispatcherUserId, executor.id);
     assert.equal((await mark(executor.id, { dispatcher: false })).dispatcher, false);
+    assert.ok(!(await get('client', clientOptions, owner)).dispatchers.some(row => row.userId === executor.id));
     await post('client', clientOrders, owner, requested(), 400);
 
     await grant(secondAdmin, 'CLUB_COMMISSION_MANAGE');
@@ -321,6 +387,8 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     await revoke(administrator, 'CLUB_ORDERS_READ');
     await adminGet(adminOrders, administrator, 403);
     await adminGet(membersRoute);
+    assert.equal((await adminGet(recordsRoute(executor.id))).items.length, 2);
+    await adminGet(`${adminOrders}/${direct.id}`, administrator, 403);
     await member(administrator, 'inactive', 'dispatcher');
     await adminGet(membersRoute, administrator, 403);
     assert.deepEqual((await adminGet(adminClub)).permissions, []);
@@ -609,10 +677,27 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
 
     await grant('CLUB_ORDERS_READ');
     const basic = (await adminGet(historyRoute)).items;
-    assert.ok(basic.every(row => row.segments === undefined && row.giftSegments === undefined && row.dispatchFeeCents === undefined));
+    assert.ok(basic.every(row => row.segments === undefined && row.giftSegments === undefined && row.dispatchFeeCents === undefined && row.revision === undefined));
+    const historicalFilter = 'version=2&basis=received_hearts';
+    const filtered = (await adminGet(`${historyRoute}?${historicalFilter}&source=client_order`)).items;
+    assert.deepEqual(filtered.map(row => row.id), [historical[0].id]);
+    assert.equal(filtered[0].recipientGameAccount, '历史颗数');
+    assert.equal(filtered[0].dispatcherNickname, '同名团员');
+    assert.equal(filtered[0].dispatcherUserId, dispatcher.id);
+    assert.ok(filtered[0].publishedAt);
+    assert.deepEqual((await adminGet(`${historyRoute}?${historicalFilter}&source=direct_dispatch`)).items, []);
+    await adminGet(`${historyRoute}?basis=invalid`, 400);
+    await adminGet(`${historyRoute}?version=0`, 400);
+    const firstPage = await adminGet(`${historyRoute}?basis=gift_times&version=1&limit=1`);
+    assert.equal(firstPage.items.length, 1);
+    assert.ok(firstPage.nextCursor);
+    const nextPage = await adminGet(`${historyRoute}?basis=gift_times&version=1&limit=1&after=${firstPage.nextCursor}`);
+    assert.notEqual(nextPage.items[0].id, firstPage.items[0].id);
+    assert.ok(nextPage.items.every(row => row.basis === 'gift_times' && row.version === 1));
     await grant('CLUB_FINANCE_READ');
     const history = (await adminGet(historyRoute)).items;
     assert.deepEqual(history.find(row => row.id === draft.id).giftSegments, giftSegments);
+    assert.equal(history.find(row => row.id === draft.id).revision, 1);
     for (const { id, price } of historical) {
       const retained = history.find(row => row.id === id);
       assert.equal(retained.basis, price.basis);

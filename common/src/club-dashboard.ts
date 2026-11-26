@@ -1,14 +1,38 @@
+import type { CommissionBasis, DeliveryPeriodPreference, PricingPeriod } from './club-pricing';
+import type { GiftDayAllocation, GiftWindow } from './club-gift-dispatch';
+
 export type DashboardSource = "direct_dispatch" | "client_order";
-export type DashboardMetric = "all" | "pending_dispatch" | "claimable" | "fulfilled" | "received" | "action_required" | "ready_to_close";
+export type DashboardMetric = "all" | "pending_dispatch" | "claimable" | "fulfilled" | "received" | "action_required" | "attention" | "ready_to_close";
+
+export const dashboardOrderStatuses = {
+  draft: '草稿', pending_assignment: '待分配派单人', pending_dispatch: '待派单', published: '已派发',
+  in_progress: '履约中', fulfilled: '履约完成', price_review: '改价待人工核对', awaiting_customer: '改价待确认',
+  awaiting_supplement: '改价待补款', needs_requote: '改价待重新核对', refund_pending: '待退款',
+  refund_review: '退款待核对', refunded: '已退款', stopped: '已停送', withdrawn: '已撤回', closed: '已结单', cancelled: '已取消',
+} as const;
+export type DashboardOrderStatus = keyof typeof dashboardOrderStatuses;
+export type DashboardOrderQuery = {
+  metric?: DashboardMetric;
+  source?: DashboardSource;
+  status?: DashboardOrderStatus;
+  q?: string;
+  after?: string;
+  limit?: number;
+};
 
 export interface DashboardOrderRow {
   orderId: string;
   source: DashboardSource;
   dispatcherUserId: string | null;
+  dispatcherNickname: string | null;
+  customerUserId: string | null;
+  customerName: string | null;
   recipientGameAccount: string;
   dispatchStatus: string;
+  status: DashboardOrderStatus;
   priceUnit: "gift_times" | "hearts";
   agreedGiftTimes: number | null;
+  agreedHearts: number | null;
   claimableGiftTimes: number;
   deliveredGiftTimes: number | null;
   knownReceivedHearts: number;
@@ -16,11 +40,68 @@ export interface DashboardOrderRow {
   unknownReceivedLines: number;
   pendingDispatch: boolean;
   actionLabel: string | null;
+  receivedAmountCents?: number | null;
+}
+
+export interface DashboardOrderDetail extends DashboardOrderRow {
+  dispatchSegments: {
+    segmentIndex: number;
+    window?: GiftWindow;
+    period?: PricingPeriod;
+    dailyGiftTimes?: number;
+    public: boolean;
+    directed: { userId: string; nickname: string | null; amount: number; accepted: boolean; pendingSchedule?: GiftDayAllocation[] }[];
+  }[];
+  members: {
+    userId: string;
+    nickname: string | null;
+    assigned: number;
+    schedules: { segmentIndex: number; days: GiftDayAllocation[] }[];
+    reportedGiftTimes: number | null;
+    deliveredGiftTimes: number | null;
+    knownReceivedHearts: number;
+    knownReceivedLines: number;
+    unknownReceivedLines: number;
+  }[];
+  reportedGiftTimes: number | null;
+  pricing: {
+    stage: 'published' | 'quote' | 'unquoted';
+    revision: number | null;
+    ruleVersion: number | null;
+    basis: CommissionBasis | null;
+    periodPreference: DeliveryPeriodPreference | null;
+    segments: { period: PricingPeriod; paid: number; promotional: number; dailyGiftTimes?: number; unitPriceCents?: number }[];
+    dispatchFeeCents?: number | null;
+    clubFeeCents?: number | null;
+  };
+  finance?: {
+    quoteCents: number | null;
+    originalReceivedCents: number | null;
+    continuationReceivedCents: number;
+    supplementReceivedCents: number;
+    refundDueCents: number | null;
+    refundedCents: number | null;
+    refundRemainingCents: number | null;
+    netReceivedCents: number | null;
+    changes: {
+      id: string;
+      amount: number | null;
+      reason: string | null;
+      originalPeriod?: PricingPeriod;
+      targetPeriod?: PricingPeriod;
+      originalUnitPriceCents?: number;
+      targetUnitPriceCents?: number;
+      supplementDueCents?: number | null;
+      refundBasisCents?: number | null;
+    }[];
+    hasSettlement: boolean;
+  };
 }
 
 export interface DashboardSourceTotals {
   source: DashboardSource;
   orders: number;
+  agreedGiftTimes: number;
   deliveredGiftTimes: number;
   knownReceivedHearts: number;
   knownReceivedLines: number;
@@ -36,6 +117,7 @@ export interface ClubDashboard {
     knownReceivedLines: number;
     unknownReceivedLines: number;
     actionOrders: number;
+    attentionOrders: number;
     sources: DashboardSourceTotals[];
     attention: DashboardOrderRow[];
   };

@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { useOutletContext } from "react-router";
-import { Alert, Button, Card, Descriptions, Empty, Flex, Form, Grid, InputNumber, Modal, Spin, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Link, useOutletContext } from "react-router";
+import { Alert, Button, Card, Descriptions, Empty, Flex, Form, Grid, InputNumber, Modal, Select, Spin, Table, Tag, Typography, type TableColumnsType } from "antd";
 import { EditOutlined } from "@ant-design/icons";
 import {
-  commissionBasisLabel, commissionUnit, formatCentsAsYuan, parseYuanAsCents,
+  COMMISSION_BASES, commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, estimateReceivedHearts, formatCentsAsYuan, parseYuanAsCents,
   type CommissionBasis, type CommissionRule,
 } from "@sky-club/common";
 import { getCommissionRule, getDispatchHistory, saveCommissionRule, type AdminClub, type DispatchPricingRow } from "@/api/club.api";
 import type { AdminClubContext } from "../home";
+import { sourceLabels } from "./dashboard-shared";
 import ClubPromotions from "./promotions";
 
 type RuleFields = { amount: string | null };
@@ -91,11 +92,15 @@ function ClubRules({ club }: { club: AdminClub }) {
       ? <Button type="primary" icon={<EditOutlined />} onClick={openForm}>{rule ? "编辑规则" : "配置规则"}</Button> : undefined}>
       {loadError ? <Alert type="error" showIcon title={loadError} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
         : rule === undefined ? <Spin aria-label="加载抽成规则" />
-        : rule ? <Descriptions size="small" column={md ? 3 : 1} items={[
-          { key: "version", label: "规则版本", children: <Tag color={rule.basis === "gift_times" ? "green" : "default"}>V{rule.version} {rule.basis === "gift_times" ? "生效中" : "历史按颗规则"}</Tag> },
-          { key: "basis", label: "抽成单位", children: commissionBasisLabel[rule.basis] },
-          { key: "fee", label: "团抽金额", children: fee(rule.clubFeeCents, rule.basis) },
-        ]} /> : <Empty description="尚未配置抽成规则" />}
+        : rule ? <Flex vertical gap="middle">
+          <Descriptions size="small" column={md ? 3 : 1} items={[
+            { key: "version", label: "规则版本", children: <Tag color={rule.basis === "gift_times" ? "green" : "default"}>V{rule.version} {rule.basis === "gift_times" ? "生效中" : "历史按颗规则"}</Tag> },
+            { key: "basis", label: "抽成单位", children: commissionBasisLabel[rule.basis] },
+            { key: "fee", label: "团抽金额", children: fee(rule.clubFeeCents, rule.basis) },
+          ]} />
+          <Typography.Text type="secondary">团抽按赠送次数计费，派单人设置本单每次派抽。首次派发时保存规则版本及派抽、团抽金额。</Typography.Text>
+          {rule.basis === "gift_times" ? <CommissionPreview amount={rule.clubFeeCents} /> : null}
+        </Flex> : <Empty description="尚未配置抽成规则" />}
       {saved ? <Alert type="success" showIcon title="新规则已启用" /> : null}
     </Card>
     {club.permissions.includes("CLUB_ORDERS_READ") ? <DispatchHistory club={club} /> : null}
@@ -104,6 +109,7 @@ function ClubRules({ club }: { club: AdminClub }) {
       cancelButtonProps={{ disabled: saving }} closable={!saving} keyboard={!saving} mask={{ closable: !saving }}
       okText="确认启用" cancelText="取消" okButtonProps={{ disabled: (rule?.version ?? 0) !== editVersion || (rule?.basis === "gift_times" && rule.clubFeeCents === cents) }}>
       <Form form={form} layout="vertical" onFinish={submit} style={{ marginTop: 16 }}>
+        <Form.Item label="将启用的版本"><Typography.Text>V{(editVersion ?? 0) + 1}</Typography.Text></Form.Item>
         <Form.Item name="amount" label="每次团抽（元/次）" rules={[
           { required: true, message: "请填写团抽金额" },
           { validator: (_, value: string | null) => value == null || parseYuanAsCents(value) !== null ? Promise.resolve() : Promise.reject(new Error("请填写非负金额，最多两位小数")) },
@@ -111,6 +117,7 @@ function ClubRules({ club }: { club: AdminClub }) {
           <InputNumber<string> stringMode step="0.01" changeOnBlur={false} inputMode="decimal" style={{ width: "100%" }} />
         </Form.Item>
         <Flex vertical gap="small">
+          {cents !== null ? <CommissionPreview amount={cents} /> : null}
           <Alert type="info" showIcon title="生效范围" description="首次派发时冻结每次抽成，原单及续段继续沿用首段抽成。" />
           {saveError ? <Alert type="error" showIcon title={saveError} role="alert" /> : null}
         </Flex>
@@ -119,66 +126,110 @@ function ClubRules({ club }: { club: AdminClub }) {
   </>;
 }
 
-const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
+function CommissionPreview({ amount }: { amount: number }) {
+  const [giftTimes, setGiftTimes] = useState<number | null>(100);
+  const total = giftTimes === null ? null : amount * giftTimes;
+  return <Flex vertical gap="small">
+    <Flex gap="small" align="center" wrap>
+      <Typography.Text strong>团抽试算</Typography.Text>
+      <InputNumber value={giftTimes} onChange={setGiftTimes} min={1} max={Math.floor(Number.MAX_SAFE_INTEGER / 2)} precision={0}
+        aria-label="试算赠送次数" addonAfter="次" style={{ width: 144 }} />
+    </Flex>
+    {giftTimes !== null && Number.isSafeInteger(giftTimes) && giftTimes > 0 ? <Flex gap="middle" wrap>
+      {(["normal", "double"] as const).map(period => <Flex key={period} vertical>
+        <Typography.Text type="secondary">{deliveryPeriodPreferenceLabel[period]} · 预计到账 {estimateReceivedHearts(giftTimes, period) ?? "超出范围"} 颗</Typography.Text>
+        <Typography.Text>团抽 {total !== null && Number.isSafeInteger(total) ? `¥${formatCentsAsYuan(total)}` : "超出可计算范围"}</Typography.Text>
+      </Flex>)}
+    </Flex> : null}
+  </Flex>;
+}
+
+type HistoryFilters = { source?: DispatchPricingRow["source"]; basis?: CommissionBasis; version?: number };
 
 function DispatchHistory({ club }: { club: AdminClub }) {
-  const [page, setPage] = useState<DispatchPricingRow[]>([]);
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pending, setPending] = useState(true);
-  const [error, setError] = useState("");
+  const [filters, setFilters] = useState<HistoryFilters>({});
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [result, setResult] = useState<{ key: string; data?: Awaited<ReturnType<typeof getDispatchHistory>>; error?: string }>();
   const [attempt, setAttempt] = useState(0);
-  const { md } = Grid.useBreakpoint();
   const canReadFinance = club.permissions.includes("CLUB_FINANCE_READ");
+  const { source, basis, version } = filters;
+  const after = cursors.at(-1);
+  const key = `${source ?? ""}/${basis ?? ""}/${version ?? ""}/${after ?? ""}/${attempt}/${canReadFinance}`;
+  const current = result?.key === key ? result : undefined;
 
   useEffect(() => {
     let active = true;
-    setPending(true);
-    setError("");
-    getDispatchHistory(cursor).then(data => {
-      if (!active) return;
-      setPage(data.items);
-      setNextCursor(data.nextCursor);
+    getDispatchHistory({ source, basis, version, after }).then(data => {
+      if (active) setResult({ key, data });
     }).catch(err => {
-      if (active) setError(errorText(err, "规则快照加载失败"));
-    }).finally(() => { if (active) setPending(false); });
+      if (active) setResult({ key, error: errorText(err, "规则快照加载失败") });
+    });
     return () => { active = false; };
-  }, [cursor, attempt]);
+  }, [source, basis, version, after, key]);
+
+  function filter(change: HistoryFilters) {
+    setFilters(value => ({ ...value, ...change }));
+    setCursors([]);
+  }
+
+  function dispatcher(row: DispatchPricingRow) {
+    if (!row.dispatcherUserId) return "未记录";
+    return row.dispatcherNickname ? `${row.dispatcherNickname}（${row.dispatcherUserId}）` : row.dispatcherUserId;
+  }
 
   const columns: TableColumnsType<DispatchPricingRow> = [
-    { title: "订单", dataIndex: "id", render: (id: string) => <Typography.Text copyable style={{ overflowWrap: "anywhere" }}>{id}</Typography.Text> },
-    { title: "来源", dataIndex: "source", responsive: ["md"], render: (source: DispatchPricingRow["source"]) => sources[source] },
-    { title: "派单人 ID", dataIndex: "dispatcherUserId", responsive: ["md"] },
-    { title: "计抽口径", dataIndex: "basis", render: (basis: CommissionBasis) => <Tag color="blue">{commissionBasisLabel[basis]}</Tag> },
+    { title: "订单", key: "order", render: (_, row) => <Flex vertical>
+      <Link to={`/club/orders?order=${encodeURIComponent(row.id)}`} style={{ overflowWrap: "anywhere" }}>{row.recipientGameAccount || "送心订单"}</Link>
+      <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>{row.id}</Typography.Text>
+    </Flex> },
+    { title: "来源", dataIndex: "source", responsive: ["md"], render: (source: DispatchPricingRow["source"]) => sourceLabels[source] },
+    { title: "派单人", key: "dispatcher", responsive: ["lg"], render: (_, row) => dispatcher(row) },
+    { title: "计抽口径", dataIndex: "basis", responsive: ["md"], render: (basis: CommissionBasis) => commissionBasisLabel[basis] },
     { title: "版本", dataIndex: "version", responsive: ["md"], render: (version: number) => `V${version}` },
-    { title: "团抽", key: "clubFee", render: (_, row) => fee(row.clubFeeCents, row.basis) },
+    ...(canReadFinance ? [{ title: "派抽", key: "dispatchFee", responsive: ["lg"], render: (_: unknown, row: DispatchPricingRow) => row.dispatchFeeCents === undefined ? "—" : fee(row.dispatchFeeCents, row.basis) } satisfies TableColumnsType<DispatchPricingRow>[number]] : []),
+    { title: "团抽", key: "clubFee", render: (_, row) => <Typography.Text style={{ whiteSpace: "nowrap" }}>{fee(row.clubFeeCents, row.basis)}</Typography.Text> },
   ];
 
-  return <section>
-    <Typography.Title level={5}>已派发订单的规则快照</Typography.Title>
-    {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
-      : <Table rowKey="id" columns={columns} dataSource={page} loading={pending} pagination={false} locale={{ emptyText: "暂无已派发订单的规则快照" }}
+  return <Flex vertical gap="small" component="section">
+    <Typography.Title level={5} style={{ margin: 0 }}>已派发送心订单的规则快照</Typography.Title>
+    <Flex gap="small" wrap>
+      <Select placeholder="全部来源" aria-label="快照订单来源" allowClear value={source} style={{ width: 150 }}
+        options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} onChange={value => filter({ source: value })} />
+      <Select placeholder="全部计抽口径" aria-label="快照计抽口径" allowClear value={basis} style={{ width: 160 }}
+        options={COMMISSION_BASES.map(value => ({ value, label: commissionBasisLabel[value] }))} onChange={value => filter({ basis: value })} />
+      <InputNumber placeholder="规则版本" aria-label="快照规则版本" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={version ?? null}
+        style={{ width: 120 }} onChange={value => filter({ version: value && Number.isSafeInteger(value) && value > 0 ? value : undefined })} />
+      <Button onClick={() => setAttempt(value => value + 1)}>刷新快照</Button>
+    </Flex>
+    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
+      : <Table rowKey="id" size="small" columns={columns} dataSource={current?.data?.items ?? []} loading={!current} pagination={false} locale={{ emptyText: "暂无符合条件的规则快照" }}
         expandable={{
-          rowExpandable: row => !md || (canReadFinance && row.dispatchFeeCents !== undefined),
+          columnWidth: 32,
           expandedRowRender: row => <Descriptions size="small" column={1} items={[
-            { key: "source", label: "订单来源", children: sources[row.source] },
-            { key: "dispatcher", label: "派单人 ID", children: row.dispatcherUserId },
+            { key: "source", label: "订单来源", children: sourceLabels[row.source] },
+            { key: "dispatcher", label: "派单人", children: dispatcher(row) },
+            { key: "publishedAt", label: "首次派发", children: row.publishedAt ? new Date(row.publishedAt).toLocaleString("zh-CN") : "未记录" },
             { key: "version", label: "规则版本", children: `V${row.version}` },
+            { key: "basis", label: "计抽口径", children: commissionBasisLabel[row.basis] },
+            ...(!canReadFinance || row.revision === undefined ? [] : [{ key: "revision", label: "报价修订", children: `V${row.revision}` }]),
             ...(!canReadFinance || row.dispatchFeeCents === undefined ? [] : [{ key: "dispatchFee", label: "派抽", children: fee(row.dispatchFeeCents, row.basis) }]),
             ...(canReadFinance ? row.segments ?? [] : []).map((segment, index) => ({
-              key: `segment-${index}`, label: `${segment.period === "double" ? "双倍" : "普通"}期 · ${segment.hearts} 颗`,
+              key: `segment-${index}`, label: `${deliveryPeriodPreferenceLabel[segment.period]} · ${segment.hearts} 颗${segment.giftHearts ? ` · 加赠 ${segment.giftHearts} 颗` : ""}`,
               children: `¥${formatCentsAsYuan(segment.unitPriceCents)}/颗`,
             })),
             ...(canReadFinance ? row.giftSegments ?? [] : []).map((segment, index) => ({
               key: `gift-segment-${index}`,
-              label: `${segment.period === "double" ? "双倍" : "普通"}期 · ${segment.paidGiftTimes} 次 · ${segment.dailyGiftTimes} 次/日`,
+              label: `${deliveryPeriodPreferenceLabel[segment.period]} · 计费 ${segment.paidGiftTimes} 次${segment.promotionalGiftTimes ? ` · 加赠 ${segment.promotionalGiftTimes} 次` : ""} · ${segment.dailyGiftTimes} 次/日`,
               children: fee(segment.unitPriceCents, "gift_times"),
             })),
           ]} />,
         }} />}
-    {cursor || nextCursor ? <Flex gap="small" style={{ marginTop: 8 }}>
-      <Button disabled={pending || !cursor} onClick={() => setCursor(undefined)}>返回首页</Button>
-      <Button disabled={pending || !nextCursor} onClick={() => setCursor(nextCursor ?? undefined)}>下一页</Button>
+    {after || current?.data?.nextCursor ? <Flex gap="small">
+      <Button disabled={!after} onClick={() => setCursors(value => value.slice(0, -1))}>上一页</Button>
+      <Button disabled={!current?.data?.nextCursor} onClick={() => {
+        const next = current?.data?.nextCursor;
+        if (next) setCursors(value => [...value, next]);
+      }}>下一页</Button>
     </Flex> : null}
-  </section>;
+  </Flex>;
 }

@@ -8,17 +8,19 @@ import { DailyReport } from './club-delivery.schema';
 import { ClubDirectoryService } from './club-directory.service';
 import { ClubFinancialAdjustment } from './club-financial-adjustment.schema';
 import { ClubFinancialAdjustmentService } from './club-financial-adjustment.service';
-import { giftDayFacts } from './club-gift-delivery';
+import { giftDayFacts, giftFactsForOrders } from './club-gift-delivery';
 import { hasConfirmedMemberPenalty, personalPenalty } from './club-gift-settlement-adjustments';
 import { calculateGiftSettlement, GIFT_SETTLEMENT_CALCULATION_VERSION } from './club-gift-settlement';
 import { customerGiftTermination } from './club-gift-termination';
 import type { ClubOrderQuery } from './club-order.dto';
 import { ClubOrder } from './club-order.schema';
 import { ClubSettlementEvidenceService } from './club-settlement-evidence.service';
-import { closeView, financeCorrectionView, revisedCouponState, settlementCouponChange, settlementPostings, type StoredSettlementClose } from './club-settlement-close';
+import { closeView, financeCorrectionView, revisedCouponState, settlementCouponChange, settlementLedgerEntries, settlementPostings, type StoredSettlementClose } from './club-settlement-close';
 import { effectiveSettlementCash } from './club-settlement-cash';
 import { CLUB_ID } from './club.schema';
 import type { CloseGiftSettlementDto } from './club-settlement-close.dto';
+import { adjustmentPostings } from './club-adjustment-ledger';
+import { groupByOrder } from './club-finance-cash';
 
 export const giftSettlementOrders: QueryFilter<ClubOrder>[] = [
   { dispatchStatus: 'published', 'dispatchPricing.priceUnit': 'gift_times' },
@@ -86,6 +88,11 @@ export class ClubGiftSettlementService {
     throw new ConflictException('本单正在更新，请刷新后重新核对');
   }
 
+  async adminClose(clubId: string, actor: SessionUser, orderId: string, input: CloseGiftSettlementDto) {
+    await this.directory.requireAdminPermission(clubId, actor, 'CLUB_FINANCE_READ');
+    return this.close(clubId, actor.id, orderId, input);
+  }
+
   async adminList(clubId: string, actor: SessionUser, query: ClubOrderQuery) {
     await this.directory.requireAdminPermission(clubId, actor, 'CLUB_FINANCE_READ');
     const limit = query.limit ?? 25;
@@ -100,19 +107,67 @@ export class ClubGiftSettlementService {
 
   async row(clubId: string, id: Types.ObjectId): Promise<GiftSettlementRow> {
     const { order, calculation, finalCalculation } = await this.current({ $or: giftSettlementOrders, _id: id, clubId });
-    const { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status } = calculation;
-    return { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, finalCalculation, close: closeView(order.settlementClose) };
+    const { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, cash, totals, actualReceivedHearts, knownReceivedHearts } = calculation;
+    return { priceUnit, orderId, source, publishedAt, agreedGiftTimes, status, finalCalculation, close: closeView(order.settlementClose), amounts: {
+      receivedCents: cash ? cash.originalReceivedCents + cash.continuationReceivedCents + cash.supplementReceivedCents : null,
+      netReceivedCents: cash?.netReceivedCents ?? null, clubNetCents: totals.clubNetCents, actualReceivedHearts, knownReceivedHearts,
+    } };
   }
 
   async adminDetail(clubId: string, actor: SessionUser, orderId: string): Promise<AdminGiftSettlement> {
     await this.directory.requireAdminPermission(clubId, actor, 'CLUB_FINANCE_READ');
     const id = reportObjectId(orderId);
     const { order, calculation, finalCalculation } = await this.current({ $or: giftSettlementOrders, _id: id, clubId });
-    const [previousCalculation, memberNames] = await Promise.all([
+    const [previousCalculation, memberNames, postings] = await Promise.all([
       this.evidence.latest(clubId, id, finalCalculation?.id, order.closedAt), this.memberNames(calculation),
+      this.originalPostings(order),
     ]);
     return { ...calculation, finalCalculation, previousCalculation, memberNames, close: closeView(order.settlementClose),
-      corrections: order.settlementCorrections?.map(financeCorrectionView) };
+      corrections: order.settlementCorrections?.map(financeCorrectionView),
+      canClose: calculation.status === 'ready_to_close' && calculation.dispatcherUserId === actor.id && !!finalCalculation,
+      postings };
+  }
+
+  async frozenPostings(clubId: string, orderId: Types.ObjectId, calculationId: string) {
+    const order = await this.orders.findOne({ _id: orderId, clubId, 'settlementClose.calculationId': calculationId })
+      .select({ clubId: 1, settlementClose: 1, settlementPenaltyIds: 1, closedAt: 1 }).readConcern('majority').lean();
+    if (!order) return {};
+    return { close: closeView(order.settlementClose), postings: await this.originalPostings(order) };
+  }
+
+  private async originalPostings(order: ClubOrder) {
+    const postings = settlementLedgerEntries(order).filter(entry => !('correctionRequestId' in entry));
+    if (order.closedAt && order.settlementPenaltyIds?.length) {
+      const penalties = await this.financialAdjustments.find({ clubId: order.clubId, _id: { $in: order.settlementPenaltyIds } })
+        .readConcern('majority').lean();
+      const settlement = { closedAt: order.closedAt, adjustmentIds: new Set(order.settlementPenaltyIds.map(id => id.toHexString())) };
+      postings.push(...penalties.flatMap(record => adjustmentPostings(record, settlement)));
+    }
+    return postings;
+  }
+
+  async readyBatch(clubId: string, orders: ClubOrder[]) {
+    if (!orders.length) return [];
+    const orderIds = orders.map(order => order._id);
+    const [facts, reports, adjustments] = await Promise.all([
+      giftFactsForOrders(this.reports.collection, orders),
+      this.reports.find({ orderId: { $in: orderIds } }).sort({ _id: 1 }).readConcern('majority').lean(),
+      this.financialAdjustments.find({ clubId, orderId: { $in: orderIds } }).sort({ _id: 1 }).readConcern('majority').lean(),
+    ]);
+    const factsByOrder = groupByOrder(facts, fact => fact._id.orderId.toHexString());
+    const reportsByOrder = groupByOrder(reports, report => report.orderId.toHexString());
+    const adjustmentsByOrder = groupByOrder(adjustments, record => record.orderId?.toHexString());
+    return orders.flatMap(order => {
+      if (order.pendingDailyReport || order.pendingFinancialAdjustment) return [];
+      const id = order._id.toHexString();
+      const shares = new Set(order.giftDispatch?.segments.flatMap(segment => segment.shares.map(share => share.id)));
+      const orderReports = (reportsByOrder.get(id) ?? []).filter(report => report.priceUnit === 'gift_times' ||
+        shares.has(report.shareId?.toHexString()) || report.lines?.some(line => line.shareId && shares.has(line.shareId.toHexString())));
+      const calculation = calculateGiftSettlement(order, factsByOrder.get(id) ?? [], orderReports, adjustmentsByOrder.get(id) ?? []);
+      if (calculation.status !== 'ready_to_close') return [];
+      const net = effectiveSettlementCash(order, calculation).cash?.netReceivedCents;
+      return net == null ? [] : [net];
+    });
   }
 
   async historical(clubId: string, actor: SessionUser, orderId: string, id: string): Promise<AdminGiftSettlement> {

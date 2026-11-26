@@ -13,7 +13,7 @@ import {
 import type { Request, Response } from 'express';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Auth, AuthUser } from '@/auth/auth.decorator';
-import { checkOrigin, parseApp, type SessionUser } from '@/auth/app-access';
+import { appOrigins, apps, canAccess, checkOrigin, parseApp, type SessionUser } from '@/auth/app-access';
 import { AppSessionService } from '@/auth/app-session.service';
 import Resp from '@/common/models/Resp';
 import { EVENTS } from '@/constants/events';
@@ -116,6 +116,21 @@ export class UserController {
     const app = parseApp(target);
     checkOrigin(req, app, true);
     return Resp.success(await this.sessions.candidates(req, app));
+  }
+
+  @Auth()
+  @Get('applications')
+  @Header('Cache-Control', 'no-store')
+  applications(@AuthUser() user: SessionUser, @Req() req: Request) {
+    checkOrigin(req, user.app);
+    const origins = appOrigins();
+    return Resp.success(apps.filter(app => app !== user.app && canAccess(app, user.roles)).flatMap(app => {
+      try {
+        const url = new URL(origins[app]);
+        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.origin === origins[app]
+          ? [{ app, origin: url.origin }] : [];
+      } catch { return []; }
+    }));
   }
 
   @Auth()

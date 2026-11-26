@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import { clubSettlementPostingLabel, type ClubBalanceEntry, type ClubSettlementPostingKind,
+import { clubSettlementPostingLabel, type ClubBalanceEntry, type ClubLedgerEntry, type ClubSettlementPostingKind,
   type GiftSettlementCalculation, type GiftSettlementClose } from '@sky-club/common';
 import type { ClubOrder } from './club-order.schema';
 import type { StoredSettlementCorrection } from './club-settlement-correction.service';
@@ -67,25 +67,30 @@ export function settlementPostings(calculation: GiftSettlementCalculation) {
 }
 
 export function settlementBalanceEntries(order: Pick<ClubOrder, '_id' | 'settlementClose' | 'settlementCorrections'>, memberUserId: string | null): ClubBalanceEntry[] {
+  return settlementLedgerEntries(order, memberUserId).map(({ memberUserId: _user, ...entry }) => entry);
+}
+
+export function settlementLedgerEntries(order: Pick<ClubOrder, '_id' | 'settlementClose' | 'settlementCorrections'>, account?: string | null): ClubLedgerEntry[] {
   if (!order.settlementClose) return [];
   const { closedAt, calculationId, postings } = order.settlementClose;
   const orderId = order._id.toHexString();
-  const original: ClubBalanceEntry[] = postings.filter(posting => posting.memberUserId === memberUserId).map(({ kind, amountCents }) => ({
+  const matchesAccount = (posting: { memberUserId: string | null }) => account === undefined || account === posting.memberUserId;
+  const original: ClubLedgerEntry[] = postings.filter(matchesAccount).map(({ kind, amountCents, memberUserId }) => ({
     eventId: `club.settlement:${orderId}:${kind}:${memberUserId ?? 'club'}`,
-    orderId, kind, amountCents, occurredAt: closedAt, calculationId, reason: clubSettlementPostingLabel[kind],
+    orderId, kind, amountCents, occurredAt: closedAt, calculationId, memberUserId, reason: clubSettlementPostingLabel[kind],
   }));
-  const corrections = (order.settlementCorrections ?? []).flatMap<ClubBalanceEntry>(row => {
+  const corrections = (order.settlementCorrections ?? []).flatMap<ClubLedgerEntry>(row => {
     if (row.status !== 'approved' || !row.decidedAt) return [];
     if (row.kind === 'cash') {
-      return memberUserId === null && row.movement.kind === 'compensation_refund' && row.eventId && row.deltaCents ? [{
+      return matchesAccount({ memberUserId: null }) && row.movement.kind === 'compensation_refund' && row.eventId && row.deltaCents ? [{
         eventId: row.eventId, orderId, kind: 'compensation_cash_correction', amountCents: -row.deltaCents,
-        occurredAt: row.decidedAt, calculationId, reason: row.reason,
+        occurredAt: row.decidedAt, calculationId, memberUserId: null, reason: row.reason,
         correctionRequestId: row.requestId, sourceMovementRequestId: row.movement.requestId,
       }] : [];
     }
-    return (row.postings ?? []).filter(posting => posting.memberUserId === memberUserId).map(({ kind, amountCents }) => ({
+    return (row.postings ?? []).filter(matchesAccount).map(({ kind, amountCents, memberUserId }) => ({
       eventId: `club.settlement.report:${orderId}:${row.requestId}:${kind}:${memberUserId ?? 'club'}`,
-      orderId, kind, amountCents, occurredAt: row.decidedAt!, calculationId, reason: row.reason,
+      orderId, kind, amountCents, occurredAt: row.decidedAt!, calculationId, memberUserId, reason: row.reason,
       correctionRequestId: row.requestId, revisedCalculationId: row.revisedCalculationId,
     }));
   });

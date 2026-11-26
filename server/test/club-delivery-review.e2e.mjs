@@ -281,4 +281,26 @@ test('历史按颗订单的分期实绩、拟价差与客户公开进度从真�
     assert.deepEqual(await storedOrder(requestId), before);
     assert.equal(await totalCalculations(), beforeReviews);
   });
+
+  await t.test('财务概览计入旧按颗拒补实退和当期按次实收', async () => {
+    await seedClub('grant', administrator.id, 'CLUB_FINANCE_READ');
+    const overview = () => call(administrator, '/admin/club/finance/overview', 'GET', undefined, 200, 'admin');
+    const before = await overview();
+    const savedOrder = await storedOrder(future.requestId);
+    const at = '2026-11-09T00:00:00.000Z';
+    const refund = { amountCents: 350, occurredAt: at, recordedAt: at, recordedByUserId: dispatcher.id };
+    // Before separate termination records, the decision and actual refund were stored on the adjustment.
+    await orderRows.updateOne({ requestId: future.requestId }, { $set: { priceAdjustment: {
+      id: randomUUID(), revision: 3, state: 'refunded', reason: '旧单跨期拒补', shift,
+      originalPeriod: 'double', originalUnitPriceCents: 35, continuationSegment: 2, quoteRevision: 1, ruleVersion: 1,
+      originalReceivedCents: 7000, previouslyReceivedCents: 7000, proposedTotalCents: result.proposal.totalCents,
+      differenceCents: result.proposal.differenceCents, observedHearts: 190, refundIfDeclinedCents: 350,
+      customerUserId: owner.id, submittedByUserId: dispatcher.id, submittedAt: at,
+      decision: { value: 'decline', userId: owner.id, recordedAt: at }, refund,
+      basis: { fulfillmentRevision: savedOrder.fulfillmentRevision, proposal: result.proposal },
+      requests: [{ id: randomUUID(), hash: 'stored-refund' }],
+    } } });
+    assert.equal((await storedOrder(future.requestId)).termination, undefined);
+    assert.deepEqual(await overview(), { ...before, netReceivedCents: before.netReceivedCents - refund.amountCents });
+  });
 });

@@ -141,6 +141,7 @@ class ServiceOrderClose {
 @Schema({ collection: 'club_service_orders', timestamps: true, versionKey: false })
 export class ClubServiceOrder {
   _id: Types.ObjectId;
+  createdAt: Date;
 
   @Prop({ type: String, required: true, immutable: true })
   clubId: string;

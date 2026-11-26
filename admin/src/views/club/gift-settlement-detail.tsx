@@ -1,8 +1,11 @@
-import { Alert, Button, Collapse, Descriptions, Flex, Table, Tag, Typography } from "antd";
+import { useRef, useState } from "react";
+import { Alert, Button, Collapse, Descriptions, Flex, Modal, Table, Tag, Typography } from "antd";
 import {
   clubPenaltyPostingLabel, clubSettlementPostingLabel, formatCentsAsYuan, giftSettlementIssueLabel, giftSettlementStatusLabel, settlementCashMovementLabel,
   type AdminGiftSettlement, type GiftSettlementAmounts, type GiftSettlementProgress,
 } from "@sky-club/common";
+import { closeGiftSettlement } from "@/api/club-finance.api";
+import { postingLabel } from "./dashboard-shared";
 
 const periods = { normal: "普通期", double: "双倍期", unconfirmed: "待核对时段" };
 const kinds = { daily: "日报", supplement: "补报", correction: "更正" };
@@ -34,15 +37,38 @@ function actualHearts(item: GiftSettlementProgress) {
     : `${item.actualReceivedHearts} 颗`;
 }
 
-export default function GiftSettlementDetail({ data, history, compact, onChange, refresh }: {
+export default function GiftSettlementDetail({ data, history, compact, onChange, refresh, onClosed }: {
   data: AdminGiftSettlement;
   history: boolean;
   compact: boolean;
   onChange: (id?: string) => void;
   refresh: () => void;
+  onClosed: () => void;
 }) {
   const { cash, finalCalculation, previousCalculation, pricing, receipt, termination } = data;
+  const [confirming, setConfirming] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState("");
+  const request = useRef<{ requestId: string; calculationId: string }>(undefined);
+  const closeLock = useRef(false);
   const name = (id: string) => data.memberNames[id] ? `${data.memberNames[id]} · ${id}` : id;
+  async function confirmClose() {
+    if (history || !data.canClose || !finalCalculation || closeLock.current) return;
+    if (request.current?.calculationId !== finalCalculation.id) request.current = { requestId: crypto.randomUUID(), calculationId: finalCalculation.id };
+    closeLock.current = true;
+    setClosing(true);
+    setCloseError("");
+    try {
+      await closeGiftSettlement(data.orderId, request.current);
+      setConfirming(false);
+      onClosed();
+    } catch (error) {
+      setCloseError(error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : "结单入账失败，请重试");
+    } finally {
+      closeLock.current = false;
+      setClosing(false);
+    }
+  }
   return <Flex vertical gap="middle">
     <Flex align="center" wrap justify="space-between" gap="small">
       <div>
@@ -50,16 +76,36 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         {!history ? (data.status === "closed" ? <Tag color="green">已入账</Tag> : <Tag>未入账</Tag>) : null}
         {data.stopped ? <Tag>已停送</Tag> : null}
       </div>
-      <Button onClick={() => history ? onChange() : refresh()}>{history ? "查看当前核算" : "刷新核算"}</Button>
+      <Flex gap="small" wrap>
+        <Button onClick={() => history ? onChange() : refresh()}>{history ? "查看当前核算" : "刷新核算"}</Button>
+        {!history && data.canClose && finalCalculation ? <Button type="primary" onClick={() => { setCloseError(""); setConfirming(true); }}>确认结单入账</Button> : null}
+      </Flex>
     </Flex>
+    <Modal open={confirming} title="确认结单入账" okText="确认入账" cancelText="取消" confirmLoading={closing}
+      onOk={() => void confirmClose()} onCancel={() => { if (!closing) setConfirming(false); }}
+      closable={!closing} keyboard={!closing} mask={{ closable: !closing }} cancelButtonProps={{ disabled: closing }}>
+      <Typography.Paragraph>净实收 {money(cash?.netReceivedCents ?? null)}。将按当前计算单登记派抽、送心报酬与团费。</Typography.Paragraph>
+      {closeError ? <Alert type="error" showIcon title={closeError} /> : null}
+    </Modal>
     {finalCalculation ? <Typography.Text type="secondary">
       计算单 V{finalCalculation.version} · {datetime(finalCalculation.calculatedAt)}
     </Typography.Text> : null}
     {previousCalculation ? <Button onClick={() => onChange(previousCalculation.id)}>查阅上一份最终计算单</Button> : null}
     {data.close ? <Flex align="center" wrap gap="small">
       <Typography.Text>结单人 {name(data.close.closedByUserId)} · {datetime(data.close.closedAt)}</Typography.Text>
-      <Button onClick={() => onChange(data.close!.calculationId)}>查阅结单原计算单</Button>
+      {!history ? <Button onClick={() => onChange(data.close!.calculationId)}>查阅结单原计算单</Button> : null}
     </Flex> : null}
+    {data.postings?.length ? <section aria-label="结单原始分录">
+      <Typography.Title level={5}>结单原始分录</Typography.Title>
+      <Table rowKey={entry => `${entry.eventId}:${entry.memberUserId ?? "club"}`} size="small" pagination={false} dataSource={data.postings} columns={[
+        { title: "账户及科目", render: (_, entry) => <Flex vertical style={{ overflowWrap: "anywhere" }}>
+          <Typography.Text strong>{entry.memberUserId ? name(entry.memberUserId) : "团费"} · {postingLabel(entry)}</Typography.Text>
+          <Typography.Text type="secondary">{entry.reason} · {datetime(entry.occurredAt)}</Typography.Text>
+          <Typography.Text type="secondary">{entry.eventId}</Typography.Text>
+        </Flex> },
+        { title: "发生额", align: "right", width: 100, render: (_, entry) => money(entry.amountCents) },
+      ]} />
+    </section> : null}
     {data.corrections?.length ? <Collapse size="small" items={[{ key: "corrections", label: "结单后更正", children: <Flex vertical gap="middle">
       {data.corrections.map(row => <section key={row.requestId}>
         <Tag>{adjustmentStatus[row.status]}</Tag>

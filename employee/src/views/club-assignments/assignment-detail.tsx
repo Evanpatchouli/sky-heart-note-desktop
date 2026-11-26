@@ -8,7 +8,7 @@ import { GiftSchedule } from "../club-dispatch/gift-allocation";
 import GiftSettlementCard from "./gift-settlement";
 import HistoricalAssignmentDetail from "./historical-assignment-detail";
 import PersonalScheduleDialog from "./personal-schedule";
-import { PersonalProgress, StatusLabel } from "./record-views";
+import { AssignmentPeople, PersonalProgress, StatusLabel } from "./record-views";
 import {
   type AssignedOrder, type GiftAssignmentDetail, type PersonalSchedule,
   isGiftAssignment, requestMessage, scheduleLabel,
@@ -56,6 +56,7 @@ export default function AssignmentDetail(props: Props) {
       <div>
         <Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>{order.recipientGameAccount}</Typography.Title>
         <code className="club-order-number">{order.id}</code>
+        <div><AssignmentPeople order={order} /></div>
       </div>
       <Flex className="assignment-schedule-summary" justify="space-between" align="center" gap="small" wrap>
         <span>本人排期 <strong>{scheduleLabel(order.personalSchedule)}</strong></span>

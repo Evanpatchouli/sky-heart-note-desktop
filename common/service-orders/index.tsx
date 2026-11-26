@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { authRequest, getAppToken, invalidateSession, RequestError } from "../web-auth/api";
 import { dailyRunUnitPriceCents, companionshipUnitPriceCents, companionshipSlotMinutes, serviceBusinessLabels, type ServiceBusinessType, type ServiceOrderPage, type ServiceOrderScope, type ServiceOrderView } from "../src/club-service-order";
 import { formatCentsAsYuan, parseYuanAsCents } from "../src/club-pricing";
+import { servicePostingLabel } from "../src/club-financial-adjustments";
 import "./service-orders.css";
 
 type App = "client" | "employee" | "admin";
-type Props = { app: App; userId: string; token: string; business?: ServiceBusinessType; scope?: ServiceOrderScope; orderId?: string | null; onOpen: (id?: string) => void; create?: boolean };
+type Props = { app: App; userId: string; token: string; business?: ServiceBusinessType; scope?: ServiceOrderScope; orderId?: string | null; onOpen: (id?: string) => void; create?: boolean; onWrite?: () => void };
 type Payload = Record<string, string | number> & { requestId: string };
 const labels: Record<string, string> = { pending_assignment: "待分配派单人", pending_dispatch: "待收款派发", published: "待承接", claimed: "履约中", completed: "已完成", stopped: "已终止" };
 const money = (cents: number) => `${cents < 0 ? "−" : ""}¥${formatCentsAsYuan(Math.abs(cents))}`;
@@ -53,7 +54,7 @@ async function serviceRequest<T>(app: App, token: string, path: string, init: Re
 }
 function orderName(row: ServiceOrderView) { return row.recipientGameAccount || row.serviceDescription || row.id; }
 
-export function ServiceOrders({ app, userId, token, business = "daily_run", scope, orderId, onOpen, create }: Props) {
+export function ServiceOrders({ app, userId, token, business = "daily_run", scope, orderId, onOpen, create, onWrite }: Props) {
   const [page, setPage] = useState<ServiceOrderPage>();
   const [detail, setDetail] = useState<ServiceOrderView>();
   const [error, setError] = useState("");
@@ -82,7 +83,7 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
       .catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
   }, [app, token, scope, orderId, after, revision, create, path, business]);
-  const props = { app, userId, token, business, path, onSaved: (row: ServiceOrderView) => { refresh(); onOpen(row.id); } };
+  const props = { app, userId, token, business, path, onSaved: (row: ServiceOrderView) => { refresh(); onOpen(row.id); onWrite?.(); } };
   const name = serviceBusinessLabels[business];
   return <section className="service-orders">
     {create ? <><h2>{name}下单</h2><CreateOrder {...props} /></> : orderId ? <>
@@ -94,7 +95,12 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
       {notice ? <p role="status">{notice}</p> : null}
       {app === "employee" && scope === "dispatch" ? <CreateOrder {...props} /> : null}
       {error ? <p role="alert">{error} <button type="button" onClick={refresh}>重试</button></p> : !page ? <p role="status">正在读取订单…</p> : page.items.length ? <div className="service-list">{page.items.map(row => <button type="button" className="service-row" key={row.id} onClick={() => onOpen(row.id)}>
-        <strong>{orderName(row)}</strong><span>{labels[row.status]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt ? beijingTime(row.scheduledStartAt) : `${row.startDate} 起`}</span><small>{row.id}</small>
+        <strong>{orderName(row)}</strong><span>{labels[row.status]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt ? beijingTime(row.scheduledStartAt) : `${row.startDate} 起`}</span>
+        {scope === "finance" && row.accounting ? <span>{accountingStatus[row.accounting.status]} · 实际验收 {row.accounting.acceptedUnits} {business === "companionship" ? "时段" : "天"}
+          {row.accounting.receivedCents === undefined ? "" : ` · 实收 ${money(row.accounting.receivedCents)}`}
+          {row.accounting.netReceivedCents === undefined ? "" : ` · 净实收 ${money(row.accounting.netReceivedCents)}`}
+          {row.accounting.clubFeeCents === undefined ? "" : ` · 团费净额 ${money(row.accounting.clubFeeCents)}`}</span> : null}
+        <small>{row.id}</small>
       </button>)}</div> : <p>暂无{name}订单</p>}
       {after || page?.nextCursor ? <div className="service-actions"><button type="button" disabled={!after} onClick={() => setAfter(undefined)}>返回首页</button><button type="button" disabled={!page?.nextCursor} onClick={() => setAfter(page?.nextCursor ?? undefined)}>下一页</button></div> : null}
     </>}
@@ -234,6 +240,13 @@ function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () =
     {row.quote ? <p>约定服务费 {money(row.quote.totalCents)} · {money(row.quote.unitPriceCents)}/{unit}</p> : null}
     {row.receipt ? <p>已收首款 {money(row.receipt.amountCents)} · {beijingTime(row.receipt.occurredAt)}</p> : null}
     {row.accounting ? <Accounting accounting={row.accounting} unit={unit} /> : null}
+    {row.postings?.length ? <section className="service-accounting" aria-label="结单原始分录">
+      <h3>结单原始分录</h3>
+      <ul>{row.postings.map(entry => "businessType" in entry ? <li key={entry.eventId} style={{ overflowWrap: "anywhere" }}>
+        {entry.memberUserId ? `团员 ${entry.memberUserId}` : "团费"} · {servicePostingLabel[entry.kind]} · {money(entry.amountCents)} · {beijingTime(entry.occurredAt)}<br />
+        {entry.eventId} · 结单编号 {entry.closeRequestId}
+      </li> : null)}</ul>
+    </section> : null}
     <h3>{companion ? "时段交付" : "每日交付"}</h3>{row.deliveries.length ? <ul>{row.deliveries.map(delivery => <li key={delivery.unit}>第 {delivery.unit} {unit} · {delivery.businessDate} · {delivery.evidence}{delivery.finishedAt ? ` · 完成 ${beijingTime(delivery.finishedAt)}` : ""} · {delivery.acceptedAt ? "已确认" : "待客户确认"}</li>)}</ul> : <p>暂无交付</p>}
     {row.stop ? <p>终止原因：{row.stop.reason} · {beijingTime(row.stop.stoppedAt)}</p> : null}
     <div className="service-actions">{availableActions.map(item => <button type="button" key={item} onClick={() => setAction(item)}>{pendingActions.includes(item) ? `核对${names[item]}` : names[item]}</button>)}</div>
@@ -252,10 +265,11 @@ function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () =
   </div>;
 }
 
+const accountingStatus: Record<NonNullable<ServiceOrderView["accounting"]>["status"], string> = {
+  in_progress: "履约中", refund_pending: "退款待完成", ready_to_close: "待结单", closed: "已结单入账", void: "未收款终止",
+};
+
 function Accounting({ accounting, unit }: { accounting: NonNullable<ServiceOrderView["accounting"]>; unit: string }) {
-  const status: Record<typeof accounting.status, string> = {
-    in_progress: "履约中", refund_pending: "退款待完成", ready_to_close: "待结单", closed: "已结单入账", void: "未收款终止",
-  };
   const items: [string, number | undefined][] = [
     ["已收首款", accounting.receivedCents], ["应退", accounting.refundDueCents],
     ["实际已退", accounting.refundedCents], ["待退", accounting.refundRemainingCents],
@@ -263,7 +277,7 @@ function Accounting({ accounting, unit }: { accounting: NonNullable<ServiceOrder
     ["执行报酬", accounting.rewardCents], ["团费", accounting.clubFeeCents], ["分配合计", accounting.allocatedCents],
   ];
   return <section className="service-accounting" aria-label="服务财务核对">
-    <h3>服务财务 · {status[accounting.status]}</h3>
+    <h3>服务财务 · {accountingStatus[accounting.status]}</h3>
     <p>已验收 {accounting.acceptedUnits} {unit} · {accounting.status === "closed" ? "已入账" : `尚未入账；报酬分配按当前已验收${unit}核算`}</p>
     <dl>{items.filter(([, value]) => value !== undefined).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{money(value!)}</dd></div>)}</dl>
     {accounting.refunds?.map((refund, index) => <p key={index}>实际退款 {money(refund.amountCents)} · {beijingTime(refund.occurredAt)}{refund.transferReference ? ` · ${refund.transferReference}` : ""}</p>)}

@@ -31,7 +31,6 @@ function AuthorizedHome() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoadFailed(false);
     getAdminClub().then(data => {
       if (active) setClub(data);
     }).catch(() => {
@@ -44,8 +43,10 @@ function AuthorizedHome() {
   const mayReadFinance = club?.permissions.includes("CLUB_FINANCE_READ");
   const mayPayWithdrawal = club?.permissions.includes("CLUB_WITHDRAWAL_PAY");
   const mayReadOrders = club?.permissions.includes("CLUB_ORDERS_READ");
+  const mayManageMembers = club?.permissions.includes("CLUB_MEMBERS_MANAGE");
   const clubChildren: MenuProps["items"] = [
     ...(mayReadOrders ? [{ key: "/club/orders", label: "订单监管" }] : []),
+    ...(mayManageMembers ? [{ key: "/club/members", label: "团员管理" }] : []),
     ...(mayConfigureRule ? [{ key: "/club/rules", label: "抽成规则" }] : []),
     ...(mayReadFinance || mayPayWithdrawal ? [{ key: "/club/settlements", label: mayReadFinance ? "结算核对" : "提现实付" }] : []),
     ...(club?.canDecideAdjustments || mayReadFinance ? [{ key: "/club/penalties", label: "罚款管理" }] : []),
@@ -59,6 +60,9 @@ function AuthorizedHome() {
       <UserAvatar />
     </div>
   }>
-    <Outlet context={{ club, loadFailed, reload: () => setAttempt(value => value + 1) } satisfies AdminClubContext} />
+    <Outlet context={{ club, loadFailed, reload: () => {
+      setLoadFailed(false);
+      setAttempt(value => value + 1);
+    } } satisfies AdminClubContext} />
   </AdminShell>;
 }

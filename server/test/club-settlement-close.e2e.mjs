@@ -48,6 +48,15 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   const client = (path, ...args) => call('client', customer, path, ...args);
   const personal = actor => employee(actor, '/balance');
   const team = () => admin('/balance');
+  const roles = await db.collection('roles').find({ role_code: { $in: ['admin', 'employee'] } }).toArray();
+  await api('admin', `/admin/user-manage/${dispatcher.id}/roles`, { token: administrator.token, method: 'PUT',
+    body: { roleIds: roles.map(role => String(role._id)) } });
+  const dispatcherAdmin = await login('admin', 'close_dispatcher');
+  const ownAdmin = (path, ...args) => call('admin', dispatcherAdmin, '/club' + path, ...args);
+  const overview = () => admin('/finance/overview');
+  const ledger = (params = {}) => admin('/finance/ledger?' + new URLSearchParams(params));
+  await ownAdmin('/finance/overview', undefined, 'GET', 403);
+  await ownAdmin('/finance/ledger', undefined, 'GET', 403);
   await admin('/commission-rule', { expectedVersion: 0, clubFeeCents: 5 }, 'PATCH');
   await call('employee', sender, '/songxinhao', { name: '结单测试送心号' });
   const [account] = await call('employee', sender, '/songxinhao/linkable');
@@ -81,10 +90,20 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   const original = await admin(settlement);
   const { id: calculationId } = original.finalCalculation;
   assert.equal(original.status, 'ready_to_close');
+  assert.equal(original.canClose, false);
+  assert.deepEqual(await overview(), { receivedCents: 120, netReceivedCents: 120, readyOrders: 1, readyNetCents: 120, clubBalanceCents: 0 });
+  const settlementRow = (await admin('/settlements')).items.find(row => row.orderId === id);
+  assert.deepEqual(settlementRow.amounts, { receivedCents: 120, netReceivedCents: 120, clubNetCents: 10, actualReceivedHearts: 2, knownReceivedHearts: 2 });
+  assert.deepEqual((await ledger()).items, []);
   assert.equal((await personal(sender)).balanceCents, 0);
   const close = { requestId: randomUUID(), calculationId };
   await employee(sender, settlement + '/close', close, 'POST', 404);
   await employee(leader, settlement + '/close', close, 'POST', 404);
+  await admin(settlement + '/close', close, 'POST', 404);
+  await ownAdmin(settlement + '/close', close, 'POST', 403);
+  await seedClub('grant', dispatcher.id, 'CLUB_FINANCE_READ');
+  assert.equal((await ownAdmin(settlement)).canClose, true);
+  await ownAdmin(settlement + '/close', { ...close, calculationId: 'a'.repeat(64) }, 'POST', 409);
   await db.command({ collMod: 'club_orders', validator: { settlementClose: { $exists: false } } });
   await employee(dispatcher, settlement + '/close', close, 'POST', 500);
   assert.equal((await admin(settlement)).status, 'ready_to_close');
@@ -96,7 +115,7 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
     kind: 'member_penalty', memberUserId: sender.id, amountCents: 200, reason: '与结单同时核对的关联罚款' });
   const peer = await startPeer();
   const [possibleClose, repeatedClose, possibleFine] = await Promise.all([
-    employee(dispatcher, settlement + '/close', close, 'POST', [201, 409], peer),
+    ownAdmin(settlement + '/close', close, 'POST', [201, 409], peer),
     employee(dispatcher, settlement + '/close', close, 'POST', [201, 409]),
     employee(deputy, `/financial-adjustments/${fine.id}/decision`, { expectedRevision: 1, decision: 'approved' }, 'PATCH', [200, 409]),
   ]);
@@ -104,12 +123,12 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.deepEqual(repeatedClose, possibleClose);
   const expectedPenalty = possibleFine ? 200 : 0;
   const ready = possibleClose ? original : await admin(settlement);
-  const confirmed = possibleClose ?? await employee(dispatcher, settlement + '/close',
+  const confirmed = possibleClose ?? await ownAdmin(settlement + '/close',
     { ...close, calculationId: ready.finalCalculation.id }, 'POST', 201);
   const closeInput = { requestId: confirmed.requestId, calculationId: confirmed.calculationId };
   const receipts = await Promise.all([
     employee(dispatcher, settlement + '/close', closeInput, 'POST', 201),
-    employee(dispatcher, settlement + '/close', closeInput, 'POST', 201, peer),
+    ownAdmin(settlement + '/close', closeInput, 'POST', 201, peer),
   ]);
   assert.deepEqual(receipts, [confirmed, confirmed]);
   await employee(dispatcher, settlement + '/close', { ...closeInput, requestId: randomUUID() }, 'POST', 409);
@@ -117,6 +136,22 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.equal(closed.status, 'closed');
   assert.deepEqual(closed.close, confirmed);
   assert.equal(closed.finalCalculation.id, closeInput.calculationId);
+  assert.equal(closed.canClose, false);
+  const originalPostings = closed.postings.filter(row => !('adjustmentId' in row));
+  assert.deepEqual(originalPostings.map(row => [row.kind, row.memberUserId, row.amountCents]), [
+    ['dispatch_fee', dispatcher.id, 10], ['member_reward', sender.id, 100], ['club_fee', null, 10],
+  ]);
+  assert.ok(originalPostings.every(row => row.calculationId === closeInput.calculationId && row.occurredAt === confirmed.closedAt));
+  assert.deepEqual(await overview(), { receivedCents: 120, netReceivedCents: 120, readyOrders: 0, readyNetCents: 0, clubBalanceCents: 10 + expectedPenalty });
+  const firstPage = await ledger({ limit: 1 });
+  const secondPage = await ledger({ after: firstPage.nextCursor, limit: 20 });
+  assert.equal(firstPage.items.length, 1);
+  assert.equal(secondPage.nextCursor, null);
+  assert.equal(new Set([...firstPage.items, ...secondPage.items].map(row => `${row.eventId}:${row.memberUserId}`)).size, expectedPenalty ? 5 : 3);
+  assert.deepEqual((await ledger({ account: 'club' })).items.map(({ memberUserId: _account, ...row }) => row), (await team()).entries);
+  assert.equal((await ledger({ account: 'member', memberUserId: sender.id })).balanceCents, 100 - expectedPenalty);
+  await admin('/finance/ledger?after=invalid', undefined, 'GET', 400);
+  await admin('/finance/ledger?account=club&memberUserId=' + sender.id, undefined, 'GET', 400);
   assert.equal((await personal(sender)).balanceCents, 100 - expectedPenalty);
   assert.equal((await personal(dispatcher)).balanceCents, 10);
   assert.equal((await team()).balanceCents, 10 + expectedPenalty);
@@ -161,6 +196,10 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.equal((await admin(settlement + '/calculations/' + confirmed.calculationId)).deliveredGiftTimes, 2);
   assert.equal((await admin(settlement + '/calculations/' + reviewed.revisedCalculationId)).deliveredGiftTimes, 1);
   assert.equal((await personal(sender)).entries.filter(row => row.correctionRequestId === pending.requestId).length, 1);
+  const senderLedger = await ledger({ account: 'member', memberUserId: sender.id });
+  assert.equal(senderLedger.balanceCents, 50 - expectedPenalty);
+  assert.deepEqual(senderLedger.items.filter(row => row.correctionRequestId === pending.requestId)
+    .map(row => [row.kind, row.amountCents, row.revisedCalculationId]), [['member_reward', -50, reviewed.revisedCalculationId]]);
 
   const cashPath = settlement + '/cash-correction-requests';
   await employee(sender, cashPath, undefined, 'GET', 404);
@@ -180,6 +219,7 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   };
   await applyCash(90, 1, 120);
   await applyCash(110, 2, 90);
+  assert.equal((await client('/club/account-summary')).netPaidCents, '110');
   assert.equal((await admin(settlement)).receipt.receivedAmountCents, 120);
   assert.equal((await admin(settlement)).cash.originalReceivedCents, 110);
   assert.equal((await personal(sender)).balanceCents, 50 - expectedPenalty);
@@ -203,6 +243,76 @@ test('原派单人结单，两实例重试及已结单更正只记一次', { tim
   assert.equal((await team()).balanceCents, -25 + expectedPenalty);
   assert.equal((await admin(settlement)).totals.clubNetCents, -25 + expectedPenalty);
   assert.equal((await client(order)).settlement.cash.netReceivedCents, 80);
+  assert.equal((await client('/club/account-summary')).netPaidCents, '80');
   assert.deepEqual((await team()).entries.filter(row => row.kind.startsWith('compensation') || row.kind === 'customer_compensation')
     .map(row => row.amountCents).sort((a, b) => a - b), [-50, 20]);
+  assert.equal((await overview()).netReceivedCents, 80);
+  assert.equal((await overview()).receivedCents, 110);
+
+  await t.test('财务汇总及流水跨 500 笔服务订单，按账户分页范围稳定', async () => {
+    const closedAt = new Date();
+    const service = { clubId: 'club', source: 'direct_dispatch', createdByUserId: dispatcher.id, dispatcherUserId: dispatcher.id,
+      executorUserId: sender.id, customerUserId: customer.id, status: 'completed', units: 1, deliveries: [],
+      quote: { unitPriceCents: 100, dispatchFeeCents: 10, clubFeeCents: 10, totalCents: 100 },
+      receipt: { amountCents: 100, occurredAt: closedAt }, close: { closedAt, acceptedUnits: 1, netReceivedCents: 100,
+        postings: [{ kind: 'service_club_fee', memberUserId: null, amountCents: 10 }] } };
+    const rows = Array.from({ length: 500 }, (_, index) => ({ ...service, requestId: randomUUID(),
+      businessType: index % 2 ? 'daily_run' : 'companionship', close: { ...service.close, requestId: randomUUID() } }));
+    await db.collection('club_service_orders').insertMany([...rows, { ...rows[0], clubId: 'side' }]);
+    const summary = await overview();
+    assert.equal(summary.receivedCents, 50_110);
+    assert.equal(summary.netReceivedCents, 50_080);
+    assert.equal(summary.clubBalanceCents, 5000 - 25 + expectedPenalty);
+    const found = [];
+    let after;
+    do {
+      const page = await ledger({ account: 'club', limit: 100, ...(after ? { after } : {}) });
+      assert.ok(page.items.length <= 100);
+      assert.equal(page.balanceCents, summary.clubBalanceCents);
+      found.push(...page.items.filter(row => row.kind === 'service_club_fee'));
+      after = page.nextCursor;
+    } while (after);
+    assert.equal(found.length, 500);
+    assert.equal(new Set(found.map(row => row.eventId)).size, 500);
+    assert.equal(found.filter(row => row.businessType === 'companionship').length, 250);
+
+    const { close: _close, ...unposted } = service;
+    const { insertedId } = await db.collection('club_service_orders').insertOne({ ...unposted, businessType: 'daily_run',
+      requestId: randomUUID(), revision: 0, commands: [], serviceDescription: '管理端派单人核对结单', startDate: '2026-11-20',
+      deliveries: [{ unit: 1, businessDate: '2026-11-20', evidence: '已验收', submittedAt: closedAt, acceptedAt: closedAt }] });
+    const serviceRoute = `/service-orders/${insertedId}`;
+    const action = { requestId: randomUUID() };
+    assert.equal((await overview()).readyNetCents, 100);
+    assert.ok((await ownAdmin(serviceRoute + '?scope=finance')).actions.includes('close'));
+    assert.deepEqual((await admin(serviceRoute + '?scope=finance')).actions, []);
+    await admin(serviceRoute + '/close', action, 'POST', 404);
+    await seedClub('revoke', dispatcher.id, 'CLUB_FINANCE_READ');
+    await ownAdmin(serviceRoute + '/close', action, 'POST', 403);
+    await seedClub('grant', dispatcher.id, 'CLUB_FINANCE_READ');
+    const closedService = await ownAdmin(serviceRoute + '/close', action);
+    assert.equal(closedService.accounting.status, 'closed');
+    assert.deepEqual(closedService.postings.map(row => [row.memberUserId, row.amountCents]), [[dispatcher.id, 10], [sender.id, 80], [null, 10]]);
+    assert.deepEqual(await ownAdmin(serviceRoute + '/close', action), closedService);
+    const personalService = (await ledger({ account: 'member', memberUserId: sender.id })).items.find(row => row.orderId === String(insertedId));
+    assert.equal(personalService?.kind, 'service_reward');
+    assert.equal(personalService?.amountCents, 80);
+    assert.equal((await overview()).readyOrders, 0);
+  });
+
+  await t.test('个人账保留只有更正分录的订单', async () => {
+    const collection = db.collection('club_orders');
+    const order = await collection.findOne({ 'settlementClose.calculationId': closeInput.calculationId });
+    const correction = order.settlementCorrections.find(row => row.requestId === pending.requestId);
+    const { insertedId } = await collection.insertOne({
+      clubId: 'club', source: 'direct_dispatch', createdByUserId: dispatcher.id, requestId: randomUUID(),
+      closedAt: order.closedAt, settlementClose: { ...order.settlementClose, postings: [] },
+      settlementCorrections: [{ ...correction, requestId: randomUUID(), postings: [
+        { kind: 'member_reward', memberUserId: deputy.id, amountCents: 50 },
+      ] }],
+    });
+    const correctionLedger = await ledger({ account: 'member', memberUserId: deputy.id });
+    assert.equal(correctionLedger.balanceCents, 50);
+    assert.deepEqual(correctionLedger.items.map(row => [row.orderId, row.amountCents, row.revisedCalculationId]),
+      [[String(insertedId), 50, reviewed.revisedCalculationId]]);
+  });
 });

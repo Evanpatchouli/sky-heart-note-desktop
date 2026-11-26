@@ -10,7 +10,7 @@ import type { SessionUser } from '../../auth/app-access';
 import { isDuplicateKey } from '../user-module/user-id';
 import { ClubCustomerService } from './club-customer.service';
 import { ClubDirectoryService } from './club-directory.service';
-import { serviceOrderAccounting, serviceOrderPostings } from './club-service-order-accounting';
+import { serviceLedgerEntries, serviceOrderAccounting, serviceOrderPostings } from './club-service-order-accounting';
 import type {
   AssignServiceOrderDto, CreateClientServiceOrderDto, CreateEmployeeServiceOrderDto, CreateServiceOrderDto,
   DeliverServiceOrderDto, PublishServiceOrderDto, RefundServiceOrderDto, ServiceOrderQuery, ServiceOrderRequestDto, ServiceOrderUnitDto, StopServiceOrderDto,
@@ -250,7 +250,7 @@ export class ClubServiceOrderService implements OnModuleInit {
     // Ownership, the action, its replay key and any state transition commit on
     // the same order. A losing writer validates again against the winning state.
     for (let attempt = 0; attempt < 12; attempt++) {
-      const access = await this.readAccess(actor);
+      const access = await this.readAccess(actor, actor.app === 'admin' && action === 'close' ? 'finance' : undefined);
       if (action === 'assign' && !access.canAssign) throw new ForbiddenException('仅团长或副团长可分配服务订单');
       const order = await this.requireOrder(scope);
       const previous = order.commands.find(command => command.requestId === requestId);
@@ -286,6 +286,7 @@ export class ClubServiceOrderService implements OnModuleInit {
   }
 
   private actionScope(actor: SessionUser, action: ServiceOrderAction): QueryFilter<ClubServiceOrder> {
+    if (actor.app === 'admin' && action === 'close') return { dispatcherUserId: actor.id };
     if (actor.app === 'client' && (action === 'accept' || action === 'stop')) return { customerUserId: actor.id };
     if (actor.app !== 'employee' || action === 'accept' || action === 'stop') throw new ForbiddenException('该端不能执行此服务订单操作');
     if (action === 'assign') return {};
@@ -355,7 +356,7 @@ export class ClubServiceOrderService implements OnModuleInit {
     const accounting = ownDispatch || access.financeScope ? this.accountingView(order, 'full') :
       ownCustomer ? this.accountingView(order, 'customer') : ownExecution ? this.accountingView(order, 'executor') : undefined;
     if (ownDispatch && accounting?.status === 'refund_pending') actions.push('refund');
-    if (ownDispatch && accounting?.status === 'ready_to_close') actions.push('close');
+    if ((ownDispatch || access.financeScope && actor.id === order.dispatcherUserId) && accounting?.status === 'ready_to_close') actions.push('close');
 
     const showMoney = ownCustomer || ownDispatch || finance;
     const showDetails = ownCustomer || ownDispatch || ownExecution || actor.app === 'admin';
@@ -364,6 +365,7 @@ export class ClubServiceOrderService implements OnModuleInit {
       id: order._id.toHexString(), businessType, source, dispatcherUserId: order.dispatcherUserId ?? null,
       executorUserId: order.executorUserId ?? null, serviceDescription, startDate, units, status, actions,
       ...(showDetails ? { customerUserId, recipientGameAccount } : {}),
+      ...(access.financeScope && order.close ? { postings: serviceLedgerEntries(order) } : {}),
       ...(order.scheduledStartAt && order.scheduledEndAt ? {
         scheduledStartAt: order.scheduledStartAt.toISOString(), scheduledEndAt: order.scheduledEndAt.toISOString(),
       } : {}),

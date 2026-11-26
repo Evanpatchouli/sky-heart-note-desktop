@@ -332,7 +332,7 @@ export class ClubFinancialAdjustmentService implements OnModuleInit {
     return financialAdjustmentView(record, settlements.get(record.orderId?.toHexString() ?? ''));
   }
 
-  private async settlementsFor(records: ClubFinancialAdjustment[]) {
+  async settlementsFor(records: ClubFinancialAdjustment[]) {
     const ids = new Set<string>();
     for (const row of records) {
       if (hasApprovedPenalty(row) && row.orderId) ids.add(row.orderId.toHexString());

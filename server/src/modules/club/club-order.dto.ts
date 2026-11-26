@@ -12,9 +12,13 @@ import {
   ValidateIf,
 } from 'class-validator';
 import {
+  COMMISSION_BASES,
   DELIVERY_PERIOD_PREFERENCES,
   USER_ID_PATTERN,
+  serviceBusinessLabels,
+  type CommissionBasis,
   type DeliveryPeriodPreference,
+  type ServiceBusinessType,
 } from '@sky-club/common';
 import { ORDER_SOURCES, type OrderSource } from './club-order.schema';
 
@@ -120,10 +124,37 @@ export class ClubOrderQuery {
   limit?: number;
 }
 
+export class DispatchPricingQuery extends ClubOrderQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(COMMISSION_BASES)
+  basis?: CommissionBasis;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
+  version?: number;
+}
+
+export type MemberOrderBusiness = 'heart_delivery' | ServiceBusinessType;
+
+export class MemberOrderQuery extends ClubOrderQuery {
+  @IsIn(['dispatcher', 'executor'])
+  responsibility: 'dispatcher' | 'executor';
+
+  @IsIn(['heart_delivery', ...Object.keys(serviceBusinessLabels)])
+  business: MemberOrderBusiness;
+}
+
 export class EmployeeClubOrderQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['dispatcher', 'executor'])
   responsibility?: 'dispatcher' | 'executor';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['pending', 'change'])
+  dispatchFilter?: 'pending' | 'change';
 }
 
 export class ClaimBoardQuery extends ClubOrderQuery {

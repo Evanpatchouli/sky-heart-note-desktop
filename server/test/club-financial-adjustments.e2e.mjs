@@ -24,6 +24,7 @@ test('罚款与额外补偿使用各自的凭据和入账时点', { timeout: 900
   const employee = (actor, path, body, method, status, server) => call('employee', actor, '/club' + path, body, method, status, server);
   const balance = (actor) => employee(actor, '/balance');
   const clubBalance = () => admin(finance, '/balance');
+  const personLedger = actor => admin(finance, `/finance/ledger?account=member&memberUserId=${actor.id}`);
   const peer = await startPeer();
   const retry = async (action) => {
     const [original, duplicate] = await Promise.all([action(), action(peer)]);
@@ -126,6 +127,9 @@ test('罚款与额外补偿使用各自的凭据和入账时点', { timeout: 900
   assert.equal((await clubBalance()).balanceCents, -300);
   assert.equal(await db.collection('club_financial_adjustments').countDocuments(), 4);
 
+  const penaltyOnly = await submit('member_penalty', 50, '未获本单报酬的团员罚款', leader.id);
+  assert.equal((await decide(deputy, penaltyOnly, 'approved')).penaltyPosting, 'awaiting_close');
+  assert.equal((await personLedger(leader)).balanceCents, -200);
   const pendingAtClose = await submit('member_penalty', 50, '结单后不可审批', member.id);
   const ready = await financeSettlement();
   assert.equal(ready.status, 'ready_to_close');
@@ -141,18 +145,23 @@ test('罚款与额外补偿使用各自的凭据和入账时点', { timeout: 900
   assert.equal(reconciled.adjustments.find(row => row.id === penalty.id).penaltyPosting, 'posted');
   assert.deepEqual(reconciled.adjustments.find(row => row.id === compensation.id).refunds, finalRefund.refunds);
   assert.deepEqual([reconciled.totals.customerCompensationCents, reconciled.totals.memberPenaltyCents,
-    reconciled.totals.clubNetCents, reconciled.totals.differenceCents], [500, 200, 200, 0]);
+    reconciled.totals.clubNetCents, reconciled.totals.differenceCents], [500, 250, 250, 0]);
   const afterClose = await balance(member);
   assert.equal(afterClose.balanceCents, 3800);
   assert.deepEqual(afterClose.pendingPenalties, []);
   assert.deepEqual(afterClose.entries.filter(row => row.adjustmentId === penalty.id)
     .map(row => [row.kind, row.amountCents, row.occurredAt]), [['member_penalty', -200, close.closedAt]]);
   const team = await clubBalance();
-  assert.equal(team.balanceCents, 400);
+  assert.equal(team.balanceCents, 450);
   assert.deepEqual(team.entries.filter(row => row.orderId === paid.id && row.adjustmentId === penalty.id)
     .map(row => [row.kind, row.amountCents, row.occurredAt]), [['member_penalty', 200, close.closedAt]]);
   assert.deepEqual(team.entries.filter(row => row.orderId === paid.id && row.adjustmentId === compensation.id)
     .map(row => row.amountCents).sort((a, b) => a - b), [-300, -200]);
+  const leaderLedger = await personLedger(leader);
+  assert.equal(leaderLedger.balanceCents, -250);
+  assert.deepEqual(leaderLedger.items.filter(row => row.orderId === paid.id)
+    .map(row => [row.adjustmentId, row.amountCents, row.occurredAt]), [[penaltyOnly.id, -50, close.closedAt]]);
+  assert.deepEqual(await personLedger(customer), { balanceCents: 0, items: [], nextCursor: null, memberNames: {} });
 
   await seedClub('member', dispatcher.id, 'active', 'member');
   const unassigned = await call('client', customer, '/orders', {
@@ -163,5 +172,5 @@ test('罚款与额外补偿使用各自的凭据和入账时点', { timeout: 900
   await admin(administrator, '/penalties', unpostable, 'POST', 409);
   await call('client', customer, `/orders/${unassigned.id}/cancel-before-assignment`, { requestId: randomUUID() });
   await admin(administrator, '/penalties', unpostable, 'POST', 409);
-  assert.equal(await db.collection('club_financial_adjustments').countDocuments(), 5);
+  assert.equal(await db.collection('club_financial_adjustments').countDocuments(), 6);
 });

@@ -351,6 +351,11 @@ export class ClubOrder {
   termination?: StoredTermination;
 }
 
+export const incompleteCustomerLink = {
+  newCustomerNickname: { $exists: true },
+  customerLinkStatus: 'pending_verification',
+};
+
 export const ClubOrderSchema = SchemaFactory.createForClass(ClubOrder);
 
 ClubOrderSchema.index({ activePromotionCouponId: 1 }, {
@@ -363,7 +368,10 @@ ClubOrderSchema.index(
   { unique: true },
 );
 ClubOrderSchema.index({ clubId: 1, _id: -1 });
-ClubOrderSchema.index({ clubId: 1, closedAt: 1 }, { partialFilterExpression: { closedAt: { $type: 'date' } } });
+const postedOrders = { partialFilterExpression: { closedAt: { $type: 'date' as const } } };
+ClubOrderSchema.index({ clubId: 1, closedAt: 1 }, postedOrders);
+ClubOrderSchema.index({ clubId: 1, 'settlementClose.postings.memberUserId': 1 }, postedOrders);
+ClubOrderSchema.index({ clubId: 1, 'settlementCorrections.postings.memberUserId': 1 }, postedOrders);
 ClubOrderSchema.index({ 'pendingFinancialAdjustment.id': 1 }, { sparse: true });
 ClubOrderSchema.index({ clubId: 1, 'settlementCorrections.status': 1 }, { sparse: true });
 ClubOrderSchema.index(
