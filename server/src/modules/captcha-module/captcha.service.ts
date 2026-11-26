@@ -3,10 +3,10 @@ import { InjectModel } from '@nestjs/mongoose';
 import { createHmac, randomBytes } from 'node:crypto';
 import { Model } from 'mongoose';
 import type { Request, Response } from 'express';
-import svgCaptcha from 'svg-captcha';
 import type { WebApp } from '@/auth/app-access';
 import AppConfig from '@/app.config';
 import { CaptchaChallenge } from './captcha.schema';
+import { createCaptchaImage } from './captcha-image';
 
 type Purpose = 'login' | 'register';
 const expiresIn = 5 * 60 * 1000;
@@ -31,13 +31,7 @@ export default class CaptchaService {
   ) {}
 
   async generate(res: Response, app: WebApp, purpose: Purpose) {
-    const { text, data } = svgCaptcha.create({
-      size: 4,
-      ignoreChars: '0o1i',
-      noise: 2,
-      color: true,
-      background: '#fff',
-    });
+    const { text, data } = createCaptchaImage();
     const challenge = randomBytes(24).toString('base64url');
     await this.challenges.create({
       challenge,
@@ -53,12 +47,7 @@ export default class CaptchaService {
         process.env.NODE_ENV === 'production' ||
         process.env.APP_ENV === 'production',
     });
-    // svg-captcha emits glyph paths with a fill color and noise paths with a stroke color.
-    const image = data.replaceAll(
-      /<path fill="#[\da-f]{6}"/gi,
-      '<path fill="#243447" stroke="#243447" stroke-width="1" stroke-linejoin="round"',
-    );
-    return Buffer.from(image).toString('base64');
+    return Buffer.from(data).toString('base64');
   }
 
   async verify(req: Request, app: WebApp, purpose: Purpose, text: string) {
