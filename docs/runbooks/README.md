@@ -5,6 +5,7 @@
 | 本地启动、工作区命令与故障排查 | [开发](development.md) |
 | 构建、单元测试、HTTP 集成和 PWA 真机检查 | [测试](testing.md) |
 | Compose、环境配置、已有数据升级和回滚 | [部署](deployment.md) |
+| 本地测试账号、近一个月送心样本与逐单对账 | [月度测试数据](local-test-data.md) |
 
 ## Agent 协作
 
