@@ -1,5 +1,7 @@
 import type { CommissionBasis, DeliveryPeriodPreference, PricingPeriod } from './club-pricing';
 import type { GiftDayAllocation, GiftWindow } from './club-gift-dispatch';
+import type { ServiceBusinessType } from './club-service-order';
+import type { SettlementBusiness } from './club-settlement';
 
 export type DashboardSource = "direct_dispatch" | "client_order";
 export type DashboardMetric = "all" | "pending_dispatch" | "claimable" | "fulfilled" | "received" | "action_required" | "attention" | "ready_to_close";
@@ -44,11 +46,25 @@ export interface DashboardOrderRow {
 type OrderSupervisionField = 'orderId' | 'recipientGameAccount' | 'customerName' | 'customerUserId' |
   'dispatcherNickname' | 'dispatcherUserId' | 'source' | 'status';
 
-export type OrderSupervisionQuery = {
+type OrderFilters = {
   [Field in OrderSupervisionField]?: NonNullable<DashboardOrderRow[Field]>;
 } & DashboardOrderPagination;
 
-export type DashboardOrderQuery = OrderSupervisionQuery & {
+export type OrderSupervisionQuery = OrderFilters & { businessType?: SettlementBusiness };
+
+export interface ServiceOrderSupervisionRow extends Pick<DashboardOrderRow, OrderSupervisionField | 'receivedAmountCents'> {
+  businessType: ServiceBusinessType;
+  units: number;
+  acceptedUnits: number;
+  startDate: string;
+  scheduledStartAt?: string;
+}
+
+export type OrderSupervisionRow = (DashboardOrderRow & { businessType: 'heart_delivery' }) | ServiceOrderSupervisionRow;
+
+export type OrderSupervisionList = Omit<DashboardOrderList, 'items'> & { items: OrderSupervisionRow[] };
+
+export type DashboardOrderQuery = OrderFilters & {
   metric?: DashboardMetric;
   q?: string;
 };

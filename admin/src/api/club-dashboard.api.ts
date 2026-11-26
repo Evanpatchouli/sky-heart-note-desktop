@@ -1,4 +1,4 @@
-import type { ClubDashboard, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, OrderSupervisionQuery } from "@sky-club/common";
+import type { ClubDashboard, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, OrderSupervisionList, OrderSupervisionQuery } from "@sky-club/common";
 import type Resp from "@/models/Resp";
 import { createAppRequest } from "./request";
 
@@ -20,7 +20,7 @@ export async function getDashboardOrders(params: DashboardOrderQuery) {
 }
 
 export async function getSupervisionOrders(params: OrderSupervisionQuery) {
-  const response: Resp<DashboardOrderList> = await supervisionRequest.get("/orders", { params });
+  const response: Resp<OrderSupervisionList> = await supervisionRequest.get("/orders", { params });
   const data = response.getData();
   if (!data) throw new Error("订单清单数据为空");
   return data;

@@ -147,22 +147,20 @@ export class ClubDashboardService {
     return this.readMatchingOrderList(query, { ready: needSettlement, finance }, { metric, q });
   }
 
-  async supervisionOrders(actor: SessionUser, query: OrderSupervisionQuery): Promise<DashboardOrderList> {
-    const { operations, finance } = await this.access(actor);
-    if (!operations) throw new ForbiddenException('当前账号没有查阅监管订单的权限');
-    return this.readMatchingOrderList(query, { finance });
+  async supervisionRows(orders: ClubOrder[], finance: boolean) {
+    const rows = (await this.projectBatch(orders, { finance })).map(({ row }) => row);
+    return this.withNames(rows);
   }
 
   private async readMatchingOrderList(
-    query: OrderSupervisionQuery, options: DashboardReadOptions, dashboard?: Pick<DashboardOrderQuery, 'metric' | 'q'>,
+    query: OrderSupervisionQuery, options: DashboardReadOptions, { metric = 'all', q }: Pick<DashboardOrderQuery, 'metric' | 'q'>,
   ): Promise<DashboardOrderList> {
-    const { metric = 'all', q } = dashboard ?? {};
     const { scope: fieldScope, filters, matches, hasIdentityFilters } = orderSupervisionFilters(query);
     const scopes = [this.filterScope(metric), fieldScope].filter(scope => Object.keys(scope).length);
     const scope = scopes.length > 1 ? { $and: scopes } : scopes[0] ?? {};
     const stages = q ? [...filters, ...this.searchFilters(q)] : filters;
     const read = () => this.readOrderList(query, scope, options, stages, metric);
-    if (dashboard && !hasIdentityFilters) return read();
+    if (!hasIdentityFilters) return read();
 
     const page = !query.after && metric === 'all' && !query.status ? numberedPage(query) : undefined;
     // Orders and nicknames can change between the query and the final row projection.

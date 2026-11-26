@@ -567,7 +567,7 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 | --- | --- |
 | `GET /api/admin/club/dashboard` | 订单部分统计已分配派单人的待派单笔数、可承接次数、有效履约次数、已知到账颗数和改价退款待办笔数。财务部分显示待结单笔数、对应净实收及已入账团费余额。 |
 | `GET /api/admin/club/dashboard/orders` | 仪表盘明细按 `metric` 选取构成该指标的订单，可用下表中的单项属性继续筛选。旧链接的跨字段关键词 `q` 在页面上单独标明，可清除。结果按订单 ID 倒序。 |
-| `GET /api/admin/club/supervision/orders` | 订单监管按同名记录属性取交集，先筛选再分页。使用 `page`、`pageSize` 时返回 `items` 和符合全部条件的 `total`。 |
+| `GET /api/admin/club/supervision/orders` | 订单监管默认合并送心、代跑和陪玩订单。`businessType` 可选 `heart_delivery`、`daily_run`、`companionship`，与其他记录属性取交集后统一分页。每行返回所属板块；使用 `page`、`pageSize` 时另返回完整匹配数 `total`。 |
 | `GET /api/admin/club/dashboard/orders/:id` | 有订单查看权限的管理员可核对身份、派发方式及对象、每位送心员承接份额、实际已送、有效履约、到账和原始报价版本。按次分段列出报价约定日量、派发执行窗口及定向待承接排期。团员排期按分段、执行日期汇总已承接的每日净份额，已改派的次数归入新的排期。历史按颗订单保留按颗份额及到账记录，未知到账单独列明。 |
 
 仪表盘的 `metric` 支持 `all`、`pending_dispatch`、`claimable`、`fulfilled`、`received`、`action_required`、`attention` 和 `ready_to_close`。其中 `pending_dispatch` 统计已指定派单人且可以派发的草稿和待派单。`attention` 是待分配派单人、待派发和改价退款待办的并集。

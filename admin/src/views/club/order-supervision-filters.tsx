@@ -1,5 +1,5 @@
 import { Input, Select } from "antd";
-import type { DashboardOrderStatus, DashboardSource, OrderSupervisionQuery } from "@sky-club/common";
+import { settlementBusinessLabels, type DashboardOrderStatus, type DashboardSource, type OrderSupervisionQuery } from "@sky-club/common";
 import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 
 type TextField = {
@@ -36,6 +36,10 @@ const orderIdField = textField({
   pattern: /^[a-f0-9]{1,24}$/i, message: "请输入完整订单号或十六进制前缀",
 });
 const accountField = textField({ name: "recipientGameAccount", label: "收心游戏号", placeholder: "输入部分游戏号", maxLength: 120, width: 180 });
+const businessField: ListFilterField<OrderSupervisionQuery> = {
+  name: "businessType", label: "业务板块", width: 130,
+  control: <Select allowClear placeholder="全部业务" options={Object.entries(settlementBusinessLabels).map(([value, label]) => ({ value, label }))} />,
+};
 const advancedFields = [
   textField({ name: "customerName", label: "老板昵称", placeholder: "输入订单显示的称呼", maxLength: 120, width: 180, advanced: true }),
   textField({ name: "customerUserId", label: "老板 ID", ...idField }),
@@ -43,18 +47,20 @@ const advancedFields = [
   textField({ name: "dispatcherUserId", label: "派单人 ID", ...idField }),
 ];
 
-export default function OrderSupervisionFilters({ values, sourceOptions, statusOptions, onApply, onReset, onRefresh, refreshing }: {
+export default function OrderSupervisionFilters({ values, sourceOptions, statusOptions, showBusiness, onApply, onReset, onRefresh, refreshing }: {
   values: OrderSupervisionQuery;
   sourceOptions: { value: DashboardSource; label: string }[];
   statusOptions: { value: DashboardOrderStatus; label: string }[];
+  showBusiness: boolean;
   onApply: (values: OrderSupervisionQuery) => void;
   onReset: () => void;
   onRefresh: () => void;
   refreshing: boolean;
 }) {
   return <ListFilterBar<OrderSupervisionQuery> label="订单筛选" values={values} fields={[
+    ...(showBusiness ? [businessField] : []),
     orderIdField,
-    accountField,
+    { ...accountField, label: showBusiness ? "游戏账号" : accountField.label },
     { name: "source", label: "来源", width: 132, control: <Select allowClear placeholder="全部来源" options={sourceOptions} /> },
     { name: "status", label: "当前状态", width: 145, control: <Select allowClear placeholder="全部状态" options={statusOptions} /> },
     ...advancedFields,

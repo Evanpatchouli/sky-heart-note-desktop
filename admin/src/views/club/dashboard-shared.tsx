@@ -31,8 +31,8 @@ const statusColors: Partial<Record<DashboardOrderStatus, string>> = {
   awaiting_supplement: "orange", needs_requote: "orange", refund_pending: "volcano", refund_review: "volcano",
 };
 
-export function orderStatus(row: DashboardOrderRow) {
-  return <Tag color={statusColors[row.status]}>{dashboardOrderStatuses[row.status]}</Tag>;
+export function orderStatus({ status }: Pick<DashboardOrderRow, "status">, label: string = dashboardOrderStatuses[status]) {
+  return <Tag color={statusColors[status]}>{label}</Tag>;
 }
 
 export function orderActionDetails(row: DashboardOrderRow) {

@@ -129,7 +129,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.deepEqual(ids(await metricRows('attention', operations)), [unassigned.id, normal.id, refused.id].sort());
   const identity = await detail(normal.id, operations);
   assert.equal(identity.status, 'draft');
-  assert.deepEqual((await supervision({ status: 'draft' })).items, [await detailRow(normal.id)]);
+  assert.deepEqual((await supervision({ status: 'draft' })).items, [{ ...await detailRow(normal.id), businessType: 'heart_delivery' }]);
   assert.deepEqual(ids((await supervision({ status: 'pending_dispatch' })).items), [refused.id]);
   assert.deepEqual(ids((await supervision({ status: 'pending_assignment' })).items), [unassigned.id]);
   assert.equal(identity.dispatcherNickname, '派单昵称.+检索');
@@ -603,7 +603,9 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
     assert.deepEqual(await supervision({ ...filters, after: String(historical), limit: 1 }), { items: [], nextCursor: null });
     const statusPage = await supervision({ ...filters, status: 'draft', page: 1, pageSize: 1 });
     assert.deepEqual([statusPage.total, statusPage.nextCursor, ids(statusPage.items)], [1, null, expected(historical)]);
-    for (const row of [...first.items, ...second.items]) assert.deepEqual(row, await detailRow(row.orderId));
+    for (const row of [...first.items, ...second.items]) {
+      assert.deepEqual(row, { ...await detailRow(row.orderId), businessType: 'heart_delivery' });
+    }
     assert.deepEqual(ids((await list({ metric: 'pending_dispatch', q: String(historical) }, operations)).items), expected(historical));
 
     const changingDispatcher = fixtureId('65ac', '1');
@@ -626,6 +628,149 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
       assert.equal(currentPage.items[0][field], current);
     }
   });
+});
+
+test('订单监管按业务、来源和状态跨集合筛选并在同一结果中分页', { timeout: 120_000 }, async t => {
+  const { api, db, administrator, register, seedClub } = await startClubSystem(t, {
+    database: 'club_supervision_mixed_e2e', adminUsername: 'mixed_admin',
+  });
+  const customer = await register('mixed_customer', 'client');
+  const dispatcher = await register('mixed_dispatcher', 'employee');
+  const worker = await register('mixed_worker', 'employee');
+  const operations = await register('mixed_operations', 'admin');
+  const finance = await register('mixed_finance', 'admin');
+  for (const actor of [administrator, operations, finance, worker]) await seedClub('member', actor.id, 'active', 'member');
+  for (const permission of ['CLUB_ORDERS_READ', 'CLUB_FINANCE_READ']) await seedClub('grant', administrator.id, permission);
+  await seedClub('grant', operations.id, 'CLUB_ORDERS_READ');
+  await seedClub('grant', finance.id, 'CLUB_FINANCE_READ');
+  const customerName = 'Boss.+混合';
+  const dispatcherNickname = 'Dispatcher.+混合';
+  for (const [actor, nickname] of [[customer, customerName], [dispatcher, dispatcherNickname]]) {
+    await db.collection('users').updateOne({ _id: actor.id }, { $set: { nickname } });
+  }
+
+  const post = (app, actor, path, body = {}) => api(app, path, {
+    token: actor.token, method: 'POST', status: 201, body: { requestId: randomUUID(), ...body },
+  });
+  const service = (app, actor, order, action, body) => post(app, actor, `/${app}/club/service-orders/${order.id}/${action}`, body);
+  const supervisionPath = '/admin/club/supervision/orders';
+  const list = (query = {}, actor = operations, status = 200) => api('admin', `${supervisionPath}?${new URLSearchParams(query)}`, {
+    token: actor.token, status,
+  });
+  const ids = ({ items }) => items.map(row => row.orderId);
+  const now = Date.now();
+  const startDate = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+  const slotMs = 30 * 60_000;
+  const slotStart = Math.floor((now - 86_400_000) / slotMs) * slotMs;
+  const scheduledStartAt = new Date(slotStart).toISOString();
+  const occurredAt = new Date(now - 100_000).toISOString();
+  const serviceDescription = '混合监管回归的服务详情';
+  const dailyInput = { businessType: 'daily_run', startDate, units: 2, serviceDescription };
+  const waiting = await post('client', customer, '/client/club/service-orders', {
+    ...dailyInput, recipientGameAccount: '等待分配',
+  });
+  assert.equal(waiting.status, 'pending_assignment');
+  await seedClub('member', dispatcher.id, 'active', 'dispatcher');
+  const clientHeart = await post('client', customer, '/client/orders', {
+    recipientGameAccount: '送心客户端', requestedGiftTimes: 2, dispatcherUserId: dispatcher.id,
+  });
+  const daily = await post('client', customer, '/client/club/service-orders', {
+    ...dailyInput, recipientGameAccount: 'Daily.+Player', dispatcherUserId: dispatcher.id,
+  });
+  const directHeart = await post('employee', dispatcher, '/employee/club/orders', {
+    recipientGameAccount: '送心直接派单', requestedGiftTimes: 2, existingCustomerUserId: customer.id,
+  });
+  const companionship = await post('employee', dispatcher, '/employee/club/service-orders', {
+    businessType: 'companionship', recipientGameAccount: 'Play.+Player', scheduledStartAt, units: 1, serviceDescription,
+    customerUserId: customer.id,
+  });
+
+  const orderCollection = db.collection('club_service_orders');
+  const serviceFixture = await orderCollection.findOne({ _id: new mongoose.Types.ObjectId(daily.id) });
+  await orderCollection.insertOne({ ...serviceFixture, _id: new mongoose.Types.ObjectId(), clubId: 'another_club' });
+  const ordered = [companionship.id, directHeart.id, daily.id, clientHeart.id, waiting.id];
+  assert.deepEqual(ids(await list()), ordered);
+  for (const [page, expected] of [[1, ordered.slice(0, 2)], [2, ordered.slice(2, 4)], [3, ordered.slice(4)], [4, []]]) {
+    const result = await list({ page, pageSize: 2 });
+    assert.deepEqual([result.total, result.page, ids(result)], [5, page, expected]);
+  }
+  const first = await list({ limit: 2 });
+  assert.deepEqual([ids(first), first.nextCursor], [ordered.slice(0, 2), directHeart.id]);
+  assert.deepEqual(ids(await list({ after: first.nextCursor, limit: 2 })), ordered.slice(2, 4));
+  for (const [businessType, expected] of [
+    ['heart_delivery', [directHeart.id, clientHeart.id]], ['daily_run', [daily.id, waiting.id]], ['companionship', [companionship.id]],
+  ]) {
+    const result = await list({ businessType, page: 1, pageSize: 20 });
+    assert.deepEqual([result.total, ids(result)], [expected.length, expected]);
+    assert.ok(result.items.every(row => row.businessType === businessType));
+  }
+  assert.deepEqual(ids(await list({ source: 'direct_dispatch' })), [companionship.id, directHeart.id]);
+  assert.deepEqual(ids(await list({ source: 'client_order' })), [daily.id, clientHeart.id, waiting.id]);
+  assert.deepEqual(ids(await list({ status: 'pending_assignment' })), [waiting.id]);
+  assert.deepEqual(ids(await list({ status: 'pending_dispatch', businessType: 'companionship', source: 'direct_dispatch' })), [companionship.id]);
+  assert.deepEqual(ids(await list({ businessType: 'companionship', status: 'awaiting_supplement' })), []);
+
+  const identity = { customerUserId: customer.id.toLowerCase(), customerName: 'boss.+',
+    dispatcherUserId: dispatcher.id.toLowerCase(), dispatcherNickname: 'dispatcher.+', recipientGameAccount: '.+player' };
+  assert.deepEqual(ids(await list(identity)), [companionship.id, daily.id]);
+  assert.deepEqual(ids(await list({ ...identity, source: 'client_order', orderId: daily.id.slice(0, 12).toUpperCase() })), [daily.id]);
+  assert.deepEqual(ids(await list({ ...identity, customerName: 'Dispatcher.+' })), []);
+  assert.deepEqual(ids(await list({ ...identity, dispatcherNickname: 'Dispatcher.*' })), []);
+
+  const evidence = '监管列表不得返回的履约凭据';
+  await service('employee', dispatcher, daily, 'publish', { amountCents: 4000, occurredAt });
+  await service('employee', dispatcher, companionship, 'publish', { amountCents: 1500, occurredAt });
+  assert.deepEqual(ids(await list({ status: 'published' })), [companionship.id, daily.id]);
+  await service('employee', worker, daily, 'claim');
+  await service('employee', worker, companionship, 'claim');
+  await service('employee', worker, daily, 'deliveries', { unit: 1, evidence });
+  await service('client', customer, daily, 'accept', { unit: 1 });
+  const live = await list({ ...identity, status: 'in_progress', page: 2, pageSize: 1 });
+  assert.deepEqual([live.total, live.page, ids(live)], [2, 2, [daily.id]]);
+  assert.deepEqual(live.items[0], {
+    businessType: 'daily_run', orderId: daily.id, source: 'client_order', status: 'in_progress', recipientGameAccount: 'Daily.+Player',
+    customerUserId: customer.id, customerName, dispatcherUserId: dispatcher.id, dispatcherNickname, units: 2, acceptedUnits: 1, startDate,
+  });
+  assert.doesNotMatch(JSON.stringify(await list()), /Cents|evidence|deliveries|履约凭据/);
+  const withFinance = await list({ status: 'in_progress' }, administrator);
+  assert.deepEqual(withFinance.items.map(row => row.receivedAmountCents), [1500, 4000]);
+  assert.equal(withFinance.items[0].scheduledStartAt, scheduledStartAt);
+
+  await service('employee', worker, companionship, 'start', { occurredAt: scheduledStartAt });
+  await service('employee', worker, companionship, 'deliveries', { unit: 1, evidence, finishedAt: new Date(slotStart + slotMs).toISOString() });
+  await service('client', customer, companionship, 'accept', { unit: 1 });
+  assert.deepEqual(ids(await list({ status: 'fulfilled' })), [companionship.id]);
+  await service('client', customer, daily, 'stop', { reason: '临时调整' });
+  assert.deepEqual(ids(await list({ status: 'refund_pending' })), [daily.id]);
+  await service('employee', dispatcher, daily, 'refund', { amountCents: 2000, occurredAt: new Date(now - 50_000).toISOString() });
+  assert.deepEqual(ids(await list({ status: 'refunded' })), [daily.id]);
+  await service('employee', dispatcher, daily, 'close');
+  assert.deepEqual(ids(await list({ status: 'closed' })), [daily.id]);
+  assert.deepEqual(ids(await list({ status: 'refunded' })), []);
+
+  await list({ businessType: 'daily_run' }, finance, 403);
+  await list({ businessType: 'all' }, operations, 400);
+  await api('employee', supervisionPath, { token: dispatcher.token, status: 403 });
+  const dashboardPath = '/admin/club/dashboard';
+  const dashboard = await api('admin', dashboardPath, { token: operations.token });
+  assert.equal(dashboard.operations.sources.reduce((sum, source) => sum + source.orders, 0), 2);
+  const dashboardOrders = await api('admin', `${dashboardPath}/orders`, { token: operations.token });
+  assert.deepEqual(ids(dashboardOrders), [directHeart.id, clientHeart.id]);
+  assert.ok(dashboardOrders.items.every(row => !Object.hasOwn(row, 'businessType')));
+  await api('admin', `${dashboardPath}/orders?businessType=daily_run`, { token: operations.token, status: 400 });
+
+  await orderCollection.insertOne({ ...serviceFixture, _id: new mongoose.Types.ObjectId(clientHeart.id), requestId: randomUUID() });
+  const duplicateId = { orderId: clientHeart.id };
+  const numberedTie = await list({ ...duplicateId, page: 1, pageSize: 1 });
+  assert.deepEqual([numberedTie.total, numberedTie.nextCursor, numberedTie.items[0].businessType],
+    [2, `${clientHeart.id}.daily_run`, 'daily_run']);
+  const cursorTie = await list({ ...duplicateId, after: numberedTie.nextCursor, limit: 1 });
+  assert.deepEqual([ids(cursorTie), cursorTie.nextCursor, cursorTie.items[0].businessType], [[clientHeart.id], null, 'heart_delivery']);
+  assert.deepEqual(ids(await list({ ...duplicateId, after: clientHeart.id })), []);
+  const statusTie = await list({ ...duplicateId, status: 'pending_dispatch', limit: 1 });
+  assert.equal(statusTie.nextCursor, numberedTie.nextCursor);
+  const numberedAfterTie = await list({ ...duplicateId, after: statusTie.nextCursor, status: 'pending_dispatch', pageSize: 1 });
+  assert.deepEqual([numberedAfterTie.page, numberedAfterTie.total, numberedAfterTie.items[0].businessType], [2, 2, 'heart_delivery']);
 });
 
 test('团费读取期间若发生结单，仪表盘重读待结单和团费余额', async () => {

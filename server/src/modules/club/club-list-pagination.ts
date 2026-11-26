@@ -43,7 +43,10 @@ export async function listByPage<T>(
   };
 }
 
-export function collectFilteredPage<T>(options: ListQuery, defaultLimit: number, idOf: (item: T) => string) {
+export function collectFilteredPage<T>(options: ListQuery, defaultLimit: number, idOf: (item: T) => string, cursor?: {
+  next: (last: T, next: T) => string;
+  isAfter: (item: T, anchor: string) => boolean;
+}) {
   const page = numberedPage(options);
   const size = page?.size ?? options.limit ?? defaultLimit;
   const anchor = page ? options.after?.toLowerCase() : undefined;
@@ -56,7 +59,8 @@ export function collectFilteredPage<T>(options: ListQuery, defaultLimit: number,
     add(item: T) {
       const index = total++;
       if (offset !== undefined && index >= offset + size) {
-        nextCursor ??= idOf(items.at(-1)!);
+        const last = items.at(-1)!;
+        nextCursor ??= cursor ? cursor.next(last, item) : idOf(last);
         return !page;
       }
       if (index % size === 0) {
@@ -64,7 +68,7 @@ export function collectFilteredPage<T>(options: ListQuery, defaultLimit: number,
         currentOffset = index;
       }
       items.push(item);
-      if (anchor && offset === undefined && idOf(item) < anchor) offset = currentOffset;
+      if (anchor && offset === undefined && (cursor ? cursor.isAfter(item, anchor) : idOf(item) < anchor)) offset = currentOffset;
       return false;
     },
     result() {

@@ -6,9 +6,9 @@ import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClubDashboardService } from './club-dashboard.service';
-import { ClubOrderSupervisionQuery } from './club-order-supervision.dto';
+import { ClubOrderIdentityQuery } from './club-order-supervision.dto';
 
-export class ClubDashboardOrderQuery extends ClubOrderSupervisionQuery implements DashboardOrderQuery {
+export class ClubDashboardOrderQuery extends ClubOrderIdentityQuery implements DashboardOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['all', 'pending_dispatch', 'claimable', 'fulfilled', 'received', 'action_required', 'attention', 'ready_to_close'] satisfies DashboardMetric[])
   metric?: DashboardMetric;

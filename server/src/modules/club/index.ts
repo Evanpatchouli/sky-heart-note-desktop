@@ -16,6 +16,7 @@ import { ClubCustomerService } from './club-customer.service';
 import { ClubDashboardController } from './club-dashboard.controller';
 import { ClubDashboardService } from './club-dashboard.service';
 import { ClubOrderSupervisionController } from './club-order-supervision.controller';
+import { ClubOrderSupervisionService } from './club-order-supervision.service';
 import { ClubDailyReportStore } from './club-daily-report.store';
 import { ClubDeliveryController } from './club-delivery.controller';
 import { DailyReport, DailyReportSchema } from './club-delivery.schema';
@@ -145,6 +146,7 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ClubAdminFinanceService,
     ClubAdminMembersService,
     ClubDashboardService,
+    ClubOrderSupervisionService,
     ClubServiceOrderService,
     ClubSettlementCorrectionService,
     ClubFinancialAdjustmentService,
