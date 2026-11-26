@@ -8,6 +8,7 @@ import { useLoginStore } from "@/auth/store";
 import useLogout from "@/hooks/useLogout";
 import UserAvatar from "@/components/UserAvatar";
 import AdminShell from "@/components/layouts/AdminShell";
+import { clubMenuGroup } from "@/router/config";
 import { AuthMenu } from "./components/auth-menu";
 
 export interface AdminClubContext {
@@ -50,7 +51,7 @@ function AuthorizedHome() {
     ...(club?.canDecideAdjustments || mayReadFinance ? [{ key: "/club/penalties", label: "罚款管理" }] : []),
   ];
   const clubItems: MenuProps["items"] = clubChildren.length ? [{
-    key: "/club", label: "俱乐部管理", icon: <AuditOutlined />, children: clubChildren,
+    ...clubMenuGroup, icon: <AuditOutlined />, children: clubChildren,
   }] : [];
   return <AdminShell menu={<AuthMenu additionalItems={clubItems} />} account={
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

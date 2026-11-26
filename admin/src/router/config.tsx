@@ -3,16 +3,30 @@ import { lazy, type ComponentType } from "react";
 import { PERMISSIONS, type RoleCode, type PermissionCode } from "@/constants/permissions";
 
 // 路由配置接口
-export interface RouteConfig {
-  path: string;
+interface RouteConfigBase {
   label: string;
   icon?: string;
-  component: ComponentType;
-  permission?: PermissionCode;      // 所需权限编码
-  roles?: RoleCode | RoleCode[];         // 允许的角色（可选）
   hideInMenu?: boolean;     // 是否在菜单中隐藏
-  children?: RouteConfig[];
 }
+
+export type RouteConfig = RouteConfigBase & (
+  | {
+    path: string;
+    component: ComponentType;
+    permission?: PermissionCode;
+    roles?: RoleCode | RoleCode[];
+    children?: RouteConfig[];
+  }
+  | {
+    path?: never;
+    component?: never;
+    permission?: never;
+    roles?: never;
+    children: RouteConfig[];
+  }
+);
+
+export const clubMenuGroup = { key: "/club", label: "俱乐部管理" } as const;
 
 // 权限路由映射表（与后端权限树对应）
 export const routeConfigs: RouteConfig[] = [
@@ -25,24 +39,29 @@ export const routeConfigs: RouteConfig[] = [
   },
 
   {
-    path: "/club/orders",
-    label: "订单监管",
-    component: lazy(() => import("@/views/club/orders")),
-  },
-  {
-    path: "/club/rules",
-    label: "抽成规则",
-    component: lazy(() => import("@/views/club/rules")),
-  },
-  {
-    path: "/club/settlements",
-    label: "结算核对",
-    component: lazy(() => import("@/views/club/settlements")),
-  },
-  {
-    path: "/club/penalties",
-    label: "罚款管理",
-    component: lazy(() => import("@/views/club/penalties")),
+    label: clubMenuGroup.label,
+    children: [
+      {
+        path: "/club/orders",
+        label: "订单监管",
+        component: lazy(() => import("@/views/club/orders")),
+      },
+      {
+        path: "/club/rules",
+        label: "抽成规则",
+        component: lazy(() => import("@/views/club/rules")),
+      },
+      {
+        path: "/club/settlements",
+        label: "结算核对",
+        component: lazy(() => import("@/views/club/settlements")),
+      },
+      {
+        path: "/club/penalties",
+        label: "罚款管理",
+        component: lazy(() => import("@/views/club/penalties")),
+      },
+    ],
   },
 
   // ========== 系统管理模块 ==========

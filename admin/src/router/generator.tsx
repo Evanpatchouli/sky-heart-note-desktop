@@ -6,8 +6,15 @@ import { type RouteConfig } from "./config";
 // 将配置转换为 React Router 路由对象
 export function generateRoutes(configs: RouteConfig[]): RouteObject[] {
   return configs.map((config) => {
-    const route: RouteObject = {
+    const handle = { breadcrumb: config.label };
+    if (!config.component) {
+      // 无路径分组只参与面包屑匹配，子页面沿用现有 Outlet 上下文。
+      return { handle, children: generateRoutes(config.children) };
+    }
+
+    return {
       path: config.path,
+      handle,
       element: config.permission ? (
         <AuthRoute permission={config.permission} role={config.roles}>
           <config.component />
@@ -15,14 +22,8 @@ export function generateRoutes(configs: RouteConfig[]): RouteObject[] {
       ) : (
         <config.component />
       ),
+      children: config.children ? generateRoutes(config.children) : undefined,
     };
-
-    // 递归处理子路由
-    if (config.children) {
-      route.children = generateRoutes(config.children);
-    }
-
-    return route;
   });
 }
 
@@ -55,12 +56,9 @@ export function filterAuthorizedRoutes(
       }
       return true;
     })
-    .map((config) => ({
-      ...config,
-      children: config.children
-        ? filterAuthorizedRoutes(config.children, hasPermission, hasRole)
-        : undefined,
-    }))
+    .map((config) => config.children
+      ? { ...config, children: filterAuthorizedRoutes(config.children, hasPermission, hasRole) }
+      : { ...config })
     .filter((config) => {
       // 如果父路由没有子路由了，且本身没有component，则过滤掉
       if (config.children && config.children.length === 0 && !config.component) {

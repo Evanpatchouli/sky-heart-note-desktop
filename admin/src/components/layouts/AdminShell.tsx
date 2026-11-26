@@ -1,10 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation } from "react-router";
+import { useLocation, useMatches } from "react-router";
 import { BarsOutlined } from "@ant-design/icons";
-import { Button, Drawer, Flex, Grid, Layout, theme, Typography } from "antd";
+import { Breadcrumb, Button, Drawer, Flex, Grid, Layout, theme, Typography } from "antd";
 import dayjs from "dayjs";
 import { APP_NAME } from "@/constants";
 import "./admin-shell.css";
+
+function AdminBreadcrumb() {
+  const crumbs = useMatches().flatMap(({ id, handle }) => (
+    handle && typeof handle === "object" && "breadcrumb" in handle && typeof handle.breadcrumb === "string"
+      ? [{ key: id, title: handle.breadcrumb }]
+      : []
+  ));
+
+  return crumbs.length ? <Breadcrumb aria-label="当前位置" className="admin-shell-breadcrumb"
+    items={crumbs.map((item, index) => ({
+      ...item,
+      "aria-current": index === crumbs.length - 1 ? "page" : undefined,
+    }))} /> : null;
+}
 
 function MobileNavigation({ menu }: { menu: ReactNode }) {
   const location = useLocation();
@@ -50,12 +64,12 @@ export default function AdminShell({ menu, account, children }: {
         <nav aria-label="管理端导航">{menu}</nav>
       </Layout.Sider> : null}
       <Layout style={{ display: "flex", flexDirection: "column" }}>
-        <Layout.Header style={{
-          display: "flex", justifyContent: "space-between", alignItems: "center",
-          padding: 20, background: colorBgContainer, flexShrink: 0,
-        }}>
-          {lg ? <span /> : <MobileNavigation menu={menu} />}
-          {account}
+        <Layout.Header className="admin-shell-header" style={{ background: colorBgContainer }}>
+          <AdminBreadcrumb />
+          <div className="admin-shell-header-actions">
+            {lg ? null : <MobileNavigation menu={menu} />}
+            {account}
+          </div>
         </Layout.Header>
         <Layout.Content id="view-container" style={{
           flex: 1, display: "flex", flexDirection: "column",
