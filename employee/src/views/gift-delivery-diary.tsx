@@ -5,6 +5,7 @@ import { formatCentsAsYuan, type GiftClaimOrder, type GiftDailyReport, type Gift
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { GiftPeriodFacts, giftHearts as actual, giftPeriodLabels as periodLabels } from "#/components/GiftPeriodFacts";
+import ReportFilters, { reportHistoryQuery, type ReportFilterValues } from "#/components/ReportFilters";
 import { employeeRequest } from "#/service/request";
 
 type EntryLine = { shareId: string; period?: GiftReportPeriod; giftTimes: number; receivedHearts?: number | null };
@@ -14,7 +15,7 @@ type Pending = Pick<Fields, "lines" | "reason"> & { requestId: string } & (
   | { kind: "daily" | "supplement"; shareId: string; accountId: string; businessDate: string }
   | { kind: "correction" | "closed_correction"; originalId: string; expectedVersion: number }
 );
-type History = { items: GiftDailyReport[]; total: number; giftProgress: GiftDeliveryProgress;
+type History = { items: GiftDailyReport[]; page: number; total: number; giftProgress: GiftDeliveryProgress;
   canRequestClosedCorrection?: boolean; settlementCorrections?: Extract<SettlementCorrection, { kind: "daily_report" }>[] };
 
 const kindLabels = { daily: "日报", supplement: "补报", correction: "更正" };
@@ -96,10 +97,11 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   personal?: boolean;
 }) {
   const { id: userId, token } = useAuthSession();
-  const [history, setHistory] = useState<History>();
+  const [historyResult, setHistoryResult] = useState<{ path: string; history: History }>();
   const [draft, setDraft] = useState<Draft>();
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [filters, setFilters] = useState<ReportFilterValues>({});
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -108,26 +110,38 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   const [saving, setSaving] = useState(false);
   const inFlight = useRef<AbortController>(undefined);
   const historyRoute = `${orderRoute}/daily-reports`;
+  const historyPath = `${historyRoute}?${reportHistoryQuery(pageNumber, pageSize, filters)}`;
+  const history = historyResult?.path === historyPath && !loadError ? historyResult.history : undefined;
+  const waiting = loading || (!history && !loadError);
   const storageKey = `sky-club.gift-daily-report.v1:${userId}:${orderRoute}`;
   const [pending, setPending] = useState(() => readPending(storageKey));
   const shares = order.segments.flatMap(segment => segment.shares.map(share => ({ ...share, segmentIndex: segment.segmentIndex })));
   const accounts = [...new Map(shares.flatMap(share => (share.executionGameAccounts ?? []).map(account => [account.id, account] as const))).values()];
-  const canReport = !!history?.giftProgress && !loading && !loadError;
+  const canReport = !!history?.giftProgress && !loading;
+
+  function reload() {
+    setRevision(value => value + 1);
+  }
+
+  function applyFilters(values: ReportFilterValues) {
+    setPageNumber(1);
+    setFilters(values);
+    reload();
+  }
 
   useEffect(() => {
     const controller = new AbortController();
-    const path = `${historyRoute}?${new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) })}`;
     setLoading(true);
     setLoadError("");
-    employeeRequest<History>(path, "GET", undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) setHistory(result);
+    employeeRequest<History>(historyPath, "GET", undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setHistoryResult({ path: historyPath, history: result });
     }).catch(error => {
       if (!controller.signal.aborted) setLoadError(errorMessage(error));
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [pageNumber, pageSize, historyRoute, revision]);
+  }, [historyPath, revision]);
 
   useEffect(() => () => inFlight.current?.abort(), []);
 
@@ -211,7 +225,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
     <Flex vertical gap="middle">
       <Typography.Text>接收游戏号 {order.recipientGameAccount}</Typography.Text>
       {history?.giftProgress && <ProgressSummary progress={history.giftProgress} personal={personal} />}
-      {loadError ? <Alert type="error" showIcon title={loadError} action={<Button onClick={() => setRevision(value => value + 1)}>重试读取</Button>} /> : null}
+      {loadError ? <Alert type="error" showIcon title={loadError} action={<Button onClick={reload}>重试读取</Button>} /> : null}
       {saveError ? <Alert type="error" showIcon title={saveError} /> : null}
       {feedback ? <Alert type="success" showIcon role="status" title={feedback} /> : null}
       {pending ? <Alert type="warning" showIcon title="本次提交待确认" action={<Button loading={saving} onClick={() => void submit(pending)}>重试本次提交</Button>} /> : null}
@@ -222,7 +236,8 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       {history?.giftProgress.canCorrectReports === false && <Alert type="info" showIcon
         title={history.canRequestClosedCorrection ? "订单已结单，可从本人日报发起更正申请" : "订单已结单，日报可供查阅"} />}
       {draft && <ReportForm draft={draft} accounts={accounts} shares={shares} saving={saving} onSave={save} onCancel={() => setDraft(undefined)} />}
-      {loading ? <Spin aria-label="加载日报" /> : history?.items.length ? history.items.map(report =>
+      <ReportFilters label="筛选按次日报" values={filters} onSearch={applyFilters} onRefresh={reload} refreshing={waiting} />
+      {waiting ? <Spin aria-label="加载日报" /> : history?.items.length ? history.items.map(report =>
         <Card key={report.id} size="small" title={`${report.businessDate} · ${kindLabels[report.kind]} · 版本 ${report.version}`}
           extra={report.version === report.latestVersion ? <Tag color="green">当前有效</Tag> : <Tag>历史版本</Tag>}>
           <Flex vertical gap="small">
@@ -247,7 +262,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
           </Flex>
         </Card>,
       ) : !loadError && <Empty description="暂无日报" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-      {history ? <ListPagination page={pageNumber} pageSize={pageSize} total={history.total} disabled={loading} label="按次日报分页"
+      {history ? <ListPagination page={history.page} pageSize={pageSize} total={history.total} disabled={loading} label="按次日报分页"
         onChange={(page, size) => { setPageNumber(page); setPageSize(size); }} /> : null}
     </Flex>
   </Modal>;

@@ -1,10 +1,33 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Flex, Input, Select, Table, Typography } from "antd";
+import { Alert, Button, Flex, Form, Input, Select, Table, Typography } from "antd";
 import { serviceBusinessLabels, USER_ID_PATTERN, type ClubLedgerAccount, type ClubLedgerEntry, type ClubLedgerPage, type ServiceBusinessType } from "@sky-club/common";
 import { ListPagination } from "@sky-club/common/pagination";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { getClubLedger } from "@/api/club-finance.api";
 import { orderMoney, postingLabel } from "./dashboard-shared";
 import { useListSearchParams, usePageCorrection } from "./list-search-params";
+
+type LedgerFilters = { account?: ClubLedgerAccount; memberId?: string };
+const ledgerDefaults: LedgerFilters = { account: "all", memberId: "" };
+const accountOptions: { value: ClubLedgerAccount; label: string }[] = [
+  { value: "all", label: "全部账户" }, { value: "club", label: "团费账户" }, { value: "member", label: "个人账户" },
+];
+
+function LedgerAccountFilter({ value, onChange, ...props }: {
+  id?: string; value?: ClubLedgerAccount; onChange?: (account: ClubLedgerAccount) => void;
+}) {
+  const form = Form.useFormInstance<LedgerFilters>();
+  return <Select<ClubLedgerAccount> {...props} value={value} options={accountOptions} onChange={account => {
+    onChange?.(account);
+    form.setFieldValue("memberId", "");
+  }} />;
+}
+
+const ledgerFields: ListFilterField<LedgerFilters>[] = [
+  { name: "account", label: "流水账户", width: 132, control: <LedgerAccountFilter /> },
+  { name: "memberId", label: "团员 ID", width: 140, control: <Input allowClear placeholder="团员四位 ID" maxLength={4} />,
+    rules: [{ transform: (value?: string) => value?.trim().toUpperCase(), pattern: USER_ID_PATTERN, message: "请输入有效的团员四位 ID" }] },
+];
 
 export default function ClubBalanceCard({ revision, onOpen }: {
   revision: number;
@@ -20,6 +43,7 @@ export default function ClubBalanceCard({ revision, onOpen }: {
   const key = JSON.stringify([account, memberId, page, pageSize, attempt, revision]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
+  const refresh = () => setAttempt(value => value + 1);
 
   useEffect(() => {
     let active = true;
@@ -29,21 +53,19 @@ export default function ClubBalanceCard({ revision, onOpen }: {
   }, [key, account, memberId, page, pageSize]);
   usePageCorrection(page, pageSize, data?.total, changePage);
 
+  function apply(values: LedgerFilters) {
+    const id = values.memberId?.trim().toUpperCase() || undefined;
+    update({ ledgerAccount: id ? "member" : values.account === "all" ? undefined : values.account,
+      ledgerMember: id, ledgerPage: undefined });
+  }
+
   return <Flex vertical gap="middle" aria-label="全部入账流水">
-    <Flex wrap gap="small">
-      <Select<ClubLedgerAccount> aria-label="流水账户" value={account} style={{ width: 126 }}
-        options={[{ value: "all", label: "全部账户" }, { value: "club", label: "团费账户" }, { value: "member", label: "个人账户" }]}
-        onChange={value => update({ ledgerAccount: value === "all" ? undefined : value, ledgerMember: undefined, ledgerPage: undefined })} />
-      <LedgerMemberFilter key={memberId} memberId={memberId} onSearch={id => update({
-        ledgerAccount: id ? "member" : account === "all" ? undefined : account,
-        ledgerMember: id, ledgerPage: undefined,
-      })} />
-      <Button onClick={() => setAttempt(value => value + 1)}>刷新流水</Button>
-    </Flex>
+    <ListFilterBar<LedgerFilters> label="入账流水筛选" values={{ account, memberId: memberId ?? "" }} defaults={ledgerDefaults}
+      fields={ledgerFields} onSearch={apply} onClear={() => apply(ledgerDefaults)} onRefresh={refresh} refreshing={!current} />
     {data?.balanceCents != null ? <Typography.Text strong>
       {memberId ? `个人已入账余额 · ${memberId}` : "团费已入账净额"} {orderMoney(data.balanceCents)}
     </Typography.Text> : null}
-    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} /> :
+    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={refresh}>重试</Button>} /> :
       <Table<ClubLedgerEntry> rowKey={entry => `${entry.eventId}:${entry.memberUserId ?? "club"}`} dataSource={data?.items ?? []}
         loading={!current} size="small" pagination={false} locale={{ emptyText: memberId ? "该 ID 暂无入账流水" : "暂无入账流水" }} columns={[
           { title: "账户、科目及依据", render: (_, entry) => {
@@ -68,19 +90,4 @@ export default function ClubBalanceCard({ revision, onOpen }: {
         ]} />}
     {data ? <ListPagination page={page} pageSize={pageSize} total={data.total ?? 0} onChange={changePage} label="入账流水分页" /> : null}
   </Flex>;
-}
-
-function LedgerMemberFilter({ memberId, onSearch }: { memberId?: string; onSearch: (id?: string) => void }) {
-  const [text, setText] = useState(memberId ?? "");
-  return <form onSubmit={event => {
-    event.preventDefault();
-    if (USER_ID_PATTERN.test(text)) onSearch(text);
-  }}>
-    <Flex gap="small" wrap>
-      <Input aria-label="团员四位 ID" placeholder="团员四位 ID" maxLength={4} allowClear value={text} style={{ width: 146 }}
-        onChange={event => setText(event.target.value.trim().toUpperCase())}
-        onClear={() => onSearch()} />
-      <Button htmlType="submit" disabled={!USER_ID_PATTERN.test(text)}>查询个人流水</Button>
-    </Flex>
-  </form>;
 }

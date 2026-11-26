@@ -11,7 +11,9 @@ function DailySchedule({ days }: { days: GiftDayAllocation[] }) {
   return days.map(day => <div key={day.startDate}>{dateRange(day)} · 每日 {day.dailyGiftTimes} 次</div>);
 }
 
-export default function OrderFacts({ row }: { row: DashboardOrderDetail }) {
+export default function OrderFacts({ row, onRefresh, refreshing }: {
+  row: DashboardOrderDetail; onRefresh: () => void; refreshing: boolean;
+}) {
   const { sm } = Grid.useBreakpoint();
   const columns = sm ? 2 : 1;
   const unit = row.priceUnit === "gift_times" ? "次" : "颗";
@@ -52,6 +54,7 @@ export default function OrderFacts({ row }: { row: DashboardOrderDetail }) {
         {row.claimableGiftTimes ? ` · 可承接 ${row.claimableGiftTimes} 次` : ""}
         {` · 到账 ${received(row.knownReceivedHearts, row.unknownReceivedLines, row.knownReceivedLines)}`}</Typography.Paragraph>
       <FilterableTable rowKey="userId" size="small" dataSource={row.members}
+        onRefresh={onRefresh} refreshing={refreshing}
         listLabel="承接与交付明细" filterLabel="搜索送心员昵称或 ID" searchText={member => [member.nickname, member.userId].join(" ")}
         locale={{ emptyText: "暂无承接记录" }} columns={[
           { title: "送心员", key: "member", render: (_, member) => orderPerson(member.nickname, member.userId, "未登记") },

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Select } from "antd";
 import { getAppToken, RequestError, type WebApp } from "../web-auth/api";
 import NotificationPush from "./notification-push";
 import { notificationRequest } from "./notification-request";
 import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "../pagination";
+import { ListFilterBar } from "../list-filters";
 import "./notifications.css";
 
 export { notificationRequest };
@@ -20,6 +22,12 @@ export interface InboxNotice {
 }
 
 type NoticePage = { items: InboxNotice[]; hasUnread: boolean; total: number };
+type NoticeFilters = { kind: InboxNotice["type"] | "" };
+const kindOptions = [
+  { value: "", label: "全部通知类型" },
+  { value: "important", label: "重要通知" },
+  { value: "normal", label: "普通通知" },
+];
 const objectId = /^[0-9a-f]{24}$/i;
 export const notificationReadEvent = "sky-club:notification-read";
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
@@ -36,8 +44,9 @@ export function NotificationBell({ app, token, icon, className }: {
   const [page, setPage] = useState<NoticePage>();
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useState<NoticeFilters["kind"]>("");
   const [refresh, setRefresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [unread, setUnread] = useState(false);
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
@@ -72,6 +81,8 @@ export function NotificationBell({ app, token, icon, className }: {
           }
         }).catch(err => {
           if (open && !controller.signal.aborted && getAppToken(app) === token) setError(message(err, "通知加载失败"));
+        }).finally(() => {
+          if (open && !controller.signal.aborted && getAppToken(app) === token) setRefreshing(false);
         });
     };
     load();
@@ -106,8 +117,18 @@ export function NotificationBell({ app, token, icon, className }: {
     setPageNumber(next);
     setPageSize(size);
     setPage(undefined);
+    reload();
+  }
+
+  function reload() {
+    setRefreshing(true);
     setError("");
     setRefresh(value => value + 1);
+  }
+
+  function changeKind(next: NoticeFilters["kind"]) {
+    setKind(next);
+    changePage(1, pageSize);
   }
 
   async function markRead(notice: InboxNotice) {
@@ -176,12 +197,9 @@ export function NotificationBell({ app, token, icon, className }: {
       {detailError ? <p role="alert">{detailError}</p> : null}
       {markError ? <p role="alert">{markError}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
-      <div className="sky-notice-actions">
-        <select aria-label="通知类型" value={kind} onChange={event => { setKind(event.target.value); changePage(1, pageSize); }}>
-          <option value="">全部通知类型</option><option value="important">重要通知</option><option value="normal">普通通知</option>
-        </select>
-        <button type="button" onClick={() => changePage(pageNumber, pageSize)}>{error ? "重试" : "刷新"}</button>
-      </div>
+      <ListFilterBar<NoticeFilters> label="通知筛选" values={{ kind }} defaults={{ kind: "" }}
+        fields={[{ name: "kind", label: "通知类型", width: 148, control: <Select options={kindOptions} /> }]}
+        onSearch={({ kind }) => changeKind(kind)} onClear={() => changeKind("")} onRefresh={reload} refreshing={refreshing} />
       {page ? page.items.length ? <ul className="sky-notice-list">
         {page.items.filter(notice => notice.id !== selected?.id).map(notice => <li key={notice.id}>{noticeRow(notice)}</li>)}
       </ul> : <p>暂无通知。</p> : !error ? <p role="status">正在加载通知…</p> : null}

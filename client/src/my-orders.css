@@ -39,7 +39,7 @@ body { background: #f4f6f5; }
 .client-orders a:focus-visible, .client-orders button:focus-visible,
 .client-orders input:focus-visible, .client-orders select:focus-visible { outline: 2px solid #196850; outline-offset: 2px; }
 
-.client-orders button, .client-orders__action {
+.client-orders button:not(:where(.sky-list-filter *, .sky-list-filter-popup *)), .client-orders__action {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -93,7 +93,7 @@ summary.client-orders__summary span { margin-inline-start: 18px; }
 .client-orders__field + .client-orders__field { margin-top: 16px; }
 .client-orders__field label { font-weight: 600; }
 
-.client-orders :is(input, select) {
+.client-orders :is(input, select):not(:where(.sky-list-filter *, .sky-list-filter-popup *)) {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;

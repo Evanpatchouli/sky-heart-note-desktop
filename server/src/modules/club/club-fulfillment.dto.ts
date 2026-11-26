@@ -17,7 +17,8 @@ import {
   type DeliveryPeriodShift,
   type PricingPeriod,
 } from '@sky-club/common';
-import { ClubCursorPageQuery, ClubOrderQuery } from './club-order.dto';
+import { DailyReportHistoryQuery } from './club-delivery.dto';
+import { ClubOrderQuery } from './club-order.dto';
 
 export class AgreementDeadlineDto {
   @Matches(BUSINESS_DATE_PATTERN)
@@ -64,7 +65,7 @@ export class FulfillmentExceptionsQuery extends ClubOrderQuery {
   through: string;
 }
 
-export class FulfillmentReportsQuery extends ClubCursorPageQuery {
+export class FulfillmentReportsQuery extends DailyReportHistoryQuery {
   @ValidateIf((_, value) => value !== undefined)
   @Matches(BUSINESS_DATE_PATTERN)
   @IsISO8601({ strict: true })

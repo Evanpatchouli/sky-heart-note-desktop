@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import Header from "#/components/Header";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
 import { employeeRequest } from "#/service/request";
@@ -44,6 +45,9 @@ type NoticeTarget = LocatedNotice | { status: "gift_located"; clubId: string; or
   { status: Exclude<keyof typeof noticeMessages, "gift_located">; clubId?: string };
 const boardFilters = { all: "全部", public: "公开可抢", directed: "指定给我" } as const;
 type BoardFilter = keyof typeof boardFilters;
+type ClaimFilters = { kind: BoardFilter };
+const defaultClaimFilters: ClaimFilters = { kind: "all" };
+const claimFilterOptions = Object.entries(boardFilters).map(([value, label]) => ({ value, label }));
 
 function readQueue(userId: string) {
   try { return new URLSearchParams(sessionStorage.getItem(queueKey(userId)) ?? ""); }
@@ -215,6 +219,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [detailReady, setDetailReady] = useState<string>();
+  const [loading, setLoading] = useState(true);
   const openedFrom = useRef<string>(undefined);
   const back = useRef<HTMLButtonElement>(null);
   const resultKey = `${filter}:${after ?? ""}:${pageNumber}:${pageSize}`;
@@ -237,6 +242,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    setLoading(true);
     const query = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
     if (after) query.set("after", after);
     if (filter !== "all") query.set("claimKind", filter);
@@ -247,6 +253,8 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
         if (controller.signal.aborted) return;
         if (err instanceof RequestError && [403, 404].includes(err.status)) setResult(undefined);
         setError(message(err));
+      }).finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [route, after, filter, pageNumber, pageSize, resultKey, attempt]);
@@ -255,6 +263,15 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
     openedFrom.current = id;
     setDetailReady(undefined);
     onSelect(id);
+  }
+
+  function refresh() {
+    setAttempt(value => value + 1);
+  }
+
+  function applyFilters({ kind }: ClaimFilters) {
+    onFilter(kind);
+    refresh();
   }
 
   useLayoutEffect(() => {
@@ -269,15 +286,10 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
   return <main className="club-claim-page" {...scroll}>
     {heading}
     <div className="club-claim-layout" data-order-open={!!selectedId}>
-    <Card className="club-claim-queue" size="small" title="已发布派单"
-      extra={<Button onClick={() => setAttempt(value => value + 1)}>刷新</Button>}>
-      <div className="club-claim-filters" role="group" aria-label="筛选已发布派单">
-        {Object.entries(boardFilters).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value}
-          onClick={() => {
-            if (value === filter) return;
-            onFilter(value as BoardFilter);
-          }}>{label}</button>)}
-      </div>
+    <Card className="club-claim-queue" size="small" title="已发布派单">
+      <ListFilterBar<ClaimFilters> label="筛选已发布派单" values={{ kind: filter }} defaults={defaultClaimFilters} fields={[
+        { name: "kind", label: "派单范围", width: 144, control: <Select options={claimFilterOptions} /> },
+      ]} onSearch={applyFilters} onClear={() => applyFilters(defaultClaimFilters)} onRefresh={refresh} refreshing={loading} />
       {pending.size ? <section aria-label="待确认的领取">
         <Typography.Title level={5}>待确认的领取</Typography.Title>
         <ul className="club-claim-list">
@@ -316,7 +328,7 @@ function ClubBoard({ userId, selectedId, noticeId, initialOrder, pickDefault, he
         storagePrefix={prefix} orderId={orderId} pending={pending.get(orderId)}
         onReady={() => setDetailReady(orderId)}
         onPendingChange={() => setPending(readPendingClaims(prefix))}
-        onRefresh={() => setAttempt(value => value + 1)} />
+        onRefresh={refresh} />
     </div> : null}
     </div>
   </main>;

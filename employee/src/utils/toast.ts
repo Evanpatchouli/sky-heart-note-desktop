@@ -1,4 +1,5 @@
 import hotoast, { Toast, ToastOptions, ValueOrFunction } from "react-hot-toast";
+import type { JSX } from "react";
 
 type Renderable = JSX.Element | string | null;
 type Message = ValueOrFunction<Renderable, Toast>;

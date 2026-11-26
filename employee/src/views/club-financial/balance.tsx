@@ -1,13 +1,27 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Spin, Typography } from "antd";
+import { Card, Flex, Input, Select, Typography } from "antd";
 import { clubPenaltyPostingLabel, clubSettlementPostingLabel, serviceBusinessLabels, servicePostingLabel, type ClubBalanceEntry, type PersonalClubBalance } from "@sky-club/common";
+import type { ListFilterField } from "@sky-club/common/list-filters";
 import { Link } from "react-router";
 import { useAuthSession } from "@sky-club/common/web-auth";
+import FilteredRecordList from "#/components/FilteredRecordList";
 import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
 import { money, showDate } from "./adjustment-summary";
 import { Withdrawals } from "./withdrawals";
+
+const balancePostingLabels = {
+  ...clubSettlementPostingLabel, ...servicePostingLabel, withdrawal_payment: "提现实付", member_penalty: "已生效罚款",
+  customer_compensation: "额外补偿实退", compensation_cash_correction: "补偿实退更正",
+} satisfies Record<ClubBalanceEntry["kind"], string>;
+
+type BalanceFilters = { orderId?: string; kind?: ClubBalanceEntry["kind"] };
+const balanceFilterFields: ListFilterField<BalanceFilters>[] = [
+  { name: "orderId", label: "订单号", width: 190, control: <Input allowClear placeholder="输入订单号" maxLength={24} /> },
+  { name: "kind", label: "入账科目", width: 150, control: <Select allowClear placeholder="全部科目"
+    options={Object.entries(balancePostingLabels).map(([value, label]) => ({ value, label }))} /> },
+];
 
 function OrderLink({ entry }: { entry: ClubBalanceEntry }) {
   if (!entry.orderId) return null;
@@ -37,6 +51,7 @@ function BalanceEntries() {
   const [data, setData] = useState<PersonalClubBalance>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const refresh = () => setAttempt(value => value + 1);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
@@ -46,14 +61,18 @@ function BalanceEntries() {
     return () => controller.abort();
   }, [attempt]);
 
-  return <Flex vertical gap="middle"><Withdrawals onSaved={() => setAttempt(value => value + 1)} /><Card size="small" title="已入账余额" extra={<Button onClick={() => setAttempt(value => value + 1)}>刷新余额</Button>}>
-    {error ? <Alert type="error" showIcon title={error} /> : !data ? <Spin aria-label="加载余额" /> :
-      <Flex vertical gap="middle">
-        <Typography.Title level={3} style={{ margin: 0 }}>{money(data.balanceCents)}</Typography.Title>
-        {data.entries.length ? data.entries.map(entry => <Card size="small" key={entry.eventId}>
+  return <Flex vertical gap="middle"><Withdrawals onSaved={refresh} /><Card size="small" title="已入账余额">
+    <Flex vertical gap="middle">
+      {!error && data ? <Typography.Title level={3} style={{ margin: 0 }}>{money(data.balanceCents)}</Typography.Title> : null}
+      <FilteredRecordList<ClubBalanceEntry, BalanceFilters> label="个人入账流水" fields={balanceFilterFields} defaults={{}}
+        items={data?.entries} error={error} empty="暂无入账流水" refresh={refresh}
+        matches={(entry, { orderId, kind }) => {
+          const id = orderId?.trim().toLowerCase();
+          return (!id || !!entry.orderId?.toLowerCase().includes(id)) && (!kind || kind === entry.kind);
+        }}
+        renderItem={entry => <Card size="small" key={entry.eventId}>
           <Flex vertical>
-            <Typography.Text strong>{entry.kind === "withdrawal_payment" ? "提现实付" : "businessType" in entry ? servicePostingLabel[entry.kind] : entry.kind === "member_penalty" ? "已生效罚款" : entry.kind === "customer_compensation" ? "额外补偿实退" :
-              entry.kind === "compensation_cash_correction" ? "补偿实退更正" : clubSettlementPostingLabel[entry.kind]}
+            <Typography.Text strong>{balancePostingLabels[entry.kind]}
               {"correctionRequestId" in entry && entry.kind !== "compensation_cash_correction" ? "（日报更正）" : ""} · {money(entry.amountCents)}</Typography.Text>
             <Typography.Text>{entry.reason}</Typography.Text>
             {"withdrawalId" in entry ? <Typography.Text type="secondary" copyable>提现申请 {entry.withdrawalId}</Typography.Text> : null}
@@ -61,8 +80,8 @@ function BalanceEntries() {
             <OrderLink entry={entry} />
             <Typography.Text type="secondary">{showDate(entry.occurredAt)}</Typography.Text>
           </Flex>
-        </Card>) : <Empty description="暂无入账流水" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-      </Flex>}
+        </Card>} />
+    </Flex>
   </Card>
     {!error && data?.pendingPenalties.length ? <Card size="small" title="未入账的罚款">
       <Flex gap="small" vertical>{data.pendingPenalties.map(penalty => <div key={penalty.id}>

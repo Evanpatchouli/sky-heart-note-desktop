@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Empty, Flex, Form, Input, Modal, Select, Spin, Table, Tag, Typography } from "antd";
 import { clubAdjustmentStatusLabel, clubPenaltyPostingLabel, formatCentsAsYuan, parseYuanAsCents, type ClubAdjustmentRecord, type ClubPenaltyList } from "@sky-club/common";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { ListPagination } from "@sky-club/common/pagination";
 import { useOutletContext } from "react-router";
 import { getClubPenalties, publishClubPenalty } from "@/api/club-finance.api";
@@ -8,6 +9,12 @@ import type { AdminClubContext } from "../home";
 import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 type PenaltyFields = { memberUserId: string; orderId?: string; amount: string; reason: string };
+type PenaltyFilters = { status?: ClubAdjustmentRecord["status"] };
+
+const penaltyFilterFields: ListFilterField<PenaltyFilters>[] = [
+  { name: "status", label: "罚款状态", width: 140, control: <Select allowClear placeholder="全部状态"
+    options={Object.entries(clubAdjustmentStatusLabel).map(([value, label]) => ({ value, label }))} /> },
+];
 
 const showDate = (date?: string) => date ? new Date(date).toLocaleString("zh-CN") : "—";
 const errorText = (error: unknown) => error instanceof Error ? error.message : "请求失败，请重试";
@@ -35,6 +42,7 @@ function PenaltyList() {
   const key = JSON.stringify([status, page, pageSize, attempt]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
+  const publishData = result?.data?.canPublish ? result.data : undefined;
 
   useEffect(() => {
     let active = true;
@@ -51,18 +59,13 @@ function PenaltyList() {
   }
 
   return <>
-    <Flex gap="small" wrap="wrap" justify="space-between">
-      <Select<ClubAdjustmentRecord["status"] | "all"> aria-label="罚款状态" value={status ?? "all"} style={{ minWidth: 140 }}
-        options={[{ value: "all", label: "全部状态" }, ...Object.entries(clubAdjustmentStatusLabel).map(([value, label]) => ({ value, label }))]}
-        onChange={value => update({ status: value === "all" ? undefined : value, page: undefined })} />
-      <Flex gap="small" wrap="wrap">
-        <Button onClick={refresh}>刷新列表</Button>
-        {data?.canPublish ? <Button type="primary" onClick={() => {
-          setSuccess("");
-          setRequestId(crypto.randomUUID());
-        }}>发布罚款</Button> : null}
-      </Flex>
-    </Flex>
+    {publishData ? <Flex justify="end"><Button type="primary" onClick={() => {
+      setSuccess("");
+      setRequestId(crypto.randomUUID());
+    }}>发布罚款</Button></Flex> : null}
+    <ListFilterBar<PenaltyFilters> label="罚款筛选" values={{ status }} fields={penaltyFilterFields}
+      onSearch={values => update({ status: values.status, page: undefined })}
+      onClear={() => update({ status: undefined, page: undefined })} onRefresh={refresh} refreshing={!current} />
     {success ? <Alert type="success" showIcon title={success} /> : null}
     {current?.error ? <Alert type="error" showIcon title={current.error} /> : <>
       <Table<ClubAdjustmentRecord> rowKey="id" size="small" dataSource={data?.records} loading={!data} pagination={false}
@@ -83,7 +86,7 @@ function PenaltyList() {
         ]} />
       {data ? <ListPagination page={page} pageSize={pageSize} total={data.total ?? 0} onChange={changePage} label="罚款分页" /> : null}
     </>}
-    {data?.canPublish && requestId ? <PublishPenalty key={requestId} requestId={requestId} list={data}
+    {publishData && requestId ? <PublishPenalty key={requestId} requestId={requestId} list={publishData}
       close={() => setRequestId(undefined)} onSaved={() => { setRequestId(undefined); setSuccess("罚款已生效"); refresh(); }} /> : null}
   </>;
 }

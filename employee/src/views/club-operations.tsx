@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, Spin, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Empty, Flex, Form, Input, InputNumber, Select, Spin, Typography } from "antd";
 import { formatCentsAsYuan, parseYuanAsCents, type CommissionRule } from "@sky-club/common";
+import type { ListFilterField } from "@sky-club/common/list-filters";
 import { RequestError } from "@sky-club/common/web-auth";
+import FilteredRecordList from "#/components/FilteredRecordList";
 import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 
@@ -22,6 +24,25 @@ type GrantMember = Pick<Member, "userId" | "nickname"> & {
   grantablePermissions: Permission[];
 };
 type Authorizations = { permissions: Permission[]; members: GrantMember[] };
+type MemberFilters = { q?: string; active?: "active" | "inactive" };
+type GrantFilters = { q?: string; position?: Position };
+const memberSearch = { name: "q", label: "团员昵称或 ID", width: 195, control: <Input allowClear placeholder="输入团员昵称或 ID" maxLength={120} /> } as const;
+const memberFilterFields: ListFilterField<MemberFilters>[] = [
+  memberSearch,
+  { name: "active", label: "成员状态", width: 130, control: <Select allowClear placeholder="全部状态"
+    options={[{ value: "active", label: "有效" }, { value: "inactive", label: "已停用" }]} /> },
+];
+const grantFilterFields: ListFilterField<GrantFilters>[] = [
+  memberSearch,
+  { name: "position", label: "成员身份", width: 130, control: <Select allowClear placeholder="全部身份"
+    options={Object.entries(positions).map(([value, label]) => ({ value, label }))} /> },
+];
+
+function matchesMember(member: Pick<Member, "userId" | "nickname">, query?: string) {
+  const q = query?.trim().toLowerCase();
+  return !q || member.userId.toLowerCase().includes(q) || !!member.nickname?.toLowerCase().includes(q);
+}
+
 export type EmployeeClub = {
   name: string;
   orderUrl: string;
@@ -141,9 +162,10 @@ function ClubMembers({ onMembershipChange, positionVersion }: { onMembershipChan
 
   return <Card title="成员管理">
     <Flex vertical gap="small">
-      {members.error ? <ReadError error={members.error} reload={members.reload} />
-        : !members.data ? <Spin aria-label="加载团员" />
-        : members.data.map(member => <Flex key={member.userId} gap="small" wrap align="center">
+      <FilteredRecordList<Member, MemberFilters> label="成员名单" fields={memberFilterFields} defaults={{}} items={members.data}
+        error={members.error} refresh={members.reload} empty="暂无团员"
+        matches={(member, { q, active }) => matchesMember(member, q) && (!active || member.active === (active === "active"))}
+        renderItem={member => <Flex key={member.userId} gap="small" wrap align="center">
           <Typography.Text>{member.nickname || "团员"}（{member.userId}）</Typography.Text>
           {member.active ? <>
             <Checkbox checked={member.dispatcher} disabled={saving} onChange={event =>
@@ -153,7 +175,7 @@ function ClubMembers({ onMembershipChange, positionVersion }: { onMembershipChan
             {member.position !== "leader" && member.position !== "deputy" ? <Button
               disabled={saving} onClick={() => void setActive(member.userId, false)}>停用成员</Button> : null}
           </> : <Button disabled={saving} onClick={() => void setActive(member.userId, true)}>恢复成员</Button>}
-        </Flex>)}
+        </Flex>} />
       <Form form={form} layout="vertical" onFinish={async ({ userId }: { userId: string }) => {
         if (await setActive(userId.trim().toUpperCase(), true)) form.resetFields();
       }}>
@@ -230,10 +252,10 @@ function ClubAuthorizations({ membershipVersion, onDeputyChange }: { membershipV
   }
 
   return <Card title="运营授权">
-    {entries.error ? <ReadError error={entries.error} reload={entries.reload} />
-      : !entries.data ? <Spin aria-label="加载授权" />
-      : <Flex vertical gap="middle">
-        {entries.data.members.map(member => <fieldset key={member.userId} style={{ minWidth: 0 }}>
+    <FilteredRecordList<GrantMember, GrantFilters> label="授权名单" fields={grantFilterFields} defaults={{}} items={entries.data?.members}
+      error={entries.error} refresh={entries.reload} empty="暂无授权成员"
+      matches={(member, { q, position }) => matchesMember(member, q) && (!position || position === member.position)}
+      renderItem={member => <fieldset key={member.userId} style={{ minWidth: 0 }}>
           <legend>{member.nickname || "团员"}（{member.userId}） · {positions[member.position]}</legend>
           <Flex wrap gap="small">
             {member.position !== "leader" ? <Checkbox checked={member.position === "deputy"} disabled={saving}
@@ -245,8 +267,7 @@ function ClubAuthorizations({ membershipVersion, onDeputyChange }: { membershipV
               {permissions[permission]}
             </Checkbox>)}
           </Flex>
-        </fieldset>)}
-      </Flex>}
+      </fieldset>} />
     {error ? <Alert type="error" showIcon title={error} /> : null}
   </Card>;
 }

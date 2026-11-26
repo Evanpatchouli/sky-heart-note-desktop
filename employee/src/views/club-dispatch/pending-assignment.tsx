@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Alert, Button, Card, Empty, Flex, Spin } from "antd";
+import { Alert, Button, Card, Empty, Flex, Input, Spin } from "antd";
 import { deliveryPeriodPreferenceLabel, USER_ID_PATTERN, type DeliveryPeriodPreference } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import { employeeRequest } from "#/service/request";
 
 type Candidate = { userId: string; nickname: string | null; dispatcher: boolean };
@@ -15,6 +16,7 @@ type PendingOrder = {
   doubleGiftTimes?: number;
 };
 type Page = { items: PendingOrder[]; page: number; total: number };
+type PendingFilters = { recipientGameAccount?: string };
 type Action = { requestId: string; dispatcherUserId: string };
 type Actions = Record<string, Action>;
 
@@ -46,7 +48,9 @@ export default function PendingAssignment({ onAssigned }: {
   const [board, setBoard] = useState<{ page: Page; candidates: Candidate[] }>();
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [recipientGameAccount, setRecipientGameAccount] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [actions, setActions] = useState(() => savedActions(storageKey));
@@ -63,23 +67,33 @@ export default function PendingAssignment({ onAssigned }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
+    setLoading(true);
+    const search = new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) });
+    if (recipientGameAccount) search.set("recipientGameAccount", recipientGameAccount);
     Promise.all([
-      employeeRequest<Page>(`${route}/orders/pending-assignment?${query}`, "GET", undefined, controller.signal),
+      employeeRequest<Page>(`${route}/orders/pending-assignment?${search}`, "GET", undefined, controller.signal),
       employeeRequest<Candidate[]>(`${route}/assignment-candidates`, "GET", undefined, controller.signal),
     ]).then(([page, candidates]) => {
       if (!controller.signal.aborted) setBoard({ page, candidates });
     }).catch(err => {
       if (!controller.signal.aborted) setError(err instanceof RequestError ? err.message : "读取待分配订单失败");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [route, pageNumber, pageSize, attempt]);
+  }, [route, pageNumber, pageSize, recipientGameAccount, attempt]);
 
   function goTo(page: number, size: number) {
     setError("");
     setBoard(undefined);
     setPageNumber(page);
     setPageSize(size);
+  }
+
+  function applyFilters(values: PendingFilters) {
+    setRecipientGameAccount(values.recipientGameAccount?.trim() ?? "");
+    goTo(1, pageSize);
+    refresh();
   }
 
   function recordAction(orderId: string, action: Action | null) {
@@ -131,7 +145,10 @@ export default function PendingAssignment({ onAssigned }: {
   }
 
   const listedOrderIds = new Set(board?.page.items.map(({ id }) => id));
-  return <Card size="small" title="待分配订单" extra={<Button onClick={refresh}>刷新待分配订单</Button>}>
+  return <Card size="small" title="待分配订单">
+    <ListFilterBar<PendingFilters> label="筛选待分配订单" values={{ recipientGameAccount }} fields={[
+      { name: "recipientGameAccount", label: "收心号", width: 200, control: <Input allowClear maxLength={120} placeholder="输入收心号" /> },
+    ]} onSearch={applyFilters} onClear={() => applyFilters({})} onRefresh={refresh} refreshing={loading} />
     {notice ? <p role="status">{notice}</p> : null}
     {board && Object.entries(actions).filter(([orderId]) => !listedOrderIds.has(orderId)).map(([orderId, action]) =>
       <Card key={orderId} size="small" title="分配结果待确认" style={{ marginBottom: 8 }}>
@@ -149,7 +166,7 @@ export default function PendingAssignment({ onAssigned }: {
           complete={completed[order.id]} error={attemptErrors[order.id]}
           onAssign={dispatcherUserId => void assign(order.id, dispatcherUserId)} />)}
       </Flex> : <Empty description="本页没有待分配订单" />}
-    {board ? <ListPagination page={pageNumber} pageSize={pageSize} total={board.page.total} onChange={goTo} label="待分配订单分页" /> : null}
+    {board ? <ListPagination page={board.page.page} pageSize={pageSize} total={board.page.total} onChange={goTo} label="待分配订单分页" /> : null}
   </Card>;
 }
 

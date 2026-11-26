@@ -35,6 +35,7 @@ import { ClubCustomerService } from './club-customer.service';
 import { UserDispatchActivationService } from '../user-module/user-dispatch-activation.service';
 import { ClubDirectoryService } from './club-directory.service';
 import { collectFilteredPage, listByPage } from './club-list-pagination';
+import { substringPattern } from './club-order-supervision.filters';
 import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
 import { continuationView } from './club-continuation.service';
@@ -71,6 +72,7 @@ import type {
   CreateDirectOrderDto,
   DispatchPricingQuery,
   EmployeeClubOrderQuery,
+  PendingAssignmentQuery,
 } from './club-order.dto';
 import type {
   RecordOrderReceiptDto,
@@ -419,11 +421,12 @@ export class ClubOrderService implements OnModuleInit {
   async listPendingAssignmentOrders(
     clubId: string,
     actorUserId: string,
-    { after, limit, page, pageSize }: ClubOrderQuery,
+    { after, limit, page, pageSize, recipientGameAccount }: PendingAssignmentQuery,
   ) {
     await this.directory.requireAssignmentLeader(clubId, actorUserId);
     const { orders, ...pagination } = await this.list(
-      { ...clientOrderScope, clubId, dispatchStatus: 'pending_assignment' },
+      { ...clientOrderScope, clubId, dispatchStatus: 'pending_assignment',
+        ...(recipientGameAccount ? { recipientGameAccount: substringPattern(recipientGameAccount) } : {}) },
       { after, limit, page, pageSize },
     );
     return { items: orders.map(orderSummary), ...pagination };

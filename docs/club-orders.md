@@ -68,6 +68,10 @@
 
 正式列表的分页器位于表格或列表下方右侧。页码从 1 开始，每页可选 10、20、50 或 100 条。更改筛选或每页条数后返回第 1 页。俱乐部列表的新调用使用 `page`、`pageSize`，`total` 是当前账号在所有筛选条件下的完整条数。原有 `after`、`limit` 调用继续按游标读取。罚款清单可按 `status=pending|approved|rejected` 筛选。送心员的承接表格与列表支持按本人可见字段搜索和全量排序，时间轴、日历和看板使用同权限的 `assignmentView=overview` 获取完整本人排期。
 
+列表筛选工具栏按字段设置输入宽度，标签位于控件上方。右侧的放大镜提交当前填写的条件，清空按钮恢复默认条件，两者均回到第一页。刷新按钮按已生效条件重读当前页，尚未提交的编辑会保留。
+
+高级条件和当前宽度放不下的字段可从搜索左侧的箭头打开。在浮层内输入后可以直接按 Enter 搜索，也可收起后继续编辑其他条件。箭头徽标统计当前已填写的扩展字段，日期范围计作一项。Esc 或点击外部可收起浮层。
+
 ## 按次派发、承接和注册邀请
 
 在团员端的「派单准备」核对已付报价，选择「正式派发」，为每段填写执行日期。每段可保留公开份额，也可为本团有效团员填写每日负责次数和各自的预期窗口。仅定向时须覆盖该段全部次数。通过旧版接口已核款并正式派发的按次订单，由原派单人在「按次派发与分工」补配。原派发状态、抽成和收款继续沿用。兼容补配沿用原派发记录。
@@ -101,7 +105,7 @@
 | `POST` | `/api/user/activate-dispatch-customer` | 客户端来源提交 JSON `{ token, username, password }`，为链接对应的原客户账号设置首次登录凭据。 |
 | `POST` | `/api/client/orders` | 登录客户按赠送次数提交本人订单。可填 `dispatcherUserId` 指定合格派单人，省略时随机选人。无候选时创建待分配订单。 |
 | `POST` | `/api/client/orders/:orderId/cancel-before-assignment` | 客户提交 `{ requestId }` 取消本人的待分配订单。 |
-| `GET` | `/api/employee/club/orders/pending-assignment` | 团长或副团长分页读取本俱乐部待分配订单。 |
+| `GET` | `/api/employee/club/orders/pending-assignment` | 团长或副团长分页读取本俱乐部待分配订单。可用 `recipientGameAccount` 按收心号查找。 |
 | `GET` | `/api/employee/club/assignment-candidates` | 团长或副团长读取本俱乐部有效团员的 `{ userId, nickname, dispatcher }`，带派单标记者排在前面。 |
 | `POST` | `/api/employee/club/orders/:orderId/assign-dispatcher` | 团长或副团长提交 `{ requestId, dispatcherUserId }` 为本俱乐部的待分配订单确定派单人。 |
 | `GET` | `/api/client/club/order-options` | 登录客户查看下单俱乐部名称、当前可选派单人的昵称和四位 ID。 |
@@ -317,7 +321,7 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /api/employee/club/orders/:orderId/daily-reports` | 每页读取本人的 25 条日报版本，用 `nextCursor` 作下一页的 `after`。按次单另返回 `giftProgress`。 |
+| `GET /api/employee/club/orders/:orderId/daily-reports` | 分页读取本人的日报版本。可按 `businessDate`（`YYYY-MM-DD`）和 `kind`（`daily`、`supplement` 或 `correction`）筛选。兼容用 `nextCursor` 作下一页的 `after`，按次单另返回整单本人履约 `giftProgress`。 |
 | `POST /api/employee/club/orders/:orderId/shares/:shareId/execution-accounts/:accountId/daily-reports` | 给本人承接中已关联的账号提交日报。`kind` 取 `daily` 或 `supplement`，补报需填 `reason`。`businessDate` 格式为 `YYYY-MM-DD`。 |
 | `POST /api/employee/club/orders/:orderId/daily-reports/:reportId/corrections` | 给本人的日报追加更正。`reportId` 取历史项的 `originalId`，提交当前 `expectedVersion` 与 `reason`。 |
 
@@ -417,7 +421,7 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 | 请求 | 用途 |
 | --- | --- |
 | `GET /:orderId/fulfillment` | 已派发订单的 `deliveryReview` 包含分期实绩、报价段对应关系及拟价差。指定 `through` 时读取截至该业务日的实绩。 |
-| `GET /:orderId/fulfillment/reports` | 当单派单人分页查看日报依据，可传 `through` 和 `after`。 |
+| `GET /:orderId/fulfillment/reports` | 当单派单人分页查看日报依据。支持按 `businessDate` 和 `kind` 筛选，结果仍受 `through` 截至日约束。兼容 `after` 游标。 |
 | `POST /:orderId/fulfillment/historical-price-preview` | 当单派单人提交 `{ quoteSegment, hearts, targetPeriod, targetUnitPriceCents }`，按当前日报和该单发布报价返回试算依据。 |
 
 拟比较结果由查询和试算实时生成。试算响应的 `adjustmentReview.version` 表示可用当前依据提交一轮正式改价。当前不能发起协商时返回 `adjustmentReview.unavailable`。已完单拟差额、负差额及活动等未决事项可在有 `manualReviewVersion` 时登记原由和核对依据。

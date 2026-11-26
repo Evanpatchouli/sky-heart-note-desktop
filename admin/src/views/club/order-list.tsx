@@ -49,6 +49,7 @@ export default function OrderList({ canReadOrders, canReadFinance, metric }: {
   const data = result?.key === queryKey ? result.data : undefined;
   const error = result?.key === queryKey ? result.error : undefined;
   const shownPage = data?.page ?? page;
+  const refresh = () => setRevision(value => value + 1);
   useEffect(() => {
     let active = true;
     const query = { ...readSupervisionFilters(new URLSearchParams(filterKey)), page, pageSize, after };
@@ -104,15 +105,15 @@ export default function OrderList({ canReadOrders, canReadFinance, metric }: {
         <Typography.Title level={4} style={{ margin: 0 }}>{metric ? "仪表盘明细" : "订单监管"}</Typography.Title>
         {metric ? <Typography.Text type="secondary">{metricLabels[metric]}</Typography.Text> : null}
       </div>
-      <Flex gap="small" align="center"><Link to="/dashboard">返回仪表盘</Link><Button onClick={() => setRevision(value => value + 1)}>刷新清单</Button></Flex>
+      <Link to="/dashboard">返回仪表盘</Link>
     </Flex>
     {q ? <Alert type="info" showIcon title={<Flex gap="small" wrap>
       <Typography.Text strong>旧版搜索</Typography.Text>
       <Typography.Text style={{ overflowWrap: "anywhere" }}>{q}</Typography.Text>
     </Flex>} action={<Button size="small" onClick={() => filter({ q: undefined })}>清除旧版搜索</Button>} /> : null}
-    <OrderSupervisionFilters key={filterKey} values={filters} sourceOptions={sourceOptions} statusOptions={statusOptions}
-      onApply={filterSupervision} onReset={() => filterSupervision({}, true)} />
-    {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>重试</Button>} /> : !data ? <Spin aria-label="加载订单清单" /> : <>
+    <OrderSupervisionFilters values={filters} sourceOptions={sourceOptions} statusOptions={statusOptions}
+      onApply={filterSupervision} onReset={() => filterSupervision({}, true)} onRefresh={refresh} refreshing={!data && !error} />
+    {error ? <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>重试</Button>} /> : !data ? <Spin aria-label="加载订单清单" /> : <>
       <Table<DashboardOrderRow> size="small" rowKey="orderId" columns={columns} dataSource={data.items} pagination={false}
         scroll={md ? { x: canReadFinance ? 1178 : 1070 } : undefined} locale={{ emptyText: "暂无符合条件的订单" }} />
       <ListPagination page={shownPage} pageSize={pageSize} total={data.total ?? 0} onChange={changePage} label="订单分页" />
@@ -144,16 +145,22 @@ function OrderDetail({ id }: { id: string }) {
   const [row, setRow] = useState<DashboardOrderDetail>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(true);
   useEffect(() => {
     let active = true;
     getDashboardOrder(id).then(value => { if (active) { setRow(value); setError(""); } })
-      .catch(reason => { if (active) setError(reason?.message || "订单详情加载失败"); });
+      .catch(reason => { if (active) setError(reason?.message || "订单详情加载失败"); })
+      .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [id, revision]);
+  function refresh() {
+    setRefreshing(true);
+    setError("");
+    setRevision(value => value + 1);
+  }
   return <Flex vertical gap="middle">
-    <Button style={{ alignSelf: "flex-start" }} onClick={() => setRevision(value => value + 1)}>刷新详情</Button>
-    {error ? <Alert type="error" showIcon title={error} /> : !row ? <Spin aria-label="加载订单详情" /> : <>
-      <OrderFacts row={row} />
+    {error ? <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>重试</Button>} /> : !row ? <Spin aria-label="加载订单详情" /> : <>
+      <OrderFacts row={row} onRefresh={refresh} refreshing={refreshing} />
       {row.finance?.hasSettlement ? <Link to={`/club/settlements?order=${encodeURIComponent(row.orderId)}`}>前往财务核对</Link> : null}
     </>}
   </Flex>;

@@ -15,10 +15,10 @@ import Resp from '../../common/models/Resp';
 import {
   CreateDailyReportDto,
   CreateReportCorrectionDto,
+  DailyReportHistoryQuery,
 } from './club-delivery.dto';
 import { ClubDeliveryService } from './club-delivery.service';
 import { ClubGiftDeliveryService } from './club-gift-delivery.service';
-import { ClubCursorPageQuery } from './club-order.dto';
 
 @AppAccess('employee')
 @UsePipes(
@@ -39,7 +39,7 @@ export class ClubDeliveryController {
   async history(
     @AuthUser() user: SessionUser,
     @Param('orderId') orderId: string,
-    @Query() query: ClubCursorPageQuery,
+    @Query() query: DailyReportHistoryQuery,
   ) {
     return Resp.success(
       await this.delivery.history(CLUB_ID, user.id, orderId, query),

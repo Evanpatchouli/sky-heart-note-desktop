@@ -4,14 +4,13 @@ import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Model, Types } from 'mongoose';
 import { ClubDailyReportStore, reportObjectId } from './club-daily-report.store';
-import type { CreateDailyReportDto, CreateReportCorrectionDto } from './club-delivery.dto';
+import type { CreateDailyReportDto, CreateReportCorrectionDto, DailyReportHistoryQuery } from './club-delivery.dto';
 import { DailyReport, type DailyReportLine } from './club-delivery.schema';
 import { ClubDirectoryService } from './club-directory.service';
 import { addGiftTimesByShare, allPaidGiftsDelivered, eligiblePromotionalFacts, giftDayFacts, giftProgress } from './club-gift-delivery';
 import { acceptsGiftExecution, publishedGiftOrder, writableGiftDispatch } from './club-gift-execution.service';
 import { activeGiftSegments } from './club-gift-allocation';
 import { ClubOrder } from './club-order.schema';
-import type { ClubCursorPageQuery } from './club-order.dto';
 import { correctionView } from './club-settlement-close';
 
 type Submission =
@@ -37,7 +36,7 @@ export class ClubGiftDeliveryService {
     return order;
   }
 
-  async history(clubId: string, userId: string, orderId: string, query: ClubCursorPageQuery) {
+  async history(clubId: string, userId: string, orderId: string, query: DailyReportHistoryQuery) {
     const order = await this.orderForMember(clubId, userId, orderId);
     const history = await this.store.history(order, userId, query);
     if (order.dispatchPricing?.priceUnit !== 'gift_times') return { ...history, priceUnit: 'received_hearts' };

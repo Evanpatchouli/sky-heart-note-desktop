@@ -36,6 +36,7 @@ import {
   EmployeeClubOrderQuery,
   OrderCustomerQuery,
   OrderRequestDto,
+  PendingAssignmentQuery,
 } from './club-order.dto';
 import { ClubOrderService } from './club-order.service';
 import { ClubClientAccountService } from './club-client-account.service';
@@ -139,7 +140,7 @@ export class EmployeeClubOrderController {
   @Get('pending-assignment')
   async listPendingAssignment(
     @AuthUser() user: SessionUser,
-    @Query() query: ClubOrderQuery,
+    @Query() query: PendingAssignmentQuery,
   ) {
     return Resp.success(await this.orders.listPendingAssignmentOrders(CLUB_ID, user.id, query));
   }

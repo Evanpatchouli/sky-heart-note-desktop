@@ -160,10 +160,14 @@ export class ClubDeliveryService {
 
   async dispatchPeriodReports(order: ClubOrder, query: FulfillmentReportsQuery) {
     await this.flushPendingReport(order);
+    const { businessDate, kind, through } = query;
     const { rows, ...pagination } = await listByPage(this.reports, {
       orderId: order._id,
       shareId: { $in: order.shares.map(({ _id }) => _id) },
-      ...(query.through ? { businessDate: { $lte: query.through } } : {}),
+      ...(businessDate || through ? {
+        businessDate: { ...(businessDate ? { $eq: businessDate } : {}), ...(through ? { $lte: through } : {}) },
+      } : {}),
+      ...(kind ? { kind } : {}),
     }, query);
     return {
       items: rows.map(report => dailyReportView(report)),

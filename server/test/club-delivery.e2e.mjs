@@ -184,6 +184,14 @@ test('按次日报、补报与更正立即影响履约和本人待结依据，�
   assert.equal(supplementary.actualReceivedHearts, null);
   assert.equal(supplementary.knownReceivedHearts, 1);
   assert.deepEqual(supplementary.pendingCompensation, { giftTimes: 7, grossCents: 400, dispatchFeeCents: 35, clubFeeCents: 35, memberCents: 330 });
+  const filteredDiary = `${historyPath}?${new URLSearchParams({ businessDate: firstDay, kind: 'correction', page: '1', pageSize: '1' })}`;
+  const corrections = await get(member, filteredDiary);
+  assert.equal(corrections.total, 2);
+  assert.equal(corrections.items[0].id, race.find(Boolean).id);
+  assert.equal(corrections.items[0].previous.version, 2);
+  assert.equal(corrections.items[0].latestVersion, 3);
+  assert.deepEqual(corrections.giftProgress, supplementary);
+  await get(dispatcher, filteredDiary, 404);
   assert.deepEqual((await get(dispatcher, `${path}/gift-dispatch`)).segments.map(segment => segment.shares[0].deliveredGiftTimes), [5, 2]);
   await post(dispatcher, `${path}/gift-dispatch/reassign`, {
     requestId: randomUUID(), shareId: secondShare, userId: other.id, giftTimes: 3,

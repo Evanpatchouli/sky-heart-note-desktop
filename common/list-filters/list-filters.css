@@ -1,0 +1,59 @@
+.sky-list-filter {
+  min-width: 0;
+  width: 100%;
+}
+.sky-list-filter-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+}
+.sky-list-filter-primary, .sky-list-filter-extra {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+.sky-list-filter-primary { flex: 1 1 auto; }
+.sky-list-filter-field {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+}
+.sky-list-filter-field .ant-form-item { margin: 0; }
+.sky-list-filter-field .ant-form-item-row { display: flex; flex-direction: column; }
+.sky-list-filter-field .ant-form-item-label {
+  flex: none;
+  padding: 0 0 4px;
+  overflow: visible;
+  text-align: start;
+}
+.sky-list-filter-field .ant-form-item-label > label { height: auto; font-size: 13px; line-height: 20px; }
+.sky-list-filter-field .ant-form-item-control { width: 100%; min-width: 0; }
+.sky-list-filter-field .ant-form-item-control-input-content > :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-select, .ant-picker, input, select) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.sky-list-filter-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-end;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.sky-list-filter-actions .ant-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.sky-list-filter-actions .ant-badge { display: inline-flex; z-index: 1; }
+.sky-list-filter-popup { max-width: calc(100vw - 16px); }
+.sky-list-filter-popup .ant-popover-container { padding: 12px; }
+.sky-list-filter-panel { position: relative; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sky-list-filter-extra { flex-wrap: wrap; align-items: flex-start; row-gap: 10px; }

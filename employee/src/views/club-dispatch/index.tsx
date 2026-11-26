@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Empty, Flex, Form, Input, Select, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import {
   commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, formatCentsAsYuan, parseYuanAsCents, paymentStatusLabel, quoteHeartCounts,
   type CommissionReview, type CommissionRule, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type OrderPricing,
@@ -29,6 +30,7 @@ import PublishDispatch, { AllocationResult, type DispatchAllocation } from "./pu
 import { useWorkspaceScroll } from "../workspace-scroll";
 
 const orderIdPattern = /^[a-f0-9]{24}$/i;
+const dispatchQueueId = "dispatch-order-queue";
 
 export type Order = {
   id: string;
@@ -71,6 +73,13 @@ const giftChangeStatuses = {
   stopped: "已停送", needs_requote: "待重新核对改价", superseded: "改价已失效",
 };
 const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
+const dispatchFilters = [
+  { value: "all", label: "全部" },
+  { value: "pending", label: "待派发" },
+  { value: "change", label: "改价" },
+] as const;
+type DispatchFilters = { status: (typeof dispatchFilters)[number]["value"]; source?: Order["source"] };
+const defaultDispatchFilters: DispatchFilters = { status: "all" };
 const periods = { normal: "普通期", double: "双倍期" };
 
 function requestError(err: unknown) {
@@ -82,7 +91,7 @@ export default function ClubDispatch() {
   const clientOrders = useClientOrderNotices(true);
   const { id, token } = useAuthSession();
   const [params] = useSearchParams();
-  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter"), params.get("page"), params.get("pageSize")]);
+  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter"), params.get("source"), params.get("page"), params.get("pageSize")]);
   const [readyContext, setReadyContext] = useState<string>();
   const scroll = useWorkspaceScroll(context, readyContext === context);
   const [club, setClub] = useState<EmployeeClub | null>();
@@ -118,7 +127,10 @@ export default function ClubDispatch() {
             </Flex>
             <MemberInvitation />
             <details>
-              <summary>待接待的客户端订单</summary>
+              <summary>待接待客户端订单（最近 20 条）</summary>
+              <Link to={{ pathname: "/club/dispatch", search: "?filter=pending&source=client_order&page=1", hash: `#${dispatchQueueId}` }}>
+                查看全部待接待订单
+              </Link>
               <ClientOrderNoticeList {...clientOrders} />
             </details>
             {notification.loading ? <Spin aria-label="定位客户端订单" />
@@ -132,6 +144,7 @@ export default function ClubDispatch() {
 function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () => void }) {
   const route = "club/orders";
   const [params, setParams] = useSearchParams();
+  const { hash, key: locationKey } = useLocation();
   const readId = (name: string) => {
     const value = params.get(name);
     return value && orderIdPattern.test(value) ? value : undefined;
@@ -140,19 +153,24 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
   const pageNumber = parsePage(params.get("page"));
   const pageSize = parsePageSize(params.get("pageSize"));
   const selectedId = readId("orderId");
-  const filter = params.get("filter") === "pending" || params.get("filter") === "change" ? params.get("filter")! : "all";
+  const filter = dispatchFilters.find(option => option.value === params.get("filter"))?.value ?? defaultDispatchFilters.status;
+  const rawSource = params.get("source");
+  const source = rawSource === "direct_dispatch" || rawSource === "client_order" ? rawSource : undefined;
   const rawDate = params.get("through");
   const through = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
   const [loadedPage, setPage] = useState<Page>();
   const [loadedPageKey, setLoadedPageKey] = useState<string>();
-  const pageKey = `${filter}:${after ?? ""}:${pageNumber}:${pageSize}`;
+  const pageKey = `${filter}:${source ?? ""}:${after ?? ""}:${pageNumber}:${pageSize}`;
   const page = loadedPageKey === pageKey ? loadedPage : undefined;
   const [exceptionOrder, setExceptionOrder] = useState<Order>();
   const [fulfillmentRevision, setFulfillmentRevision] = useState(0);
   const [settledOrderId, setSettledOrderId] = useState<string>();
   const fulfillmentPanel = useRef<HTMLDivElement>(null);
+  const dispatchQueue = useRef<HTMLDivElement>(null);
+  const showDispatchQueue = hash === `#${dispatchQueueId}` && !!page;
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [linkedOrder, setLinkedOrder] = useState<Order>();
   const [linkError, setLinkError] = useState("");
@@ -176,18 +194,22 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    setLoading(true);
     const query = new URLSearchParams({ responsibility: "dispatcher", page: String(pageNumber), pageSize: String(pageSize) });
     if (after) query.set("after", after);
+    if (source) query.set("source", source);
     if (filter !== "all") query.set("dispatchFilter", filter);
     employeeRequest<Page>(`${route}?${query}`, "GET", undefined, controller.signal).then(data => {
       if (!controller.signal.aborted) { setPage(data); setLoadedPageKey(pageKey); }
     }).catch(err => {
       if (!controller.signal.aborted) setError(requestError(err));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [route, after, filter, pageKey, pageNumber, pageSize, attempt]);
+  }, [route, after, filter, source, pageKey, pageNumber, pageSize, attempt]);
 
-  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string; page?: string; pageSize?: string }) {
+  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string; source?: string; page?: string; pageSize?: string }) {
     setParams(previous => {
       const next = new URLSearchParams(previous);
       for (const [name, value] of Object.entries(changes)) {
@@ -206,6 +228,12 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     setPage(undefined);
     setExceptionOrder(undefined);
     setContext({ after: undefined, orderId: undefined, page: String(page), pageSize: String(pageSize) });
+  }
+
+  function applyFilters({ status, source }: DispatchFilters) {
+    setExceptionOrder(undefined);
+    setContext({ filter: status === "all" ? undefined : status, source, after: undefined, orderId: undefined, page: undefined });
+    setAttempt(value => value + 1);
   }
 
   function setThrough(date?: string) {
@@ -229,6 +257,15 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     if (page && (!selectedId || order || linkError)) onReady();
   }, [page, selectedId, order, linkError, onReady]);
 
+  useEffect(() => {
+    if (!showDispatchQueue) return;
+    const frame = requestAnimationFrame(() => {
+      dispatchQueue.current?.focus({ preventScroll: true });
+      dispatchQueue.current?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showDispatchQueue, locationKey]);
+
   return <>
     {canAssign ? <PendingAssignment onAssigned={id => {
       setContext({ orderId: id, after: undefined, page: undefined });
@@ -236,14 +273,14 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
     }} /> : null}
     <FulfillmentQueue route={route} through={through} revision={fulfillmentRevision} onOpen={openException}
       onCheck={date => { setThrough(date); refreshFulfillment(); }} onRefresh={refreshFulfillment} />
-    <Card size="small" title="我负责派发的订单" extra={<Button onClick={() => setCreating(true)}>新建直接派单草稿</Button>}>
-      <Flex gap="small" wrap role="group" aria-label="筛选派发记录" style={{ marginBottom: 12 }}>
-        {[["all", "全部"], ["pending", "待派发"], ["change", "改价"]].map(([value, label]) =>
-          <Button key={value} type={filter === value ? "primary" : "default"} aria-pressed={filter === value}
-            onClick={() => { setExceptionOrder(undefined); setContext({ filter: value === "all" ? undefined : value, after: undefined, orderId: undefined, page: undefined }); }}>
-            {label}
-          </Button>)}
-      </Flex>
+    <Card id={dispatchQueueId} ref={dispatchQueue} tabIndex={-1} size="small"
+      title="我负责派发的订单" extra={<Button onClick={() => setCreating(true)}>新建直接派单草稿</Button>}>
+      <ListFilterBar<DispatchFilters> label="筛选派发记录" values={{ status: filter, source }} defaults={defaultDispatchFilters} fields={[
+        { name: "status", label: "派发状态", width: 132, control: <Select options={[...dispatchFilters]} /> },
+        { name: "source", label: "订单来源", width: 144, control: <Select allowClear placeholder="全部来源"
+          options={Object.entries(sources).map(([value, label]) => ({ value, label }))} /> },
+      ]} onSearch={applyFilters} onClear={() => applyFilters(defaultDispatchFilters)}
+        onRefresh={() => setAttempt(value => value + 1)} refreshing={loading} />
       {linkError && selectedId === linkedId && <Alert type="error" showIcon title={linkError}
         action={<Button onClick={() => { setLinkError(""); setAttempt(value => value + 1); }}>重试</Button>} />}
       {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />

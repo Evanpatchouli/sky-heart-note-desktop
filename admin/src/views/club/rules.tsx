@@ -6,6 +6,7 @@ import {
   COMMISSION_BASES, commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, estimateReceivedHearts, formatCentsAsYuan, parseYuanAsCents,
   type CommissionBasis, type CommissionRule,
 } from "@sky-club/common";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { ListPagination } from "@sky-club/common/pagination";
 import { getCommissionRule, getDispatchHistory, saveCommissionRule, type AdminClub, type DispatchPricingRow } from "@/api/club.api";
 import type { AdminClubContext } from "../home";
@@ -14,6 +15,16 @@ import ClubPromotions from "./promotions";
 import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 type RuleFields = { amount: string | null };
+type DispatchHistoryFilters = { source?: DispatchPricingRow["source"]; basis?: CommissionBasis; version?: number | null };
+
+const dispatchHistoryFields: ListFilterField<DispatchHistoryFilters>[] = [
+  { name: "source", label: "订单来源", width: 145, control: <Select allowClear placeholder="全部来源"
+    options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} /> },
+  { name: "basis", label: "计抽口径", width: 145, control: <Select allowClear placeholder="全部计抽口径"
+    options={COMMISSION_BASES.map(value => ({ value, label: commissionBasisLabel[value] }))} /> },
+  { name: "version", label: "规则版本", width: 122, control: <InputNumber<number>
+    placeholder="输入版本号" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} /> },
+];
 
 function fee(cents: number, basis: CommissionBasis) {
   return `¥${formatCentsAsYuan(cents)}/${commissionUnit(basis)}`;
@@ -158,6 +169,7 @@ function DispatchHistory({ club }: { club: AdminClub }) {
   const canReadFinance = club.permissions.includes("CLUB_FINANCE_READ");
   const key = JSON.stringify([source, basis, version, page, pageSize, attempt, canReadFinance]);
   const current = result?.key === key ? result : undefined;
+  const refresh = () => setAttempt(value => value + 1);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +181,12 @@ function DispatchHistory({ club }: { club: AdminClub }) {
     return () => { active = false; };
   }, [source, basis, version, page, pageSize, key]);
   usePageCorrection(page, pageSize, current?.data?.total, changePage);
+
+  function apply(values: DispatchHistoryFilters) {
+    const version = values.version;
+    update({ snapshotSource: values.source, snapshotBasis: values.basis,
+      snapshotVersion: version && Number.isSafeInteger(version) && version > 0 ? String(version) : undefined, snapshotPage: undefined });
+  }
 
   function dispatcher(row: DispatchPricingRow) {
     if (!row.dispatcherUserId) return "未记录";
@@ -190,16 +208,9 @@ function DispatchHistory({ club }: { club: AdminClub }) {
 
   return <Flex vertical gap="small" component="section">
     <Typography.Title level={5} style={{ margin: 0 }}>已派发送心订单的规则快照</Typography.Title>
-    <Flex gap="small" wrap>
-      <Select placeholder="全部来源" aria-label="快照订单来源" allowClear value={source} style={{ width: 150 }}
-        options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} onChange={value => update({ snapshotSource: value, snapshotPage: undefined })} />
-      <Select placeholder="全部计抽口径" aria-label="快照计抽口径" allowClear value={basis} style={{ width: 160 }}
-        options={COMMISSION_BASES.map(value => ({ value, label: commissionBasisLabel[value] }))} onChange={value => update({ snapshotBasis: value, snapshotPage: undefined })} />
-      <InputNumber placeholder="规则版本" aria-label="快照规则版本" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={version ?? null}
-        style={{ width: 120 }} onChange={value => update({ snapshotVersion: value && Number.isSafeInteger(value) && value > 0 ? String(value) : undefined, snapshotPage: undefined })} />
-      <Button onClick={() => setAttempt(value => value + 1)}>刷新快照</Button>
-    </Flex>
-    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
+    <ListFilterBar<DispatchHistoryFilters> label="规则快照筛选" values={{ source, basis, version: version ?? null }}
+      fields={dispatchHistoryFields} onSearch={apply} onClear={() => apply({})} onRefresh={refresh} refreshing={!current} />
+    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={refresh}>重试</Button>} />
       : <Table rowKey="id" size="small" columns={columns} dataSource={current?.data?.items ?? []} loading={!current} pagination={false} locale={{ emptyText: "暂无符合条件的规则快照" }}
         expandable={{
           columnWidth: 32,

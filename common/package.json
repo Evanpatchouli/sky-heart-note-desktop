@@ -30,6 +30,7 @@
     "./notifications": "./pwa/notifications.tsx",
     "./service-orders": "./service-orders/index.tsx",
     "./pagination": "./pagination/index.tsx",
+    "./list-filters": "./list-filters/index.tsx",
     "./components": {
       "types": "./dist/components/index.d.ts",
       "import": "./dist/components.js"
@@ -39,6 +40,7 @@
     "dist",
     "mobile-navigation",
     "pagination",
+    "list-filters",
     "web-auth",
     "pwa"
   ],
@@ -49,10 +51,14 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
+    "@ant-design/icons": "^6.1.0",
+    "antd": "^6.2.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "peerDependenciesMeta": {
+    "@ant-design/icons": { "optional": true },
+    "antd": { "optional": true },
     "react": {
       "optional": true
     },
@@ -61,8 +67,10 @@
     }
   },
   "devDependencies": {
+    "@ant-design/icons": "^6.1.0",
+    "antd": "^6.2.2",
     "@rollup/plugin-typescript": "^11.1.0",
-    "@types/react": "^18.2.0",
+    "@types/react": "^19.2.5",
     "postcss": "^8.5.6",
     "rollup": "^4.0.0",
     "rollup-plugin-dts": "^6.0.0",

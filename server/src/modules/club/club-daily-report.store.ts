@@ -3,11 +3,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { isObjectIdOrHexString, Model, QueryFilter, Types } from 'mongoose';
 import { isDuplicateKey } from '../user-module/user-id';
 import { dailyReportView } from './club-daily-report-view';
+import type { DailyReportHistoryQuery } from './club-delivery.dto';
 import { DailyReport } from './club-delivery.schema';
 import { giftDayFacts } from './club-gift-delivery';
 import { couponCanBeReturned } from './club-gift-termination';
 import { listByPage } from './club-list-pagination';
-import type { ClubCursorPageQuery } from './club-order.dto';
 import { ClubOrder } from './club-order.schema';
 
 const durable = { writeConcern: { w: 'majority', j: true } } as const;
@@ -43,10 +43,16 @@ export class ClubDailyReportStore implements OnModuleInit {
   async history(
     order: ClubOrder,
     userId: string,
-    query: ClubCursorPageQuery,
+    query: DailyReportHistoryQuery,
   ) {
     await this.flushPendingReport(order);
-    const { rows: current, ...pagination } = await listByPage(this.reports, { orderId: order._id, userId }, query);
+    const { businessDate, kind } = query;
+    const { rows: current, ...pagination } = await listByPage(this.reports, {
+      orderId: order._id,
+      userId,
+      ...(businessDate ? { businessDate } : {}),
+      ...(kind ? { kind } : {}),
+    }, query);
     const keys = current.flatMap((item) =>
       item.version > 1
         ? [{ originalId: item.originalId, version: item.version - 1 }]

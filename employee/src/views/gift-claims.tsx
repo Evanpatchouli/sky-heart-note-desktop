@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import { Link, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import type { GiftClaimFilter, GiftClaimNoticeTarget, GiftClaimOrder, GiftClaimResult, GiftOffer } from "@sky-club/common";
 import Header from "#/components/Header";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
@@ -29,6 +30,8 @@ const filters = [
   { value: "public", label: "公开可抢" },
   { value: "directed", label: "指定给我" },
 ] as const;
+type ClaimFilters = { kind: GiftClaimFilter };
+const defaultClaimFilters: ClaimFilters = { kind: "all" };
 const noticeMessages = {
   missing: "这条派单通知不存在或当前无法查看",
   unavailable: "当前无法查看这条通知对应的派单",
@@ -143,16 +146,9 @@ export default function GiftClaims({ legacyClaimPath }: { legacyClaimPath?: stri
           setAttempt(value => value + 1);
         }}>重试</Button>} /> : club === undefined ? <Spin aria-label="加载俱乐部" /> : club ? <>
           <Typography.Text strong>{club.name}</Typography.Text>
-          {!orderId && <Flex gap="small" wrap role="group" aria-label="筛选已发布派单">
-            {filters.map(({ value, label }) => <Button key={value} autoInsertSpace={false} aria-pressed={filter === value}
-              type={filter === value ? "primary" : "default"}
-              onClick={() => {
-                if (value !== filter || noticeId !== undefined) setParams(queueSearch(value, 1, pageSize));
-              }}>{label}</Button>)}
-          </Flex>}
           <Orders key={JSON.stringify([id, token, noticeId, orderId])} noticeId={noticeId}
             legacyClaimPath={legacyClaimPath} orderId={orderId} filter={filter} after={after} pageNumber={pageNumber} pageSize={pageSize}
-            onPage={goToPage} onReady={markReady}
+            onFilter={kind => setParams(queueSearch(kind, 1, pageSize))} onPage={goToPage} onReady={markReady}
             onClearOrder={() => setParams(queueSearch(filter, pageNumber, pageSize, after), { replace: true })} />
         </> : <Empty description="当前账号尚无有效团员身份" />}
       </Flex>
@@ -160,7 +156,7 @@ export default function GiftClaims({ legacyClaimPath }: { legacyClaimPath?: stri
   </>;
 }
 
-function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber, pageSize, onPage, onReady, onClearOrder }: {
+function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber, pageSize, onFilter, onPage, onReady, onClearOrder }: {
   orderId?: string;
   noticeId?: string;
   legacyClaimPath?: string;
@@ -168,6 +164,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
   after?: string;
   pageNumber: number;
   pageSize: number;
+  onFilter: (kind: GiftClaimFilter) => void;
   onPage: (page: number, pageSize: number) => void;
   onReady: () => void;
   onClearOrder: () => void;
@@ -188,6 +185,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
   const [receipts, setReceipts] = useState<ClaimReceipt[]>([]);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const lock = useRef(false);
   const pageKey = queueSearch(filter, pageNumber, pageSize, after).toString();
   const page = loadedPage?.key === pageKey ? loadedPage.page : undefined;
@@ -226,6 +224,7 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    setLoading(true);
     const path = orderId ? `${root}/${encodeURIComponent(orderId)}` : `${root}?${pageKey}`;
     async function load() {
       return orderId ? { items: [await employeeRequest<GiftClaimOrder>(path, "GET", undefined, controller.signal)], page: 1, total: 1 }
@@ -237,6 +236,8 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
       if (controller.signal.aborted) return;
       if (err instanceof RequestError && [401, 403, 404].includes(err.status)) setLoadedPage(undefined);
       setError(failure(err));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
   }, [root, orderId, pageKey, attempt, token]);
@@ -305,6 +306,11 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
     setAttempt(value => value + 1);
   }
 
+  function applyFilters({ kind }: ClaimFilters) {
+    onFilter(kind);
+    if (noticeId === undefined) refresh();
+  }
+
   function select(next: Target) {
     setClaimError("");
     setReceipts([]);
@@ -316,10 +322,13 @@ function Orders({ orderId, noticeId, legacyClaimPath, filter, after, pageNumber,
   const orders = located ? [located, ...otherOrders] : otherOrders;
 
   return <>
-    <Flex gap="small" wrap>
-      {(orderId || noticeId !== undefined) && <Button onClick={onClearOrder}>返回接单列表</Button>}
-      <Button onClick={refresh}>刷新接单列表</Button>
-    </Flex>
+    {!orderId ? <ListFilterBar<ClaimFilters> label="筛选已发布派单" values={{ kind: filter }} defaults={defaultClaimFilters} fields={[
+      { name: "kind", label: "派单范围", width: 144, control: <Select options={[...filters]} /> },
+    ]} onSearch={applyFilters} onClear={() => applyFilters(defaultClaimFilters)} onRefresh={refresh} refreshing={loading} /> : null}
+    {(orderId || noticeId !== undefined) && <Flex gap="small" wrap>
+      <Button onClick={onClearOrder}>返回接单列表</Button>
+      {orderId && <Button onClick={refresh}>刷新派单</Button>}
+    </Flex>}
     {noticeId !== undefined && (noticeError
       ? <Alert type="warning" showIcon title={noticeError} action={<Button onClick={refresh}>重试定位</Button>} />
       : !notice ? <Spin aria-label="定位派单" />

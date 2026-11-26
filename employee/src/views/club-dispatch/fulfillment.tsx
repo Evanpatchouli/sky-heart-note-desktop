@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Input, Modal, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, Flex, Input, Modal, Select, Spin, Tag, Typography } from "antd";
 import {
   type AgreedReportDay, type DispatchFulfillment, type GiftDispatchSupervision, type ShareFulfillment,
 } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import { employeeRequest } from "#/service/request";
 import ClubDeliveryPeriods, { actualPeriodLabels } from "#/components/ClubDeliveryPeriods";
+import ReportFilters, { reportHistoryQuery, type ReportFilterValues } from "#/components/ReportFilters";
 import type { ReportRecord } from "../club-assignments/types";
 import type { Order } from "./index";
 import DeliveryPrice from "./delivery-price";
@@ -15,8 +17,10 @@ import { GiftSupervisionFacts } from "./gift-supervision";
 
 type ExceptionPage = {
   items: { order: Order; fulfillment: (DispatchFulfillment & { priceUnit?: "received_hearts" }) | GiftDispatchSupervision }[];
+  page: number;
   total: number;
 };
+type ExceptionFilters = { through?: string; source?: Order["source"] };
 
 function errorMessage(error: unknown) {
   return error instanceof RequestError ? error.message : "请求失败，请检查网络连接后重试";
@@ -45,31 +49,34 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
   onRefresh: () => void;
   onOpen: (order: Order) => void;
 }) {
-  const dateInput = useId();
-  const [date, setDate] = useState(through ?? "");
+  const [source, setSource] = useState<Order["source"]>();
   const [position, setPosition] = useState<{ through?: string; page: number }>({ through, page: 1 });
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const pageNumber = position.through === through ? position.page : 1;
-  const path = through ? `${route}/fulfillment-exceptions?${new URLSearchParams({ through, page: String(pageNumber), pageSize: String(pageSize) })}` : undefined;
+  const path = through ? `${route}/fulfillment-exceptions?${new URLSearchParams({
+    through, page: String(pageNumber), pageSize: String(pageSize), ...(source ? { source } : {}),
+  })}` : undefined;
   const result = useFulfillmentRead<ExceptionPage>(path, revision);
+
+  function applyFilters(values: ExceptionFilters) {
+    const date = values.through || undefined;
+    setPosition({ through: date, page: 1 });
+    setSource(values.source);
+    onCheck(date);
+  }
 
   return <Card size="small" title="履约异常队列">
     <Flex vertical gap="small">
       <Typography.Text type="secondary">选择已结束的业务日，查看本人负责的订单中逾期份额、未报日期和待核对申请。</Typography.Text>
-      <form onSubmit={event => {
-        event.preventDefault();
-        setPosition({ through: date, page: 1 });
-        onCheck(date);
-      }}>
-        <Flex wrap align="end" gap="small">
-          <Flex vertical gap={4}>
-            <label htmlFor={dateInput}>核对至已结束的业务日</label>
-            <Input id={dateInput} type="date" required value={date} onChange={event => setDate(event.target.value)} style={{ minHeight: 44 }} />
-          </Flex>
-          <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>核对履约</Button>
-          {through ? <Button onClick={() => { setDate(""); setPosition({ page: 1 }); onCheck(); }} style={{ minHeight: 44 }}>查看当前累计</Button> : null}
-        </Flex>
-      </form>
+      <ListFilterBar<ExceptionFilters> label="筛选履约异常" values={{ through, source }} fields={[
+        { name: "through", label: "核对至业务日", width: 148,
+          control: <Input type="date" min="0001-01-01" max="9999-12-31" />,
+          rules: [{ required: true, message: "请选择已结束业务日" }] },
+        { name: "source", label: "订单来源", width: 144, control: <Select allowClear placeholder="全部来源" options={[
+          { value: "direct_dispatch", label: "直接派单" }, { value: "client_order", label: "客户端下单" },
+        ]} /> },
+      ]} onSearch={applyFilters} onClear={() => applyFilters({})} onRefresh={onRefresh}
+        refreshing={!!path && !result} refreshDisabled={!path} />
       {through ? <Typography.Text>核对至 {through}（含当日）</Typography.Text> : null}
       {through && !result ? <Spin aria-label="核对履约异常" /> : null}
       {result?.error ? <Alert type="error" showIcon title={result.error} action={<Button onClick={onRefresh}>重试</Button>} /> : null}
@@ -90,7 +97,7 @@ export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh,
             </>}
           </li>)}
         </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本期未发现履约异常" />}
-        <ListPagination page={pageNumber} pageSize={pageSize} total={result.data.total} label="履约异常分页"
+        <ListPagination page={result.data.page} pageSize={pageSize} total={result.data.total} label="履约异常分页"
           onChange={(page, size) => { setPosition({ through, page }); setPageSize(size); }} />
       </> : null}
     </Flex>
@@ -147,7 +154,7 @@ export function OrderFulfillment({ route, order, through, revision, onRefresh, o
                 ...(progress.priceAdjustment?.state === "continuing" ? [progress.priceAdjustment.shift.targetUnitPriceCents] : []),
               ]
           } />
-          <FulfillmentEvidence key={`${route}:${through ?? "current"}`} route={route} through={through} revision={revision} onRefresh={onRefresh} />
+          <FulfillmentEvidence key={`${route}:${through ?? "current"}`} route={route} through={through} />
           <DeliveryPrice route={route} breakdown={progress.deliveryReview} comparison={progress.deliveryReview.comparison}
             adjustment={progress.priceAdjustment} history={progress.priceAdjustmentHistory}
             reviews={progress.priceAdjustmentReviews}
@@ -162,23 +169,36 @@ export function OrderFulfillment({ route, order, through, revision, onRefresh, o
   </Card>;
 }
 
-function FulfillmentEvidence({ route, through, revision, onRefresh }: {
+function FulfillmentEvidence({ route, through }: {
   route: string;
   through?: string;
-  revision: number;
-  onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const query = new URLSearchParams({ ...(through ? { through } : {}), page: String(pageNumber), pageSize: String(pageSize) });
+  const [filters, setFilters] = useState<ReportFilterValues>({});
+  const [attempt, setAttempt] = useState(0);
+  const query = reportHistoryQuery(pageNumber, pageSize, filters, through);
   const path = open ? `${route}/fulfillment/reports?${query}` : undefined;
-  const result = useFulfillmentRead<{ items: ReportRecord[]; total: number }>(path, revision);
+  const result = useFulfillmentRead<{ items: ReportRecord[]; page: number; total: number }>(path, attempt);
   const page = result?.data;
+
+  function reload() {
+    setAttempt(value => value + 1);
+  }
+
+  function applyFilters(values: ReportFilterValues) {
+    setPageNumber(1);
+    setFilters(values);
+    reload();
+  }
+
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>查看分期日报依据</summary>
+    <ReportFilters label="筛选分期日报" values={filters} through={through}
+      onSearch={applyFilters} onRefresh={reload} refreshing={open && !result} />
     {open && !result ? <Spin aria-label="加载分期日报依据" /> : null}
-    {result?.error ? <Alert type="error" showIcon title={result.error} action={<Button onClick={onRefresh}>重试</Button>} /> : null}
+    {result?.error ? <Alert type="error" showIcon title={result.error} action={<Button onClick={reload}>重试</Button>} /> : null}
     {page?.items.length ? <ul className="club-share-list">
       {page.items.map(report => <li key={report.id}>
         <div>
@@ -197,7 +217,7 @@ function FulfillmentEvidence({ route, through, revision, onRefresh }: {
         </div>
       </li>)}
     </ul> : page ? <Typography.Text type="secondary">暂无日报记录。</Typography.Text> : null}
-    {page ? <ListPagination page={pageNumber} pageSize={pageSize} total={page.total} label="分期日报分页"
+    {page ? <ListPagination page={page.page} pageSize={pageSize} total={page.total} label="分期日报分页"
       onChange={(page, size) => { setPageNumber(page); setPageSize(size); }} /> : null}
   </details>;
 }

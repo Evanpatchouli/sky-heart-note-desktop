@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import * as RoleAPI from "@/api/role.api";
 import type { PaginatedResult } from "@sky-club/common";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "@sky-club/common/pagination";
-import { Alert, Button, Input, Table, Tag } from "antd";
+import { Alert, Input, Table, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import USpan from "@/components/unimportant/uspan";
 import { ifFalsy } from "@/utils/value";
@@ -10,6 +11,7 @@ import Flex from "@/components/Flex";
 import { useTitle } from "@evanpatchouli/react-hooks-kit";
 
 type Role = RoleAPI.Role;
+type RoleFilters = { q: string };
 
 export default function RoleView() {
   useTitle("角色管理 - WebApp");
@@ -68,11 +70,13 @@ export default function RoleView() {
   }, [query]);
 
   return (
-    <div>
-      <Input.Search aria-label="搜索角色名称或编码" placeholder="角色名称或编码" maxLength={80} allowClear
-        enterButton="查询" style={{ maxWidth: 320, marginBottom: 12 }}
-        onSearch={q => setQuery({ ...query, q: q.trim(), page: 1 })} />
-      {current?.error && <Alert type="error" title={current.error} action={<Button onClick={() => setQuery({ ...query })}>重试</Button>} />}
+    <Flex vertical gap="small">
+      <ListFilterBar<RoleFilters> label="角色筛选" values={{ q: query.q }} defaults={{ q: "" }}
+        fields={[{ name: "q", label: "角色名称或编码", width: 200,
+          control: <Input aria-label="搜索角色名称或编码" placeholder="角色名称或编码" maxLength={80} allowClear /> }]}
+        onSearch={({ q }) => setQuery({ ...query, q: q.trim(), page: 1 })} onClear={() => setQuery({ ...query, q: "", page: 1 })}
+        onRefresh={() => setQuery({ ...query })} refreshing={!current} />
+      {current?.error && <Alert type="error" title={current.error} />}
       <Table
         dataSource={current?.data?.list ?? []}
         loading={!current}
@@ -83,6 +87,6 @@ export default function RoleView() {
       />
       <ListPagination label="角色分页" pageSize={query.size} page={query.page} total={current?.data?.total ?? 0} disabled={!current}
         onChange={(page, size) => setQuery({ ...query, page, size })} />
-    </div>
+    </Flex>
   );
 }

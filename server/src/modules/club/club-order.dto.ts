@@ -130,6 +130,14 @@ export class ClubOrderQuery extends ClubCursorPageQuery {
   source?: OrderSource;
 }
 
+export class PendingAssignmentQuery extends ClubOrderQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(1, 120)
+  recipientGameAccount?: string;
+}
+
 export class DispatchPricingQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(COMMISSION_BASES)

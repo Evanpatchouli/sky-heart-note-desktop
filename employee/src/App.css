@@ -151,19 +151,7 @@
   font-weight: 650;
 }
 .club-claim-dispatch:hover { background: #284da6; color: #fff; }
-.club-claim-filters { display: flex; flex-wrap: wrap; gap: 4px; padding-block-end: 9px; border-block-end: 1px solid #dbe2eb; }
-.club-claim-filters button {
-  min-height: 44px;
-  padding: 4px 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: #526477;
-  font: inherit;
-  cursor: pointer;
-}
-.club-claim-filters button[aria-pressed="true"] { color: #355bc1; background: #e8eefb; font-weight: 650; }
-.club-claim-filters button:focus-visible, .club-claim-dispatch:focus-visible { outline: 2px solid #355bc1; outline-offset: 2px; }
+.club-claim-dispatch:focus-visible { outline: 2px solid #355bc1; outline-offset: 2px; }
 .club-claim-layout {
   display: grid;
   grid-template-columns: minmax(250px, 2fr) minmax(0, 3fr);

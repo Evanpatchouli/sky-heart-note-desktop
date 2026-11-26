@@ -53,7 +53,7 @@ export function AssignmentList({ orders, onOpen }: { orders: AssignmentRow[]; on
   </li>)}</ul>;
 }
 
-const columns: { key: SortKey; label: string }[] = [
+export const assignmentSortColumns: { key: SortKey; label: string }[] = [
   { key: "name", label: "订单名称" }, { key: "hearts", label: "我的份额" },
   { key: "observed", label: "实际到账" }, { key: "endDate", label: "本人排期" },
 ];
@@ -62,7 +62,7 @@ export function AssignmentTable({ orders, sort, onSort, onOpen, scrollKey }: {
   orders: AssignmentRow[]; sort: TableSort; onSort: (sort: TableSort) => void; onOpen: OpenOrder; scrollKey: string;
 }) {
   const scroll = useWorkspaceScroll<HTMLDivElement>(scrollKey, true, "scrollLeft");
-  const header = ({ key, label }: (typeof columns)[number]) => <th key={key} scope="col" aria-sort={sort.key === key
+  const header = ({ key, label }: (typeof assignmentSortColumns)[number]) => <th key={key} scope="col" aria-sort={sort.key === key
     ? sort.descending ? "descending" : "ascending" : undefined}>
     <button type="button" onClick={() => onSort({ key, descending: sort.key === key ? !sort.descending : false })}>
       {label} {sort.key === key ? sort.descending ? <ArrowDownOutlined /> : <ArrowUpOutlined /> : null}
@@ -70,7 +70,7 @@ export function AssignmentTable({ orders, sort, onSort, onOpen, scrollKey }: {
   </th>;
   return <div className="assignment-overflow" role="region" aria-label="承接属性表" tabIndex={0} {...scroll}>
     <table className="assignment-table">
-      <thead><tr>{header(columns[0])}<th scope="col">状态</th><th scope="col">派单人</th><th scope="col">老板</th>{columns.slice(1).map(header)}<th scope="col">本人余量</th></tr></thead>
+      <thead><tr>{header(assignmentSortColumns[0])}<th scope="col">状态</th><th scope="col">派单人</th><th scope="col">老板</th>{assignmentSortColumns.slice(1).map(header)}<th scope="col">本人余量</th></tr></thead>
       <tbody>{orders.map(order => <tr key={order.id}>
         <th scope="row"><button type="button" data-assignment={order.id} onClick={() => onOpen(order.id)}><AssignmentTitle order={order} /></button></th>
         <td><StatusLabel order={order} /></td>

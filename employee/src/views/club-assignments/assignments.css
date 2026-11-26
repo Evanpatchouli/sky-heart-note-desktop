@@ -21,9 +21,9 @@
   background: #fff;
 }
 
-.assignment-surface :is(button, input, select), .assignment-date-toolbar label { font: inherit; color: inherit; }
-.assignment-surface button { cursor: pointer; }
-.assignment-surface button:disabled { cursor: default; opacity: .5; }
+.assignment-surface :where(.assignment-tabs, [role="tabpanel"]) :is(button, input, select), .assignment-date-toolbar label { font: inherit; color: inherit; }
+.assignment-surface :where(.assignment-tabs, [role="tabpanel"]) button { cursor: pointer; }
+.assignment-surface :where(.assignment-tabs, [role="tabpanel"]) button:disabled { cursor: default; opacity: .5; }
 .assignment-surface .sky-list-pagination { padding: 0 12px 12px; }
 .assignment-page :focus-visible, .assignment-surface :focus-visible { outline: 2px solid var(--assignment-blue); outline-offset: -2px; }
 .assignment-surface h2 { margin: 0; font-size: 15px; }
@@ -46,30 +46,12 @@
 .assignment-tabs button:hover { background: #f4f6f9; }
 .assignment-tabs button[aria-selected="true"] { color: var(--assignment-ink); border-bottom-color: var(--assignment-ink); font-weight: 700; }
 
-.assignment-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.assignment-filter {
   padding: 8px 12px;
   border-bottom: 1px solid var(--assignment-border);
 }
-.assignment-controls label {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: 42px;
-  gap: 7px;
-  padding-inline: 9px;
-  color: var(--assignment-muted);
-  border: 1px solid var(--assignment-border);
-  border-radius: 7px;
-}
-.assignment-controls label:focus-within { outline: 2px solid var(--assignment-blue); outline-offset: -2px; }
-.assignment-controls input, .assignment-controls select { min-width: 0; flex: 1; min-height: 42px; border: 0; background: transparent; }
-.assignment-controls input:focus-visible, .assignment-controls select:focus-visible { outline: 0; }
-.assignment-controls > span { margin-inline-start: auto; color: var(--assignment-muted); font-size: 13px; }
-.assignment-refresh, .assignment-date-toolbar button {
+.assignment-filter-total { display: block; color: var(--assignment-muted); font-size: 13px; }
+.assignment-date-toolbar button {
   min-width: 44px;
   min-height: 44px;
   padding-inline: 8px;
@@ -77,7 +59,7 @@
   border-radius: 6px;
   background: transparent;
 }
-.assignment-refresh:hover, .assignment-date-toolbar button:hover { background: #f4f6f9; }
+.assignment-date-toolbar button:hover { background: #f4f6f9; }
 .assignment-overflow, .assignment-calendar-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
 .assignment-empty { margin-block: 1.5rem; }
 .assignment-detail-page { max-width: 960px; margin-inline: auto; }
@@ -245,10 +227,8 @@
 @media (width < 600px) {
   .assignment-tabs { padding-inline: 3px; }
   .assignment-tabs button { flex: 1; gap: 3px; padding-inline: 2px; font-size: 13px; }
-  .assignment-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; padding: 5px 8px; }
-  .assignment-controls > span { margin-inline: 0; }
-  .assignment-refresh { justify-self: end; grid-column: 2; }
-  .assignment-controls input, .assignment-controls select, .assignment-form-dates input { font-size: 16px; }
+  .assignment-filter { padding-inline: 8px; }
+  .assignment-form-dates input { font-size: 16px; }
   .assignment-date-toolbar h2 { flex: 1 1 125px; }
   .assignment-date-toolbar label { order: 2; }
   .assignment-timeline { --assignment-name-width: 131px; }

@@ -1,12 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, InputNumber, Select, Tag, Typography } from "antd";
 import { parseYuanAsCents, type ClubWithdrawal } from "@sky-club/common";
+import type { ListFilterField } from "@sky-club/common/list-filters";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
+import FilteredRecordList from "#/components/FilteredRecordList";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
 import { money, showDate } from "./adjustment-summary";
 
 const status = { pending: "待审批", approved: "已批准，待实付", rejected: "已驳回", paid: "已付清" };
+type WithdrawalFilters = { id?: string; status?: ClubWithdrawal["status"]; memberId?: string };
+const withdrawalIdField: ListFilterField<WithdrawalFilters> = {
+  name: "id", label: "申请编号", width: 190, control: <Input allowClear placeholder="输入申请编号" maxLength={120} />,
+};
+const withdrawalFields: ListFilterField<WithdrawalFilters>[] = [
+  withdrawalIdField,
+  { name: "status", label: "提现状态", width: 150, control: <Select allowClear placeholder="全部状态"
+    options={Object.entries(status).map(([value, label]) => ({ value, label }))} /> },
+];
+const reviewFields: ListFilterField<WithdrawalFilters>[] = [withdrawalIdField,
+  { name: "memberId", label: "团员 ID", width: 126, control: <Input allowClear placeholder="输入团员 ID" maxLength={4} /> },
+];
+
+function matchesWithdrawal(row: ClubWithdrawal, filters: WithdrawalFilters) {
+  const id = filters.id?.trim().toLowerCase();
+  const memberId = filters.memberId?.trim().toUpperCase();
+  return (!id || row.id.toLowerCase().includes(id)) && (!filters.status || row.status === filters.status)
+    && (!memberId || row.memberUserId.includes(memberId));
+}
 
 function WithdrawalDetails({ row }: { row: ClubWithdrawal }) {
   const paid = row.payments.reduce((sum, payment) => sum + payment.amountCents, 0);
@@ -77,7 +98,7 @@ export function Withdrawals({ onSaved }: { onSaved: () => void }) {
     }
     finally { lock.current = false; setBusy(false); }
   }
-  return <Card size="small" title="提现申请" extra={<Button onClick={list.refresh}>刷新进度</Button>}>
+  return <Card size="small" title="提现申请">
     <Flex vertical gap="middle">
       <Typography.Text type="secondary">申请经团长或副团长批准后，由财务线下打款并登记实付，登记后扣减余额。</Typography.Text>
       {initialRequest && request.current ? <Alert type="warning" showIcon title="上次申请结果待确认，请重试原申请以核对。" /> : null}
@@ -88,7 +109,9 @@ export function Withdrawals({ onSaved }: { onSaved: () => void }) {
         <Button htmlType="submit" type="primary" loading={busy}>{request.current ? "重试申请" : "提交申请"}</Button>
       </Form>
       {error ? <Alert type="error" showIcon title={error} /> : null}{result ? <Alert type="success" showIcon title={result} /> : null}
-      {list.error ? <Alert type="error" showIcon title={list.error} /> : !list.items ? <Spin aria-label="加载提现申请" /> : list.items.length ? list.items.map(row => <Card size="small" key={row.id}><WithdrawalDetails row={row} /></Card>) : <Empty description="暂无提现申请" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+      <FilteredRecordList<ClubWithdrawal, WithdrawalFilters> label="提现申请" fields={withdrawalFields} defaults={{}}
+        items={list.items} error={list.error} refresh={list.refresh} empty="暂无提现申请"
+        matches={matchesWithdrawal} renderItem={row => <Card size="small" key={row.id}><WithdrawalDetails row={row} /></Card>} />
     </Flex>
   </Card>;
 }
@@ -106,12 +129,13 @@ export function WithdrawalReviews() {
     finally { lock.current = false; setBusy(false); }
   }
   return <Flex vertical gap="middle">
-    <Button onClick={list.refresh} style={{ alignSelf: "flex-end" }}>刷新审批</Button>
     <Typography.Text type="secondary">批准不会扣减余额，财务登记实际线下打款后才入账。</Typography.Text>
-    {error || list.error ? <Alert type="error" showIcon title={error || list.error} /> : null}
-    {!list.items ? <Spin aria-label="加载提现审批" /> : list.items.length ? list.items.map(row => <Card size="small" key={row.id}>
-      <WithdrawalDetails row={row} />
-      {row.status === "pending" ? <Flex gap="small" style={{ marginTop: 12 }}><Button type="primary" disabled={busy} onClick={() => void decide(row.id, "approved")}>批准</Button><Button danger disabled={busy} onClick={() => void decide(row.id, "rejected")}>驳回</Button></Flex> : null}
-    </Card>) : <Empty description="暂无提现审批" />}
+    {error ? <Alert type="error" showIcon title={error} /> : null}
+    <FilteredRecordList<ClubWithdrawal, WithdrawalFilters> label="提现审批" fields={reviewFields} defaults={{}}
+      items={list.items} error={list.error} refresh={list.refresh} empty="暂无提现审批" matches={matchesWithdrawal}
+      renderItem={row => <Card size="small" key={row.id}>
+        <WithdrawalDetails row={row} />
+        {row.status === "pending" ? <Flex gap="small" style={{ marginTop: 12 }}><Button type="primary" disabled={busy} onClick={() => void decide(row.id, "approved")}>批准</Button><Button danger disabled={busy} onClick={() => void decide(row.id, "rejected")}>驳回</Button></Flex> : null}
+      </Card>} />
   </Flex>;
 }

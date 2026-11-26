@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { AppstoreOutlined, ArrowLeftOutlined, BarsOutlined, CalendarOutlined, FilterOutlined, OrderedListOutlined, SearchOutlined, TableOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Flex, Spin } from "antd";
+import { AppstoreOutlined, ArrowLeftOutlined, BarsOutlined, CalendarOutlined, OrderedListOutlined, TableOutlined } from "@ant-design/icons";
+import { Alert, Button, Empty, Flex, Input, Select, Spin } from "antd";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { useWorkspaceScroll } from "../workspace-scroll";
 import AssignmentDetail from "./assignment-detail";
 import { AssignmentDates, businessToday } from "./date-views";
 import PersonalScheduleDialog from "./personal-schedule";
-import { AssignmentKanban, AssignmentList, AssignmentTable, type TableSort } from "./record-views";
+import { AssignmentKanban, AssignmentList, AssignmentTable, assignmentSortColumns, type TableSort } from "./record-views";
 import { type AssignmentRow, type PersonalSchedule, type ScheduleDates, assignmentStatuses, requestMessage } from "./types";
 import "./assignments.css";
 
@@ -30,16 +31,33 @@ const views = [
 ] as const;
 type View = (typeof views)[number]["id"];
 type Preferences = { search: string; status: string; date: string; sort: TableSort };
+type AssignmentFilters = { search?: string; status?: string; sort?: TableSort["key"]; direction?: "asc" | "desc" };
+const defaultAssignmentFilters: AssignmentFilters = { search: "", status: "", sort: "name", direction: "asc" };
+const defaultSort: TableSort = { key: "name", descending: false };
+const assignmentFields: ListFilterField<AssignmentFilters>[] = [
+  { name: "search", label: "关键词", width: 240, control: <Input allowClear maxLength={120} placeholder="收心号、单号或派单人" /> },
+  { name: "status", label: "承接状态", width: 140, control: <Select options={[
+    { value: "", label: "全部状态" },
+    ...Object.entries(assignmentStatuses).map(([value, label]) => ({ value, label })),
+  ]} /> },
+];
+const tableFields: ListFilterField<AssignmentFilters>[] = [
+  ...assignmentFields,
+  { name: "sort", label: "排序字段", width: 144, advanced: true,
+    control: <Select options={assignmentSortColumns.map(({ key, label }) => ({ value: key, label }))} /> },
+  { name: "direction", label: "排序方向", width: 120, advanced: true,
+    control: <Select options={[{ value: "asc", label: "升序" }, { value: "desc", label: "降序" }]} /> },
+];
 
 function defaultPreferences(key: string): Preferences {
-  const fallback: Preferences = { search: "", status: "", date: businessToday(), sort: { key: "name", descending: false } };
+  const fallback: Preferences = { search: "", status: "", date: businessToday(), sort: defaultSort };
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "null") as Partial<Preferences> | null;
     if (!saved) return fallback;
     const date = saved.date && /^\d{4}-\d{2}-\d{2}$/.test(saved.date) && Number.isFinite(Date.parse(saved.date)) ? saved.date : fallback.date;
     const status = saved.status && Object.hasOwn(assignmentStatuses, saved.status) ? saved.status : "";
-    const sort = saved.sort && ["name", "hearts", "observed", "endDate"].includes(saved.sort.key) && typeof saved.sort.descending === "boolean" ? saved.sort : fallback.sort;
-    return { date, status, sort, search: typeof saved.search === "string" ? saved.search : "" };
+    const sort = saved.sort && assignmentSortColumns.some(column => column.key === saved.sort?.key) && typeof saved.sort.descending === "boolean" ? saved.sort : fallback.sort;
+    return { date, status, sort, search: typeof saved.search === "string" ? saved.search.trim().slice(0, 120) : "" };
   } catch { return fallback; }
 }
 
@@ -91,19 +109,18 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
   const [result, setResult] = useState<{ path: string; page: OrderPage }>();
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [querySearch, setQuerySearch] = useState(() => preferences.search.trim());
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [detailReady, setDetailReady] = useState<string>();
   const [edit, setEdit] = useState<{ order: AssignmentRow; proposed: ScheduleDates }>();
   const [feedback, setFeedback] = useState("");
   const openedFrom = useRef<string | null>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const search = useRef<HTMLInputElement>(null);
   const listView = view === "table" || view === "list";
   const path = `${route}?${new URLSearchParams({
     responsibility: "executor", assignmentView: listView ? view : "overview",
-    ...(querySearch ? { assignmentSearch: querySearch } : {}),
+    ...(preferences.search ? { assignmentSearch: preferences.search } : {}),
     ...(preferences.status ? { assignmentStatus: preferences.status } : {}),
     ...(listView ? { page: String(pageNumber), pageSize: String(pageSize) } : {}),
     ...(view === "table" ? { assignmentSort: preferences.sort.key, assignmentDirection: preferences.sort.descending ? "desc" : "asc" } : {}),
@@ -124,19 +141,18 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
   }, [preferences, preferencesKey]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setQuerySearch(preferences.search.trim()), 180);
-    return () => window.clearTimeout(timer);
-  }, [preferences.search]);
-
-  useEffect(() => {
     if (selectedId) return;
     const controller = new AbortController();
+    setLoading(true);
+    setError("");
     employeeRequest<OrderPage>(path, "GET", undefined, controller.signal).then(page => {
       if (!controller.signal.aborted) { setResult({ path, page }); setError(""); }
     }).catch(err => {
       if (controller.signal.aborted) return;
       if (err instanceof RequestError && [403, 404].includes(err.status)) setResult(undefined);
       setError(requestMessage(err));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
   }, [path, attempt, selectedId]);
@@ -153,6 +169,23 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
   }, [selectedId, orders, scroll.ref]);
 
   function reload() { setError(""); setAttempt(value => value + 1); }
+
+  function applyFilters(values: AssignmentFilters) {
+    setPageNumber(1);
+    setPreferences(previous => ({
+      ...previous,
+      search: values.search?.trim() ?? "",
+      status: values.status ?? "",
+      sort: view === "table" ? { key: values.sort ?? defaultSort.key, descending: values.direction === "desc" } : previous.sort,
+    }));
+    reload();
+  }
+
+  function clearFilters() {
+    setPageNumber(1);
+    setPreferences(previous => ({ ...previous, search: "", status: "", sort: defaultSort }));
+    reload();
+  }
 
   function setView(nextView: View) {
     setPageNumber(1);
@@ -237,29 +270,17 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
             <Icon aria-hidden="true" /><span>{label}</span>
           </button>)}
         </div>
-        <div className="assignment-controls">
-          <label><SearchOutlined /><input ref={search} type="search" maxLength={120} placeholder="搜索收心号、单号或派单人" aria-label="搜索承接订单"
-            value={preferences.search} onChange={event => {
-              setPageNumber(1);
-              setPreferences(previous => ({ ...previous, search: event.target.value }));
-            }} /></label>
-          <label><FilterOutlined /><select aria-label="筛选承接状态" value={preferences.status}
-            onChange={event => {
-              setPageNumber(1);
-              setPreferences(previous => ({ ...previous, status: event.target.value }));
-            }}>
-            <option value="">全部状态</option>
-            {Object.entries(assignmentStatuses).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
-          </select></label>
-          {page ? <span role="status">{page.total} 笔记录</span> : null}
-          <button type="button" className="assignment-refresh" onClick={reload}>刷新</button>
+        <div className="assignment-filter">
+          <ListFilterBar<AssignmentFilters> label="筛选承接订单" fields={view === "table" ? tableFields : assignmentFields}
+            values={{ search: preferences.search, status: preferences.status, sort: preferences.sort.key,
+              direction: preferences.sort.descending ? "desc" : "asc" }} defaults={defaultAssignmentFilters}
+            onSearch={applyFilters} onClear={clearFilters} onRefresh={reload} refreshing={loading} />
+          {page ? <span className="assignment-filter-total" role="status">{page.total} 笔记录</span> : null}
         </div>
         <div id="assignment-view" role="tabpanel" aria-labelledby={`assignment-tab-${view}`}>
           {!page ? !error ? <p className="assignment-date-empty" role="status">正在读取承接订单…</p> : null
             : !page.summary.allOrders ? <Empty description="暂无承接订单" className="assignment-empty"><Link to="/claim-board">进入接单区</Link></Empty>
-              : !page.items.length ? <Empty description="没有符合条件的承接记录" className="assignment-empty">
-                <Button onClick={() => { setPageNumber(1); setQuerySearch(""); setPreferences(previous => ({ ...previous, search: "", status: "" })); search.current?.focus(); }}>清除筛选</Button>
-              </Empty>
+              : !page.items.length ? <Empty description="没有符合条件的承接记录" className="assignment-empty" />
                 : view === "list" ? <AssignmentList orders={page.items} onOpen={openOrder} />
                   : view === "table" ? <AssignmentTable orders={page.items} onOpen={openOrder} sort={preferences.sort} scrollKey={horizontalContext}
                     onSort={sort => { setPageNumber(1); setPreferences(previous => ({ ...previous, sort })); }} />

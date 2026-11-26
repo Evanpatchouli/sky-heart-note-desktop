@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useOutletContext, useSearchParams } from "react-router";
-import { Alert, Button, Card, Collapse, DatePicker, Descriptions, Drawer, Empty, Flex, Form, Grid, Input, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Card, Collapse, DatePicker, Descriptions, Drawer, Empty, Flex, Grid, Input, Select, Spin, Table, Tabs, Tag, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import {
   commissionBasisLabel, commissionUnit, formatCentsAsYuan, priceAdjustmentStateLabel, settlementIssueLabel,
@@ -16,6 +16,7 @@ import ClubBalanceCard from "./club-balance";
 import WithdrawalPayments from "./withdrawal-payments";
 import FinanceOverview from "./finance-overview";
 import { ServiceOrders } from "@sky-club/common/service-orders";
+import { ListFilterBar } from "@sky-club/common/list-filters";
 import { lastPage, ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import { useLoginStore } from "@/auth/store";
 
@@ -150,10 +151,10 @@ function MobileCloseDates({ id, value, onChange }: {
 }) {
   const [from, through] = value ?? [null, null];
   return <Flex align="center" gap={6}>
-    <Input type="date" id={id} aria-label="结单开始日期" value={from?.format("YYYY-MM-DD") ?? ""}
+    <Input type="date" id={id} aria-label="结单开始日期" value={from?.format("YYYY-MM-DD") ?? ""} style={{ minWidth: 0 }}
       max={through?.format("YYYY-MM-DD")} onChange={event => onChange?.([localDate(event.target.value), through])} />
     <span aria-hidden="true">至</span>
-    <Input type="date" aria-label="结单结束日期" value={through?.format("YYYY-MM-DD") ?? ""}
+    <Input type="date" aria-label="结单结束日期" value={through?.format("YYYY-MM-DD") ?? ""} style={{ minWidth: 0 }}
       min={from?.format("YYYY-MM-DD")} onChange={event => onChange?.([from, localDate(event.target.value)])} />
   </Flex>;
 }
@@ -161,36 +162,24 @@ function MobileCloseDates({ id, value, onChange }: {
 function SettlementSearchForm({ values, onApply, onRefresh, pending }: {
   values: SettlementFilters; onApply: (values: SettlementFilters) => void; onRefresh: () => void; pending: boolean;
 }) {
-  const [form] = Form.useForm<SettlementFilters>();
   const { sm } = Grid.useBreakpoint();
-  return <Form form={form} layout="vertical" onFinish={onApply} initialValues={values}>
-    <Flex wrap align="start" gap="small">
-      <Form.Item name="orderId" label="订单 ID" rules={[{
+  return <ListFilterBar<SettlementFilters> label="结算订单筛选" values={values} fields={[
+    { name: "orderId", label: "订单 ID", width: 192, control: <Input allowClear maxLength={24} placeholder="完整 ID 或前缀" />,
+      rules: [{
         transform: (value?: string) => value?.trim(),
         pattern: /^[a-f\d]{1,24}$/i, message: "请输入完整订单 ID 或十六进制前缀",
-      }]}>
-        <Input allowClear placeholder="完整 ID 或前缀" style={{ width: 210, maxWidth: "100%" }} />
-      </Form.Item>
-      <Form.Item name="businessType" label="业务板块">
-        <Select allowClear placeholder="全部业务" options={optionList(settlementBusinessLabels)} style={{ width: 130 }} />
-      </Form.Item>
-      <Form.Item name="closed" label="结单时间范围（北京时间）" style={{ maxWidth: "100%" }}>
-        {sm ? <DatePicker.RangePicker allowEmpty={[true, true]} format="YYYY-MM-DD" placeholder={["开始日期", "结束日期"]}
-          style={{ maxWidth: "100%" }} /> : <MobileCloseDates />}
-      </Form.Item>
-      <Form.Item name="status" label="结算状态">
-        <Select allowClear placeholder="全部状态" options={optionList(settlementOrderStatusLabels)} style={{ width: 145 }} />
-      </Form.Item>
-      <Flex gap="small" style={{ paddingTop: 30 }}>
-        <Button type="primary" htmlType="submit">筛选</Button>
-        <Button onClick={() => {
-          form.setFieldsValue({ orderId: "", businessType: undefined, closed: [null, null], status: undefined });
-          onApply({});
-        }}>重置</Button>
-        <Button onClick={onRefresh} loading={pending}>刷新列表</Button>
-      </Flex>
-    </Flex>
-  </Form>;
+      }] },
+    { name: "businessType", label: "业务板块", width: 130,
+      control: <Select allowClear placeholder="全部业务" options={optionList(settlementBusinessLabels)} /> },
+    { name: "closed", label: "结单时间范围（北京时间）", width: 272,
+      rules: [{ validator: (_, range?: SettlementFilters["closed"]) =>
+        range?.[0] && range[1] && range[0].isAfter(range[1], "day")
+          ? Promise.reject(new Error("结束日期不能早于开始日期")) : Promise.resolve() }],
+      control: sm ? <DatePicker.RangePicker allowEmpty={[true, true]} format="YYYY-MM-DD" placeholder={["开始日期", "结束日期"]} />
+        : <MobileCloseDates /> },
+    { name: "status", label: "结算状态", width: 145,
+      control: <Select allowClear placeholder="全部状态" options={optionList(settlementOrderStatusLabels)} /> },
+  ]} onSearch={onApply} onClear={() => onApply({})} onRefresh={onRefresh} refreshing={pending} />;
 }
 
 function SettlementList({ onOpen, revision }: { onOpen: (id: string, type: SettlementBusiness) => void; revision: number }) {
@@ -206,7 +195,6 @@ function SettlementList({ onOpen, revision }: { onOpen: (id: string, type: Settl
   const [settled, setSettled] = useState<{ key: string; data?: SettlementOrderListPage; error?: string }>();
   const [attempt, setAttempt] = useState(0);
   const { md, lg } = Grid.useBreakpoint();
-  const filterKey = JSON.stringify([orderId, businessType, closedFrom, closedThrough, status]);
   const key = JSON.stringify([orderId, businessType, closedFrom, closedThrough, status, page, pageSize, attempt, revision]);
   const data = settled?.data ?? emptySettlementPage;
   const pending = settled?.key !== key;
@@ -258,7 +246,7 @@ function SettlementList({ onOpen, revision }: { onOpen: (id: string, type: Settl
   }, [data, error, page, pageSize, pending, setParams]);
 
   return <Flex vertical gap="small">
-    <SettlementSearchForm key={filterKey} values={{
+    <SettlementSearchForm values={{
       orderId, businessType, closed: closedFrom || closedThrough ? [localDate(closedFrom), localDate(closedThrough)] : undefined, status,
     }} onApply={updateFilters} onRefresh={() => setAttempt(value => value + 1)} pending={pending} />
     {error ? <Alert type="error" showIcon title={error} /> : null}
@@ -299,20 +287,26 @@ function SettlementDetail({ orderId, calculationId, compact, onChange, onClosed 
   const [data, setData] = useState<AdminSettlement | AdminGiftSettlement>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [refreshing, setRefreshing] = useState(true);
   useEffect(() => {
     let active = true;
     getSettlement(orderId, calculationId).then(result => {
       if (!active) return;
       if (result) setData(result);
       else setError("没有返回结算数据");
-    }).catch(reason => { if (active) setError(requestError(reason)); });
+    }).catch(reason => { if (active) setError(requestError(reason)); })
+      .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [orderId, calculationId, attempt]);
-  const refresh = () => { setData(undefined); setError(""); setAttempt(value => value + 1); };
+  function refresh() {
+    setRefreshing(true);
+    setError("");
+    setAttempt(value => value + 1);
+  }
   if (error) return <Alert type="error" showIcon title={error} action={<Button onClick={refresh}>重试</Button>} />;
   if (!data) return <Spin aria-label="加载结算核算" />;
   if ("priceUnit" in data) return <GiftSettlementDetail data={data} history={!!calculationId}
-    compact={compact} onChange={onChange} refresh={refresh} onClosed={() => { onClosed(); refresh(); }} />;
+    compact={compact} onChange={onChange} refresh={refresh} refreshing={refreshing} onClosed={() => { setData(undefined); onClosed(); refresh(); }} />;
 
   const { pricing, receipt, totals, planned, activity, termination, priceAdjustment, priceAdjustmentHistory, finalCalculation, previousCalculation: previous } = data;
   const adjustments = [...(priceAdjustmentHistory ?? []), ...(priceAdjustment ? [priceAdjustment] : [])];
@@ -328,7 +322,7 @@ function SettlementDetail({ orderId, calculationId, compact, onChange, onClosed 
       </Tag>{finalCalculation ? calculationId ? <Tag>按历史依据核对</Tag> : <>
         <Tag>业务复核待确认</Tag><Tag>未入账</Tag>
       </> : null}</div>
-      <Button onClick={() => calculationId ? onChange() : refresh()}>{calculationId ? "查看当前核算" : "刷新核算"}</Button>
+      <Button loading={!calculationId && refreshing} onClick={() => calculationId ? onChange() : refresh()}>{calculationId ? "查看当前核算" : "刷新核算"}</Button>
     </Flex>
     {data.issues.length ? <Alert type={data.issues.some(issue => issue !== "incomplete") ? "warning" : "info"} showIcon title="核对事项"
       description={<ul style={{ marginBlock: 4, paddingLeft: 20 }}>{data.issues.map(issue => <li key={issue}>{settlementIssueLabel[issue]}</li>)}</ul>} /> : null}
@@ -406,6 +400,7 @@ function SettlementDetail({ orderId, calculationId, compact, onChange, onClosed 
         <Typography.Paragraph key={index}>第 {index + 1} 段 · {periods[segment.period]} · 付费 {segment.hearts} 颗 × <Money cents={segment.unitPriceCents} unit="颗" /> = <Money cents={segment.hearts * segment.unitPriceCents} />{segment.giftHearts ? ` · 赠心 ${segment.giftHearts} 颗` : ""}</Typography.Paragraph>) },
       { key: "reports", label: `日报依据（${data.reports.length}）`, children: <FilterableTable rowKey="id" size="small"
         dataSource={data.reports} listLabel="历史日报依据" filterLabel="搜索业务日、送心员或日报编号"
+        onRefresh={refresh} refreshing={refreshing}
         searchText={report => [report.businessDate, name(report.userId), report.id].join(" ")} columns={[
           { title: "日报", render: (_, report) => <Flex vertical>
             <span>{report.businessDate} · {name(report.userId)} · {kinds[report.kind]} V{report.version}</span>

@@ -15,10 +15,22 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { PRICING_PERIODS } from '@sky-club/common';
+import { BUSINESS_DATE_PATTERN, PRICING_PERIODS } from '@sky-club/common';
+import { ClubCursorPageQuery } from './club-order.dto';
 
 export const OBSERVED_PERIODS = [...PRICING_PERIODS, 'unconfirmed'] as const;
 export type ObservedPeriod = (typeof OBSERVED_PERIODS)[number];
+
+export class DailyReportHistoryQuery extends ClubCursorPageQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(BUSINESS_DATE_PATTERN)
+  @IsISO8601({ strict: true })
+  businessDate?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['daily', 'supplement', 'correction'])
+  kind?: 'daily' | 'supplement' | 'correction';
+}
 
 class DailyReportLineDto {
   @ValidateIf((_, value) => value !== undefined)

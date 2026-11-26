@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, Input, Modal, Spin, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, Modal, Select, Typography } from "antd";
 import { settlementCashMovementLabel, type ClubAdjustmentDecision, type GiftReportLine, type SettlementCorrection } from "@sky-club/common";
+import type { ListFilterField } from "@sky-club/common/list-filters";
+import FilteredRecordList from "#/components/FilteredRecordList";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
 import { money, showDate } from "./adjustment-summary";
 
 type Review = { row: SettlementCorrection; decision: ClubAdjustmentDecision };
 type Corrections = { records: SettlementCorrection[]; memberNames: Record<string, string | null> };
+type CorrectionFilters = { orderId?: string; kind?: SettlementCorrection["kind"] };
+const correctionLabels = { cash: "实收实退更正", daily_report: "已结单日报更正" } satisfies Record<SettlementCorrection["kind"], string>;
+const correctionFields: ListFilterField<CorrectionFilters>[] = [
+  { name: "orderId", label: "订单号", width: 190, control: <Input allowClear placeholder="输入订单号" maxLength={24} /> },
+  { name: "kind", label: "更正类型", width: 155, control: <Select allowClear placeholder="全部类型"
+    options={Object.entries(correctionLabels).map(([value, label]) => ({ value, label }))} /> },
+];
 
 export default function SettlementCorrectionApprovals() {
   const [data, setData] = useState<Corrections>();
@@ -14,6 +23,7 @@ export default function SettlementCorrectionApprovals() {
   const [result, setResult] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [review, setReview] = useState<Review>();
+  const refresh = () => setAttempt(value => value + 1);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
@@ -24,13 +34,15 @@ export default function SettlementCorrectionApprovals() {
   }, [attempt]);
 
   return <Flex vertical gap="middle">
-    <Button onClick={() => setAttempt(value => value + 1)} style={{ alignSelf: "flex-end" }}>刷新更正申请</Button>
     {result ? <Alert type="success" showIcon title={result} /> : null}
-    {error ? <Alert type="error" showIcon title={error} /> : !data ? <Spin aria-label="加载结单更正" /> :
-      data.records.length ? data.records.map(row => <Card size="small" key={`${row.orderId}:${row.requestId}`}
-        title={row.kind === "cash" ? "实收实退更正" : "已结单日报更正"}>
+    <FilteredRecordList<SettlementCorrection, CorrectionFilters> label="结单更正" fields={correctionFields} defaults={{}}
+      items={data?.records} error={error} refresh={refresh} empty="暂无待确认的结单更正"
+      matches={(row, { orderId, kind }) => (!orderId?.trim() || row.orderId.toLowerCase().includes(orderId.trim().toLowerCase()))
+        && (!kind || kind === row.kind)}
+      renderItem={row => <Card size="small" key={`${row.orderId}:${row.requestId}`}
+        title={correctionLabels[row.kind]}>
         <Flex vertical gap="small">
-          <Typography.Text>申请人 {data.memberNames[row.requestedByUserId] ?? row.requestedByUserId} · {showDate(row.requestedAt)}</Typography.Text>
+          <Typography.Text>申请人 {data?.memberNames[row.requestedByUserId] ?? row.requestedByUserId} · {showDate(row.requestedAt)}</Typography.Text>
           <Typography.Text type="secondary" copyable={{ text: row.orderId }}>订单 {row.orderId}</Typography.Text>
           <Typography.Text>更正原因 · {row.reason}</Typography.Text>
           {row.kind === "cash" ? <>
@@ -46,12 +58,12 @@ export default function SettlementCorrectionApprovals() {
             <Button danger onClick={() => setReview({ row, decision: "rejected" })}>驳回更正</Button>
           </Flex>
         </Flex>
-      </Card>) : <Empty description="暂无待确认的结单更正" />}
+      </Card>} />
     {review ? <ReviewCorrection review={review} close={() => setReview(undefined)} onSaved={row => {
       setReview(undefined);
       setResult(row.status === "approved" ? "更正已生效" : "更正已驳回");
       setData(previous => previous ? { ...previous, records: previous.records.filter(item => item.orderId !== row.orderId || item.requestId !== row.requestId) } : previous);
-      setAttempt(value => value + 1);
+      refresh();
     }} /> : null}
   </Flex>;
 }

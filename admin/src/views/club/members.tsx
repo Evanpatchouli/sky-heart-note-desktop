@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import { Alert, App, Button, Card, Drawer, Empty, Flex, Form, Grid, Input, Modal, Radio, Select, Spin, Table, Tag, Typography, type TableColumnsType } from "antd";
 import { serviceBusinessLabels } from "@sky-club/common";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { ListPagination } from "@sky-club/common/pagination";
 import { getClubMemberOrders, getClubMembers, setClubMemberDispatcher, type ClubMember, type ClubMemberOrderSort, type MemberOrderBusiness, type MemberOrderResponsibility, type MemberOrderSource } from "@/api/club.api";
 import type { AdminClubContext } from "../home";
@@ -9,6 +10,8 @@ import { sourceLabels } from "./dashboard-shared";
 import { useListSearchParams, usePageCorrection } from "./list-search-params";
 
 type MemberRecordSelection = { member: ClubMember; responsibility: MemberOrderResponsibility };
+type MemberFilters = { q?: string; dispatcher?: "all" | "marked" | "unmarked"; sort?: ClubMemberOrderSort };
+type MemberOrderFilters = { business?: MemberOrderBusiness; source?: MemberOrderSource };
 
 const businessLabels = { heart_delivery: "送心", ...serviceBusinessLabels } satisfies Record<MemberOrderBusiness, string>;
 const businesses = Object.keys(businessLabels) as MemberOrderBusiness[];
@@ -19,6 +22,14 @@ const memberSortOptions: { value: ClubMemberOrderSort; label: string }[] = [
   { value: "dispatcher-asc", label: "负责派单从少到多" },
   { value: "executor-desc", label: "参与承接从多到少" },
   { value: "executor-asc", label: "参与承接从少到多" },
+];
+const memberDefaults: MemberFilters = { dispatcher: "all", sort: "id" };
+const memberFilterFields: ListFilterField<MemberFilters>[] = [
+  { name: "q", label: "团员昵称或 ID", width: 190, control: <Input allowClear placeholder="输入团员昵称或 ID" maxLength={120} /> },
+  { name: "dispatcher", label: "派单标记", width: 145, control: <Select options={[
+    { value: "all", label: "全部派单标记" }, { value: "marked", label: "已标记派单" }, { value: "unmarked", label: "未标记" },
+  ]} /> },
+  { name: "sort", label: "排序", width: 170, control: <Select options={memberSortOptions} /> },
 ];
 const memberOrderStatuses: Record<string, string> = {
   draft: "草稿", pending_assignment: "待分配派单人", pending_dispatch: "待派单", pending: "待派单",
@@ -79,6 +90,11 @@ function MemberList({ canReadOrders }: { canReadOrders: boolean }) {
     setRevision(value => value + 1);
   }
 
+  function apply({ q, dispatcher, sort }: MemberFilters) {
+    update({ q: q?.trim() || undefined, dispatcher: dispatcher === "all" ? undefined : dispatcher,
+      sort: sort === "id" ? undefined : sort, page: undefined });
+  }
+
   function edit(member: ClubMember) {
     setDispatcher(member.dispatcher);
     setSaveError("");
@@ -129,16 +145,8 @@ function MemberList({ canReadOrders }: { canReadOrders: boolean }) {
   ];
 
   return <>
-    <Flex wrap gap="small">
-      <Input.Search key={search} defaultValue={search} allowClear aria-label="搜索团员昵称或 ID" placeholder="搜索团员昵称或 ID" maxLength={120}
-        style={{ width: 240, maxWidth: "100%" }} onSearch={value => update({ q: value.trim() || undefined, page: undefined })} />
-      <Select<"all" | "marked" | "unmarked"> aria-label="筛选派单标记" value={filter ?? "all"} style={{ width: 150 }}
-        options={[{ value: "all", label: "全部派单标记" }, { value: "marked", label: "已标记派单" }, { value: "unmarked", label: "未标记" }]}
-        onChange={value => update({ dispatcher: value === "all" ? undefined : value, page: undefined })} />
-      <Select<ClubMemberOrderSort> aria-label="团员排序" value={sort} style={{ width: 170 }}
-        options={memberSortOptions} onChange={value => update({ sort: value === "id" ? undefined : value, page: undefined })} />
-      <Button onClick={refresh}>刷新团员</Button>
-    </Flex>
+    <ListFilterBar<MemberFilters> label="团员筛选" values={{ q: search, dispatcher: filter ?? "all", sort }} defaults={memberDefaults}
+      fields={memberFilterFields} onSearch={apply} onClear={() => apply(memberDefaults)} onRefresh={refresh} refreshing={!current} />
     <Typography.Text type="secondary">笔数合计送心、代跑和陪玩订单。同一团员在同单承接多份，仅计一笔。</Typography.Text>
     {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={refresh}>重试</Button>} />
       : <><Table rowKey="userId" columns={columns} dataSource={current?.data?.items ?? []} loading={!current} size="small"
@@ -172,8 +180,8 @@ function MemberList({ canReadOrders }: { canReadOrders: boolean }) {
 
 function MemberOrders({ selection: { member, responsibility }, canReadOrders }: { selection: MemberRecordSelection; canReadOrders: boolean }) {
   const { params, page, pageSize, update, changePage } = useListSearchParams("memberOrdersPage", "memberOrdersPageSize");
-  const business = businesses.find(item => item === params.get("memberBusiness"))
-    ?? businesses.find(item => member.orderCounts[item][responsibility] > 0) ?? "heart_delivery";
+  const defaultBusiness = businesses.find(item => member.orderCounts[item][responsibility] > 0) ?? "heart_delivery";
+  const business = businesses.find(item => item === params.get("memberBusiness")) ?? defaultBusiness;
   const sourceParam = params.get("memberSource");
   const source = sourceParam && Object.hasOwn(sourceLabels, sourceParam) ? sourceParam as MemberOrderSource : undefined;
   const [revision, setRevision] = useState(0);
@@ -181,6 +189,7 @@ function MemberOrders({ selection: { member, responsibility }, canReadOrders }: 
   const key = JSON.stringify([business, source, page, pageSize, revision]);
   const current = result?.key === key ? result : undefined;
   const { userId } = member;
+  const refresh = () => setRevision(value => value + 1);
 
   useEffect(() => {
     let active = true;
@@ -190,16 +199,19 @@ function MemberOrders({ selection: { member, responsibility }, canReadOrders }: 
   }, [userId, business, responsibility, source, page, pageSize, key]);
   usePageCorrection(page, pageSize, current?.records?.total, changePage);
 
+  function apply(values: MemberOrderFilters) {
+    update({ memberBusiness: values.business === defaultBusiness ? undefined : values.business,
+      memberSource: values.source, memberOrdersPage: undefined });
+  }
+
   return <Flex vertical gap="middle">
-    <Flex wrap gap="small">
-      <Select<MemberOrderBusiness> aria-label="订单记录业务" value={business} style={{ minWidth: 150 }}
-        options={businesses.map(value => ({ value, label: `${businessLabels[value]} · ${member.orderCounts[value][responsibility]} 笔` }))}
-        onChange={value => update({ memberBusiness: value, memberOrdersPage: undefined })} />
-      <Select<MemberOrderSource> aria-label="团员订单来源" allowClear placeholder="全部来源" value={source} style={{ minWidth: 140 }}
-        options={Object.entries(sourceLabels).map(([value, label]) => ({ value: value as MemberOrderSource, label }))}
-        onChange={value => update({ memberSource: value, memberOrdersPage: undefined })} />
-    </Flex>
-    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={() => setRevision(value => value + 1)}>重试</Button>} />
+    <ListFilterBar<MemberOrderFilters> label="团员订单筛选" values={{ business, source }} defaults={{ business: defaultBusiness }} fields={[
+      { name: "business", label: "业务板块", width: 150, control: <Select<MemberOrderBusiness>
+        options={businesses.map(value => ({ value, label: `${businessLabels[value]} · ${member.orderCounts[value][responsibility]} 笔` }))} /> },
+      { name: "source", label: "订单来源", width: 140, control: <Select<MemberOrderSource> allowClear placeholder="全部来源"
+        options={Object.entries(sourceLabels).map(([value, label]) => ({ value: value as MemberOrderSource, label }))} /> },
+    ]} onSearch={apply} onClear={() => apply({})} onRefresh={refresh} refreshing={!current} />
+    {current?.error ? <Alert type="error" showIcon title={current.error} action={<Button onClick={refresh}>重试</Button>} />
       : !current?.records ? <Spin aria-label="加载团员订单记录" />
       : current.records.items.length ? current.records.items.map(row => {
         const params: Record<string, string> = business === "heart_delivery" ? { order: row.id } : { business, serviceOrder: row.id };

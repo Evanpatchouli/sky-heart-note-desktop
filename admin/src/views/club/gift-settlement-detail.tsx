@@ -38,12 +38,13 @@ function actualHearts(item: GiftSettlementProgress) {
     : `${item.actualReceivedHearts} 颗`;
 }
 
-export default function GiftSettlementDetail({ data, history, compact, onChange, refresh, onClosed }: {
+export default function GiftSettlementDetail({ data, history, compact, onChange, refresh, refreshing, onClosed }: {
   data: AdminGiftSettlement;
   history: boolean;
   compact: boolean;
   onChange: (id?: string) => void;
   refresh: () => void;
+  refreshing: boolean;
   onClosed: () => void;
 }) {
   const { cash, finalCalculation, previousCalculation, pricing, receipt, termination } = data;
@@ -54,7 +55,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
   const closeLock = useRef(false);
   const name = (id: string) => data.memberNames[id] ? `${data.memberNames[id]} · ${id}` : id;
   async function confirmClose() {
-    if (history || !data.canClose || !finalCalculation || closeLock.current) return;
+    if (history || refreshing || !data.canClose || !finalCalculation || closeLock.current) return;
     if (request.current?.calculationId !== finalCalculation.id) request.current = { requestId: crypto.randomUUID(), calculationId: finalCalculation.id };
     closeLock.current = true;
     setClosing(true);
@@ -78,8 +79,8 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         {data.stopped ? <Tag>已停送</Tag> : null}
       </div>
       <Flex gap="small" wrap>
-        <Button onClick={() => history ? onChange() : refresh()}>{history ? "查看当前核算" : "刷新核算"}</Button>
-        {!history && data.canClose && finalCalculation ? <Button type="primary" onClick={() => { setCloseError(""); setConfirming(true); }}>确认结单入账</Button> : null}
+        <Button disabled={closing} loading={!history && refreshing} onClick={() => history ? onChange() : refresh()}>{history ? "查看当前核算" : "刷新核算"}</Button>
+        {!history && data.canClose && finalCalculation ? <Button disabled={refreshing} type="primary" onClick={() => { setCloseError(""); setConfirming(true); }}>确认结单入账</Button> : null}
       </Flex>
     </Flex>
     <Modal open={confirming} title="确认结单入账" okText="确认入账" cancelText="取消" confirmLoading={closing}
@@ -100,6 +101,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
       <Typography.Title level={5}>结单原始分录</Typography.Title>
       <FilterableTable rowKey={entry => `${entry.eventId}:${entry.memberUserId ?? "club"}`} size="small" dataSource={data.postings}
         listLabel="分录明细" filterLabel="搜索账户、科目或流水号"
+        onRefresh={refresh} refreshing={refreshing || closing}
         searchText={entry => [entry.memberUserId ? name(entry.memberUserId) : "团费", postingLabel(entry), entry.eventId].join(" ")} columns={[
         { title: "账户及科目", render: (_, entry) => <Flex vertical style={{ overflowWrap: "anywhere" }}>
           <Typography.Text strong>{entry.memberUserId ? name(entry.memberUserId) : "团费"} · {postingLabel(entry)}</Typography.Text>
@@ -145,6 +147,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
         return value === undefined ? [] : [{ key, label, children: money(value) }];
       })} /> : null}
     <FilterableTable rowKey="key" size="small" listLabel="分配明细" filterLabel="搜索分配项目" searchText={row => row.label}
+      onRefresh={refresh} refreshing={refreshing || closing}
       dataSource={[
         ...distribution,
         ...(data.totals.customerCompensationCents !== undefined ? [
@@ -168,6 +171,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
       ]} />,
     }))} />
     <FilterableTable rowKey="userId" size="small" listLabel="送心员报酬" filterLabel="搜索送心员昵称或 ID"
+      onRefresh={refresh} refreshing={refreshing || closing}
       searchText={member => name(member.userId)} dataSource={data.members} expandable={{
       expandedRowRender: member => member.segments.map(segment => <div key={segment.segmentIndex}>
         <Typography.Text strong>第 {segment.segmentIndex + 1} 段 · {segment.deliveredGiftTimes}/{segment.agreedGiftTimes} 次 · {actualHearts(segment)}</Typography.Text>
@@ -224,6 +228,7 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
       { key: "reports", label: `日报依据（${data.reports.length} 个版本）`, children:
         <FilterableTable rowKey="id" size="small" dataSource={data.reports} listLabel="日报依据"
           filterLabel="搜索业务日、送心员或日报编号"
+          onRefresh={refresh} refreshing={refreshing || closing}
           searchText={report => [report.businessDate, name(report.userId), report.id].join(" ")} expandable={{
           expandedRowRender: report => <Flex vertical>
             {report.reason ? <Typography.Text>{report.reason}</Typography.Text> : null}

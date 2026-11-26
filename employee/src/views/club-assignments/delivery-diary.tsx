@@ -5,10 +5,11 @@ import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { employeeRequest } from "#/service/request";
 import ClubDeliveryPeriods from "#/components/ClubDeliveryPeriods";
+import ReportFilters, { reportHistoryQuery, type ReportFilterValues } from "#/components/ReportFilters";
 import DeliveryReportForm, { periodLabels, type ReportDraft } from "./delivery-report-form";
 import { type AssignedOrder, type DeliveryProgress, type ReportLine, type ReportRecord, requestMessage, totalHearts } from "./types";
 
-type HistoryPage = { items: ReportRecord[]; total: number };
+type HistoryPage = { items: ReportRecord[]; page: number; total: number };
 type RequestBody = { requestId: string; lines: ReportLine[]; reason?: string };
 type Pending = RequestBody & (
   | { kind: "daily" | "supplement"; shareId: string; accountId: string; businessDate: string }
@@ -54,25 +55,42 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
   const [page, setPage] = useState<HistoryPage>();
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [filters, setFilters] = useState<ReportFilterValues>({});
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [draft, setDraft] = useState<ReportDraft>();
   const [pending, setPending] = useState(() => readPending(storageKey));
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "warning"; title: string }>();
   const inFlight = useRef<AbortController>(undefined);
+  const historyPath = `${historyRoute}?${reportHistoryQuery(pageNumber, pageSize, filters)}`;
+
+  function reload() {
+    setAttempt(value => value + 1);
+  }
+
+  function applyFilters(values: ReportFilterValues) {
+    setPage(undefined);
+    setPageNumber(1);
+    setFilters(values);
+    reload();
+  }
 
   useEffect(() => {
     const controller = new AbortController();
-    const path = `${historyRoute}?${new URLSearchParams({ page: String(pageNumber), pageSize: String(pageSize) })}`;
-    employeeRequest<HistoryPage>(path, "GET", undefined, controller.signal).then(value => {
+    setLoading(true);
+    setHistoryError("");
+    employeeRequest<HistoryPage>(historyPath, "GET", undefined, controller.signal).then(value => {
       if (controller.signal.aborted) return;
       setPage(value);
-      setHistoryError("");
     }).catch(error => {
       if (!controller.signal.aborted) setHistoryError(requestMessage(error));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [pageNumber, pageSize, historyRoute, refresh]);
+  }, [historyPath, refresh, attempt]);
 
   useEffect(() => () => inFlight.current?.abort(), []);
 
@@ -150,9 +168,10 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
       {feedback ? <Alert type={feedback.type} showIcon title={feedback.title} /> : null}
       {pending ? <Alert type="warning" showIcon title="提交结果待确认" description="重试会沿用本次提交的内容和标识。"
         action={<Button loading={saving} disabled={disabled} onClick={() => { void submit(pending, true); }}>重试本次提交</Button>} /> : null}
-      {historyError ? <Alert type="error" showIcon title={historyError} action={<Button onClick={onSaved}>重试</Button>} /> : null}
+      <Typography.Text strong>日报历史</Typography.Text>
+      <ReportFilters label="筛选按颗日报" values={filters} onSearch={applyFilters} onRefresh={reload} refreshing={loading} />
+      {historyError ? <Alert type="error" showIcon title={historyError} action={<Button onClick={reload}>重试</Button>} /> : null}
       {page ? <>
-        <Typography.Text strong>日报历史</Typography.Text>
         {page.items.length ? <ul className="club-share-list club-report-history">
           {page.items.map(record => <li key={record.id}>
             <div>
@@ -176,7 +195,7 @@ export default function DeliveryDiary({ order, delivery, route, refresh, disable
             {record.version === record.latestVersion ? <Button disabled={formDisabled} onClick={() => setDraft({ kind: "correction", record })}>申请更正</Button> : null}
           </li>)}
         </ul> : <Typography.Text type="secondary">暂无日报</Typography.Text>}
-        <ListPagination page={pageNumber} pageSize={pageSize} total={page.total} label="履约日报分页"
+        <ListPagination page={page.page} pageSize={pageSize} total={page.total} label="履约日报分页" disabled={loading}
           onChange={(page, size) => { setPage(undefined); setPageNumber(page); setPageSize(size); }} />
       </> : historyError ? null : <Spin aria-label="加载日报历史" />}
     </Flex>

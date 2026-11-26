@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, Input, Modal, Spin, Tabs, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, Modal, Select, Tabs, Typography } from "antd";
 import type { ClubAdjustmentDecision, ClubAdjustmentList, ClubAdjustmentRecord } from "@sky-club/common";
+import type { ListFilterField } from "@sky-club/common/list-filters";
 import { useAuthSession } from "@sky-club/common/web-auth";
+import FilteredRecordList from "#/components/FilteredRecordList";
 import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
@@ -11,6 +13,12 @@ import { WithdrawalReviews } from "./withdrawals";
 
 const route = "club/financial-adjustments";
 type Decision = { row: ClubAdjustmentRecord; decision: ClubAdjustmentDecision };
+type AdjustmentFilters = { orderId?: string; kind?: ClubAdjustmentRecord["kind"] };
+const adjustmentFields: ListFilterField<AdjustmentFilters>[] = [
+  { name: "orderId", label: "订单号", width: 190, control: <Input allowClear placeholder="输入订单号" maxLength={24} /> },
+  { name: "kind", label: "调整类型", width: 140, control: <Select allowClear placeholder="全部类型"
+    options={[{ value: "member_penalty", label: "罚款" }, { value: "customer_compensation", label: "额外补偿" }]} /> },
+];
 
 export default function AdjustmentApprovals() {
   const { token } = useAuthSession();
@@ -44,16 +52,20 @@ function PendingApprovals() {
   }, [attempt]);
 
   return <Flex vertical gap="middle">
-    <Button onClick={refresh} style={{ alignSelf: "flex-end" }}>刷新审批</Button>
     {result ? <Alert type="success" showIcon title={result} /> : null}
-    {error ? <Alert type="error" showIcon title={error} /> : !data ? <Spin aria-label="加载待审批调整" /> :
-      data.records.length ? data.records.map(row => <Card size="small" key={row.id}>
-        <AdjustmentSummary row={row} names={data.memberNames} showOrder />
+    <FilteredRecordList<ClubAdjustmentRecord, AdjustmentFilters> label="待审批调整" fields={adjustmentFields} defaults={{}}
+      items={data?.records} error={error} refresh={refresh} empty="暂无待确认调整"
+      matches={(row, { orderId, kind }) => {
+        const id = orderId?.trim().toLowerCase();
+        return (!id || !!row.orderId?.toLowerCase().includes(id)) && (!kind || kind === row.kind);
+      }}
+      renderItem={row => <Card size="small" key={row.id}>
+        <AdjustmentSummary row={row} names={data?.memberNames ?? {}} showOrder />
         <Flex gap="small" wrap="wrap">
           <Button type="primary" onClick={() => { setResult(""); setPending({ row, decision: "approved" }); }}>批准</Button>
           <Button danger onClick={() => { setResult(""); setPending({ row, decision: "rejected" }); }}>驳回</Button>
         </Flex>
-      </Card>) : <Empty description="暂无待确认调整" />}
+      </Card>} />
     {pending ? <ReviewAdjustment action={pending} close={() => setPending(undefined)} onSaved={record => {
       setPending(undefined);
       setData(previous => previous ? { ...previous, records: previous.records.filter(row => row.id !== record.id) } : previous);

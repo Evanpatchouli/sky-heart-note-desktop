@@ -725,8 +725,8 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     await seedClub('position', executor.id, 'deputy');
     assert.deepEqual((await get('client', '/client/club/order-options', owner)).dispatchers, []);
 
-    const input = { ...orderInput(31), deliveryPeriodPreference: 'split', doubleGiftTimes: 6 };
-    const cancelInput = { ...orderInput(17), deliveryPeriodPreference: 'double' };
+    const input = { ...orderInput(31), recipientGameAccount: '待分配 Sky.A', deliveryPeriodPreference: 'split', doubleGiftTimes: 6 };
+    const cancelInput = { ...orderInput(17), recipientGameAccount: '待分配 SkyXA', deliveryPeriodPreference: 'double' };
     const pending = await post('client', customerRoute, owner, input);
     const cancellable = await post('client', customerRoute, owner, cancelInput);
     assert.equal(pending.dispatchStatus, 'pending_assignment');
@@ -744,6 +744,12 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     await post('employee', assignRoute(pending.id), adminEmployee, assignment, 403);
     await post('employee', assignRoute(pending.id), dispatcher, { ...assignment, dispatcherUserId: outsider.id }, 400);
     assert.deepEqual(new Set((await get('employee', queue, executor)).items.map(({ id }) => id)), new Set([pending.id, cancellable.id]));
+    const matching = `${queue}?${new URLSearchParams({ page: '1', pageSize: '1', recipientGameAccount: ' sky.a ' })}`;
+    const filtered = await get('employee', matching, executor);
+    assert.equal(filtered.total, 1);
+    assert.deepEqual(filtered.items.map(({ id }) => id), [pending.id]);
+    await get('employee', matching, adminEmployee, 403);
+    assert.equal((await get('employee', `${queue}?page=1&pageSize=1&recipientGameAccount=Sky%2BB`, executor)).total, 0);
 
     await member(dispatcher, 'active', 'dispatcher');
     assert.equal((await get('employee', candidates, dispatcher))[0].userId, dispatcher.id);

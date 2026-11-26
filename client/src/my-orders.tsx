@@ -3,6 +3,8 @@ import { deliveryPeriodPreferenceLabel, formatCentsAsYuan, isGiftOrderProgress, 
   type PriceAdjustment, type PriceAdjustmentDecision } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
+import { ListFilterBar } from "@sky-club/common/list-filters";
+import { Select } from "antd";
 import {
   clientRequest, clientOrdersPath, detailHref, dispatchLabel, orderDispatcher, sourceLabel, useClientRead, type Order,
 } from "./order-api";
@@ -17,6 +19,8 @@ import { OrderActivity } from "./order-activity";
 
 const periodLabel = { normal: "普通期", double: "双倍期" };
 type OrderPage = { items: Order[]; page: number; total: number };
+type OrderFilters = { source: Order["source"] | "" };
+const sourceOptions = [{ value: "", label: "全部来源" }, ...Object.entries(sourceLabel).map(([value, label]) => ({ value, label }))];
 const loadError = "暂时无法读取订单，请检查网络连接后重试。";
 
 export function MyOrders() {
@@ -28,6 +32,7 @@ export function MyOrders() {
   const pageSize = parsePageSize(params.get("pageSize"));
   const [page, setPage] = useState<OrderPage | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -40,7 +45,7 @@ export function MyOrders() {
       .catch(err => {
         if (controller.signal.aborted) return;
         setError(err instanceof RequestError ? err.message : loadError);
-      });
+      }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [cursor, source, pageNumber, pageSize, attempt, token]);
 
@@ -58,21 +63,23 @@ export function MyOrders() {
   }, [page, id, focusKey]);
 
   function reload() {
-    setPage(null);
+    setLoading(true);
     setError("");
     setAttempt(value => value + 1);
+  }
+
+  function changeSource(nextSource: OrderFilters["source"]) {
+    if ((source ?? "") === nextSource && pageNumber === 1 && !cursor) reload();
+    else window.location.assign(orderListHref(null, nextSource, 1, pageSize));
   }
 
   return <>
     <div className="client-orders__heading">
       <h1>我的订单</h1>
-      <button type="button" onClick={reload}>刷新</button>
     </div>
-    <label>订单来源 <select value={source ?? ""} onChange={event => window.location.assign(orderListHref(null, event.target.value, 1, pageSize))}>
-      <option value="">全部来源</option>
-      <option value="direct_dispatch">直接派单</option>
-      <option value="client_order">客户端下单</option>
-    </select></label>
+    <ListFilterBar<OrderFilters> label="我的订单筛选" values={{ source: source ?? "" }} defaults={{ source: "" }}
+      fields={[{ name: "source", label: "订单来源", width: 148, control: <Select options={sourceOptions} /> }]}
+      onSearch={({ source }) => changeSource(source)} onClear={() => changeSource("")} onRefresh={reload} refreshing={loading} />
     {error ? <p role="alert">{error}</p> : page ? <>
       {page.items.some(order => isGiftOrderProgress(order.deliveryProgress) && order.deliveryProgress.priceAdjustment?.state === "awaiting_decision" && !order.deliveryProgress.termination) ?
         <section className="client-orders__panel" aria-label="待我处理">

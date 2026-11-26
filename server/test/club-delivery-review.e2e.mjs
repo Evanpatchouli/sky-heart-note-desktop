@@ -136,6 +136,11 @@ test('历史按颗订单的分期实绩、拟价差与客户公开进度从真�
   const evidence = await fulfillment(mixed, '/reports?through=2026-11-05');
   assert.equal(evidence.items.length, 1);
   assert.equal(evidence.items[0].lines[0].quoteSegment, 2);
+  const filteredEvidence = await fulfillment(mixed, '/reports?businessDate=2026-11-06&kind=daily&page=1&pageSize=1');
+  assert.equal(filteredEvidence.total, 2);
+  assert.equal(filteredEvidence.items.length, 1);
+  assert.equal(filteredEvidence.items[0].businessDate, '2026-11-06');
+  assert.equal((await fulfillment(mixed, '/reports?through=2026-11-05&businessDate=2026-11-06&page=1')).total, 0);
   const dated = await fulfillment(mixed, '?through=2026-11-05');
   assert.equal(dated.observedHearts, 6);
   assert.equal(dated.deliveryReview.comparison.proposal, null);

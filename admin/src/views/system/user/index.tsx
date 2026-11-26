@@ -29,12 +29,27 @@ import {
   MoreOutlined,
 } from "@ant-design/icons";
 import type { PaginatedResult } from "@sky-club/common";
+import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { DEFAULT_PAGE_SIZE, lastPage, ListPagination } from "@sky-club/common/pagination";
 import { ifFalsy } from "@/utils/value";
 import USpan from "@/components/unimportant/uspan";
 import UA from "@/components/unimportant/ua";
 import { USER_ID_PATTERN } from "@sky-club/common";
 import { useTitle } from "@evanpatchouli/react-hooks-kit";
+
+type UserFilters = { id: string };
+const userFilters: ListFilterField<UserFilters>[] = [{
+  name: "id",
+  label: "用户 ID",
+  width: 180,
+  control: <Input aria-label="按用户 ID 查询" placeholder="输入四位用户 ID" allowClear />,
+  rules: [{
+    validator: (_, value: string | undefined) => {
+      const id = value?.trim().toUpperCase();
+      return !id || USER_ID_PATTERN.test(id) ? Promise.resolve() : Promise.reject(new Error("用户 ID 必须由四位数字或字母组成"));
+    },
+  }],
+}];
 
 export default function UserManageView() {
   useTitle("用户管理 - WebApp");
@@ -57,15 +72,6 @@ export default function UserManageView() {
       id: id ?? current.id,
     }));
   };
-
-  function searchById(value: string) {
-    const id = value.trim().toUpperCase();
-    if (id && !USER_ID_PATTERN.test(id)) {
-      message.warning("用户 ID 必须由四位数字或字母组成");
-      return;
-    }
-    loadData(1, undefined, id);
-  }
 
   const handleMenuClick =
     (record: UserManageAPI.ManagedUser): MenuProps["onClick"] =>
@@ -285,16 +291,11 @@ export default function UserManageView() {
     }).catch(() => { void message.error("角色选项加载失败"); });
   }, []);
   return (
-    <div>
-      <Input.Search
-        aria-label="按用户 ID 查询"
-        placeholder="输入四位用户 ID"
-        enterButton="查询"
-        allowClear
-        onSearch={searchById}
-        style={{ width: 260, maxWidth: "100%", marginBottom: 16 }}
-      />
-      {current?.error && <Alert type="error" title={current.error} action={<Button onClick={() => loadData()}>重试</Button>} />}
+    <Flex vertical gap="small">
+      <ListFilterBar<UserFilters> label="用户筛选" values={{ id: userQuery.id }} defaults={{ id: "" }} fields={userFilters}
+        onSearch={({ id }) => loadData(1, undefined, id.trim().toUpperCase())} onClear={() => loadData(1, undefined, "")}
+        onRefresh={() => loadData()} refreshing={!current} />
+      {current?.error && <Alert type="error" title={current.error} />}
       <Table
         loading={!current}
         dataSource={current?.data?.list ?? []}
@@ -386,6 +387,6 @@ export default function UserManageView() {
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </Flex>
   );
 }
