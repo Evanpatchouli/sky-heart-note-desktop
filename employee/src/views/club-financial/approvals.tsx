@@ -4,7 +4,6 @@ import type { ClubAdjustmentDecision, ClubAdjustmentList, ClubAdjustmentRecord }
 import type { ListFilterField } from "@sky-club/common/list-filters";
 import { useAuthSession } from "@sky-club/common/web-auth";
 import FilteredRecordList from "#/components/FilteredRecordList";
-import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
 import { AdjustmentSummary, money } from "./adjustment-summary";
@@ -22,17 +21,14 @@ const adjustmentFields: ListFilterField<AdjustmentFilters>[] = [
 
 export default function AdjustmentApprovals() {
   const { token } = useAuthSession();
-  return <>
-    <Header />
-    <main className="club-claim-page">
-      <Typography.Title level={2}>调整审批</Typography.Title>
-      <Tabs key={token} items={[
-        { key: "adjustments", label: "罚款与补偿", children: <PendingApprovals /> },
-        { key: "settlements", label: "结单更正", children: <SettlementCorrectionApprovals /> },
-        { key: "withdrawals", label: "提现审批", children: <WithdrawalReviews /> },
-      ]} />
-    </main>
-  </>;
+  return <main className="club-claim-page">
+    <Typography.Title level={2}>调整审批</Typography.Title>
+    <Tabs key={token} items={[
+      { key: "adjustments", label: "罚款与补偿", children: <PendingApprovals /> },
+      { key: "settlements", label: "结单更正", children: <SettlementCorrectionApprovals /> },
+      { key: "withdrawals", label: "提现审批", children: <WithdrawalReviews /> },
+    ]} />
+  </main>;
 }
 
 function PendingApprovals() {

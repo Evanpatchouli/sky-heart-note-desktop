@@ -10,7 +10,6 @@ import {
   type CommissionReview, type CommissionRule, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type OrderPricing,
   type OrderReceipt, type PaymentStatus, type PendingQuoteActivity,
 } from "@sky-club/common";
-import Header from "#/components/Header";
 import type { EmployeeClub } from "../club-operations";
 import { employeeRequest } from "#/service/request";
 import PersonalSettlementCard from "../club-assignments/personal-settlement";
@@ -109,8 +108,7 @@ export default function ClubDispatch() {
     return () => controller.abort();
   }, [attempt, token]);
 
-  return <>
-    <Header />
+  return (
     <main className="club-claim-page" {...scroll}>
       <Flex vertical gap="middle" style={{ maxWidth: 820, marginInline: "auto" }}>
         <Typography.Title level={3} style={{ margin: 0 }}>派单准备</Typography.Title>
@@ -138,7 +136,7 @@ export default function ClubDispatch() {
           </> : <Empty description="当前账号尚无有效团员身份" />}
       </Flex>
     </main>
-  </>;
+  );
 }
 
 function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () => void }) {

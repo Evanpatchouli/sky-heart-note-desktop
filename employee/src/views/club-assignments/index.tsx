@@ -5,7 +5,6 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
-import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { useWorkspaceScroll } from "../workspace-scroll";
 import AssignmentDetail from "./assignment-detail";
@@ -67,7 +66,7 @@ function preferredView(key: string) {
 
 export default function ClubAssignments() {
   const { id: userId } = useAuthSession();
-  return <><Header /><AssignmentsPage key={userId} userId={userId} /></>;
+  return <AssignmentsPage key={userId} userId={userId} />;
 }
 
 function AssignmentsPage({ userId }: { userId: string }) {
@@ -90,7 +89,6 @@ function AssignmentsPage({ userId }: { userId: string }) {
       action={<Button onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</Button>} />
       : club === undefined ? <Spin aria-label="加载俱乐部" />
         : <Empty description="当前账号尚无有效团员身份" />}
-    <Link className="assignment-workspace-link" to="/workspace">个人工作台</Link>
   </main>;
 }
 
@@ -259,7 +257,6 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
           {" · "}{counts.unknownOrders ? `实际到账未知${counts.known ? `（已知 ${String(counts.hearts)} 颗）` : ""}` : `实际到账 ${String(counts.hearts)} 颗`}
           {counts.unknown > 0 && ` · ${counts.unknown} 条到账未知`}
         </>}</p> : <span />}
-        <Link className="assignment-workspace-link" to="/workspace">个人工作台</Link>
       </Flex>
       {error ? <Alert type="error" showIcon title={error} action={<Button onClick={reload}>重试</Button>} /> : null}
       {feedback ? <p className="assignment-feedback" role="status">{feedback}</p> : null}

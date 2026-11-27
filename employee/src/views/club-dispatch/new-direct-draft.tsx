@@ -75,9 +75,15 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
+  const mounted = useRef(true);
   const query = search.trim();
   const activeLookup = lookup?.query === query ? lookup : undefined;
   const clubRoute = "club";
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     if (pending || newCustomer || !query) return;
@@ -120,6 +126,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
 
   async function submit(input: DraftRequest) {
     if (inFlight.current || getAppToken("employee") !== token) return;
+    const submittedFrom = window.location.href;
     inFlight.current = true;
     savePending(storageKey, input);
     setPending(input);
@@ -135,7 +142,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
         throw new Error(unknownResult);
       }
       if (readPending(storageKey)?.requestId === input.requestId) savePending(storageKey);
-      if (getAppToken("employee") !== token) return;
+      if (!mounted.current || window.location.href !== submittedFrom || getAppToken("employee") !== token) return;
       onCreated(order.id);
     } catch (err) {
       if (getAppToken("employee") !== token) return;

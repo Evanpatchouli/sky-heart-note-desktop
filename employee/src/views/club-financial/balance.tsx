@@ -5,7 +5,6 @@ import type { ListFilterField } from "@sky-club/common/list-filters";
 import { Link } from "react-router";
 import { useAuthSession } from "@sky-club/common/web-auth";
 import FilteredRecordList from "#/components/FilteredRecordList";
-import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 import { requestMessage } from "../club-assignments/types";
 import { money, showDate } from "./adjustment-summary";
@@ -38,13 +37,10 @@ function OrderLink({ entry }: { entry: ClubBalanceEntry }) {
 
 export default function MemberBalance() {
   const { token } = useAuthSession();
-  return <>
-    <Header />
-    <main className="club-claim-page">
-      <Typography.Title level={2}>个人余额</Typography.Title>
-      <BalanceEntries key={token} />
-    </main>
-  </>;
+  return <main className="club-claim-page">
+    <Typography.Title level={2}>个人余额</Typography.Title>
+    <BalanceEntries key={token} />
+  </main>;
 }
 
 function BalanceEntries() {

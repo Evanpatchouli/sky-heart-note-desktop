@@ -5,12 +5,12 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import { ListFilterBar } from "@sky-club/common/list-filters";
-import Header from "#/components/Header";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
 import { employeeRequest } from "#/service/request";
 import useEmitter from "#/utils/useEmitter";
 import { useWorkspaceScroll } from "../workspace-scroll";
-import { rememberedMemberPath } from "../mobile-navigation";
+import { rememberedMemberPath } from "../member-navigation";
+import { GiftBoardHeading } from "./board-heading";
 import { clearPendingClaim, readPendingClaims, savePendingClaim, type ClaimSelection, type PendingEntry } from "./pending-claims";
 
 const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
@@ -58,9 +58,10 @@ const queueKey = (userId: string) => `sky-club.employee.claim-queue.v1:${userId}
 
 function assignmentHref(userId: string, orderId: string) {
   const path = "/club/assignments";
-  const search = new URLSearchParams(rememberedMemberPath(userId, path).split("?")[1]);
-  search.delete("clubId");
-  search.set("orderId", orderId);
+  const remembered = new URLSearchParams(rememberedMemberPath(userId, path).split("?")[1]);
+  const search = new URLSearchParams({ orderId });
+  const view = remembered.get("view");
+  if (view) search.set("view", view);
   return `${path}?${search}`;
 }
 
@@ -72,10 +73,7 @@ export default function ClaimBoard() {
   const [params] = useSearchParams();
   const { token } = useAuthSession();
   const noticeId = params.get("noticeId");
-  return <>
-    <Header />
-    <BoardPage key={JSON.stringify([token, noticeId])} noticeId={noticeId} />
-  </>;
+  return <BoardPage key={JSON.stringify([token, noticeId])} noticeId={noticeId} />;
 }
 
 function BoardPage({ noticeId }: { noticeId: string | null }) {
@@ -157,14 +155,7 @@ function BoardPage({ noticeId }: { noticeId: string | null }) {
   }
 
   const heading = <>
-      <Flex className="club-claim-header" align="center" justify="space-between" gap="small" wrap>
-        <Typography.Title level={3} style={{ margin: 0 }}>接单区</Typography.Title>
-        {!locating && club ? <Flex align="center" wrap gap="small">
-          <Typography.Text>{club.name}</Typography.Text>
-          <Link className="club-claim-dispatch" to="/club/gift-claims">按次接单</Link>
-          <Link className="club-claim-dispatch" to="/club/dispatch">直接派单</Link>
-        </Flex> : null}
-      </Flex>
+      <GiftBoardHeading clubName={club?.name}><Link to="/claim-board">按次接单</Link></GiftBoardHeading>
       {target?.status === "gift_located" && <Alert type="info" showIcon title="已找到按次派单"
         action={<Link to={`/club/gift-claims?${new URLSearchParams({ orderId: target.orderId })}`}>查看该按次派单</Link>} />}
       {noticeProblem ? <Alert showIcon type="warning" title={noticeProblem}

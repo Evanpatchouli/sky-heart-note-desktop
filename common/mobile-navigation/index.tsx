@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 const paths = {
+  home: "m3 10 9-7 9 7v10H3zM9 20v-7h6v7",
   inbox: "M3 14l3-10h12l3 10v6H3zM3 14h5l2 3h4l2-3h5",
   send: "M3 11 21 3l-6 18-4-7-8-3Zm8 3L21 3",
   user: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2",

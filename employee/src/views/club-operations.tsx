@@ -4,7 +4,6 @@ import { formatCentsAsYuan, parseYuanAsCents, type CommissionRule } from "@sky-c
 import type { ListFilterField } from "@sky-club/common/list-filters";
 import { RequestError } from "@sky-club/common/web-auth";
 import FilteredRecordList from "#/components/FilteredRecordList";
-import Header from "#/components/Header";
 import { employeeRequest } from "#/service/request";
 
 const permissions = {
@@ -83,8 +82,7 @@ export default function ClubOperations() {
   const [membershipVersion, setMembershipVersion] = useState(0);
   const [positionVersion, setPositionVersion] = useState(0);
   const info = club.data;
-  return <>
-    <Header />
+  return (
     <main style={{ flex: 1, overflow: "auto", padding: 16, width: "100%", boxSizing: "border-box" }}>
       <Flex vertical gap="middle" style={{ maxWidth: 820, marginInline: "auto" }}>
         <Typography.Title level={3} style={{ margin: 0 }}>俱乐部运营</Typography.Title>
@@ -103,7 +101,7 @@ export default function ClubOperations() {
           </>}
       </Flex>
     </main>
-  </>;
+  );
 }
 
 function ClubName({ name, onRename }: { name: string; onRename: (name: string) => void }) {

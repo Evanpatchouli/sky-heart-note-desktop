@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Select } from "antd";
 import { authRequest, getAppToken, invalidateSession, RequestError } from "../web-auth/api";
 import { dailyRunUnitPriceCents, companionshipUnitPriceCents, companionshipSlotMinutes, serviceBusinessLabels, type ServiceBusinessType, type ServiceOrderPage, type ServiceOrderScope, type ServiceOrderView } from "../src/club-service-order";
@@ -9,7 +9,19 @@ import { ListFilterBar } from "../list-filters";
 import "./service-orders.css";
 
 type App = "client" | "employee" | "admin";
-type Props = { app: App; userId: string; token: string; business?: ServiceBusinessType; scope?: ServiceOrderScope; orderId?: string | null; onOpen: (id?: string) => void; create?: boolean; onWrite?: () => void };
+type Props = {
+  app: App;
+  userId: string;
+  token: string;
+  business?: ServiceBusinessType;
+  scope?: ServiceOrderScope;
+  orderId?: string | null;
+  onOpen: (id?: string) => void;
+  create?: boolean;
+  onWrite?: () => void;
+  desktopBoard?: boolean;
+  renderBoardHeading?: (canDispatch: boolean) => ReactNode;
+};
 type Payload = Record<string, string | number> & { requestId: string };
 const labels: Record<string, string> = { pending_assignment: "待分配派单人", pending_dispatch: "待收款派发", published: "待承接", claimed: "履约中", completed: "已完成", stopped: "已终止" };
 type Source = ServiceOrderView["source"];
@@ -17,6 +29,9 @@ type OrderFilters = { source: Source | "" };
 const sourceLabels: Record<Source, string> = { client_order: "客户端下单", direct_dispatch: "直接派单" };
 const sourceOptions = [{ value: "", label: "全部来源" }, ...Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))];
 const money = (cents: number) => `${cents < 0 ? "−" : ""}¥${formatCentsAsYuan(Math.abs(cents))}`;
+const boardTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 
 function readSource(value: string | null): Source | undefined {
   return value === "client_order" || value === "direct_dispatch" ? value : undefined;
@@ -65,13 +80,37 @@ async function serviceRequest<T>(app: App, token: string, path: string, init: Re
 }
 function orderName(row: ServiceOrderView) { return row.recipientGameAccount || row.serviceDescription || row.id; }
 
-export function ServiceOrders({ app, userId, token, business = "daily_run", scope, orderId, onOpen, create, onWrite }: Props) {
-  const [page, setPage] = useState<ServiceOrderPage>();
-  const [detail, setDetail] = useState<ServiceOrderView>();
-  const [error, setError] = useState("");
+function useServiceRead<T>(app: App, token: string, url: string | undefined, revision: number, enabled: boolean) {
+  const request = useMemo(() => ({ app, token, url, enabled }), [app, token, url, enabled]);
+  const [response, setResponse] = useState<{ request: typeof request; revision: number; value?: T; error?: unknown }>();
+  useEffect(() => {
+    if (!request.enabled || !request.url) return;
+    const controller = new AbortController();
+    serviceRequest<T>(request.app, request.token, request.url, {
+      headers: { Authorization: `Bearer ${request.token}` }, signal: controller.signal,
+    }).then(value => {
+      if (!controller.signal.aborted) setResponse({ request, revision, value });
+    }).catch(reason => {
+      if (!controller.signal.aborted) setResponse({ request, revision, error: reason });
+    });
+    return () => controller.abort();
+  }, [request, revision]);
+  const current = response?.request === request ? response : undefined;
+  const settled = current?.revision === revision;
+  const error = settled ? current?.error : undefined;
+  return {
+    value: current?.value,
+    error: error === undefined ? undefined : errorMessage(error),
+    accessDenied: error instanceof RequestError && (error.status === 401 || error.status === 403),
+    loading: enabled && !!url && !settled,
+  };
+}
+
+export function ServiceOrders({ app, userId, token, business = "daily_run", scope, orderId, onOpen, create, onWrite, desktopBoard = false, renderBoardHeading }: Props) {
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const board = app === "employee" && scope === "board";
+  const desktop = desktopBoard && board;
   const pageKey = `sky-service-page:${app}:${userId}:${scope ?? "all"}${suffix(business)}`;
   const [position, setPosition] = useState(() => {
     let stored = "";
@@ -83,8 +122,6 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
   const { page: pageNumber, pageSize, after, source } = position;
   const path = `/${app}/club/service-orders`;
   function refresh() {
-    setLoading(true);
-    setError("");
     setRevision(value => value + 1);
   }
   useEffect(() => {
@@ -92,58 +129,91 @@ export function ServiceOrders({ app, userId, token, business = "daily_run", scop
     if (source) saved.set("source", source);
     try { sessionStorage.setItem(pageKey, saved.toString()); } catch { /* 页面仍可使用。 */ }
   }, [after, pageKey, pageNumber, pageSize, source]);
-  useEffect(() => {
-    if (create) return;
-    const controller = new AbortController();
-    const query = new URLSearchParams({ businessType: business, page: String(pageNumber), pageSize: String(pageSize) });
-    if (scope) query.set("scope", scope);
-    if (after) query.set("after", after);
-    if (source) query.set("source", source);
-    const detailQuery = new URLSearchParams({ businessType: business });
-    if (scope === "finance") detailQuery.set("scope", "finance");
-    const url = orderId ? `${path}/${encodeURIComponent(orderId)}?${detailQuery}` : `${path}?${query}`;
-    serviceRequest<ServiceOrderView | ServiceOrderPage>(app, token, url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) { if (orderId) setDetail(value as ServiceOrderView); else setPage(value as ServiceOrderPage); setError(""); } })
-      .catch(reason => { if (!controller.signal.aborted) setError(errorMessage(reason)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [app, token, scope, orderId, after, pageNumber, pageSize, revision, create, path, business, source]);
+  const query = new URLSearchParams({ businessType: business, page: String(pageNumber), pageSize: String(pageSize) });
+  if (scope) query.set("scope", scope);
+  if (after) query.set("after", after);
+  if (source) query.set("source", source);
+  const listVisible = !create && (desktop || !orderId);
+  const list = useServiceRead<ServiceOrderPage>(app, token, `${path}?${query}`, revision, listVisible);
+  const page = list.value;
+  const selected = orderId || (desktop ? page?.items[0]?.id : undefined);
+  const detailQuery = new URLSearchParams({ businessType: business });
+  if (scope === "finance") detailQuery.set("scope", "finance");
+  const detailUrl = selected ? `${path}/${encodeURIComponent(selected)}?${detailQuery}` : undefined;
+  const detail = useServiceRead<ServiceOrderView>(app, token, detailUrl, revision, !create && !!selected);
+  const selectedDetail = detail.value?.id === selected ? detail.value : undefined;
+  const canDispatch = !list.loading && !detail.loading && !list.accessDenied && !detail.accessDenied
+    && (listVisible ? !!page : !!selectedDetail);
+
   function changeList(nextPage: number, nextSize: number, nextSource?: Source) {
-    if (nextPage !== pageNumber || nextSize !== pageSize || nextSource !== source || after) setPage(undefined);
+    if (desktop && orderId) onOpen();
     setPosition({ page: nextPage, pageSize: nextSize, source: nextSource, after: undefined });
     refresh();
   }
-  const props = { app, userId, token, business, path, onSaved: (row: ServiceOrderView) => { refresh(); onOpen(row.id); onWrite?.(); } };
+
+  const props = { app, userId, token, business, path, onSaved: (row: ServiceOrderView) => {
+    refresh();
+    if (desktop && row.status !== "published") {
+      if (row.status === "claimed") setNotice("已承接，可在我的承接查看。");
+      if (orderId) onOpen();
+    } else if (!desktop || row.id !== orderId) {
+      onOpen(row.id);
+    }
+    onWrite?.();
+  } };
   const name = serviceBusinessLabels[business];
-  return <section className="service-orders">
-    {create ? <><h2>{name}下单</h2><CreateOrder {...props} /></> : orderId ? <>
-      <button type="button" onClick={() => onOpen()}>返回{name}订单</button>
-      <h2>{name}订单详情</h2>
-      {error ? <p role="alert">{error} <button type="button" onClick={refresh}>重试</button></p> : !detail || detail.id !== orderId ? <p role="status">正在读取订单…</p> : <OrderDetail key={`${userId}:${detail.id}`} {...props} row={detail} refresh={refresh} onAssigned={() => { setNotice("分配已保存"); refresh(); onOpen(); }} />}
-    </> : <>
+  return <>
+  {board ? renderBoardHeading?.(canDispatch) : null}
+  <section className={desktop ? "service-orders service-orders--board" : "service-orders"}>
+    {create ? <><h2>{name}下单</h2><CreateOrder {...props} /></> : null}
+    {listVisible ? <section className={desktop ? "service-board-queue" : "service-order-list"} aria-label={`${name}订单列表`}>
       <h2>{name}订单</h2>
-      {notice ? <p role="status">{notice}</p> : null}
-      {app === "employee" && scope === "dispatch" ? <CreateOrder {...props} /> : null}
+      {notice ? <p className="service-list-message" role="status">{notice}</p> : null}
+      {app === "employee" && scope === "dispatch" ? <CreateOrder {...props} hidden={!page} disabled={!canDispatch} /> : null}
       <ListFilterBar<OrderFilters> label={`${name}订单筛选`} values={{ source: source ?? "" }} defaults={{ source: "" }}
         fields={[{ name: "source", label: "订单来源", width: 148, control: <Select options={sourceOptions} /> }]}
         onSearch={({ source }) => changeList(1, pageSize, source || undefined)} onClear={() => changeList(1, pageSize)}
-        onRefresh={refresh} refreshing={loading} />
-      {error ? <p role="alert">{error}</p> : !page ? <p role="status">正在读取订单…</p> : page.items.length ? <div className="service-list">{page.items.map(row => <button type="button" className="service-row" key={row.id} onClick={() => onOpen(row.id)}>
-        <strong>{orderName(row)}</strong><span>{labels[row.status]} · {sourceLabels[row.source]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt ? beijingTime(row.scheduledStartAt) : `${row.startDate} 起`}</span>
+        onRefresh={refresh} refreshing={list.loading} />
+      {list.error ? <p className="service-list-message" role="alert">{list.error}</p> : !page ? <p className="service-list-message" role="status">正在读取订单…</p> : page.items.length ? <div className="service-list">{page.items.map(row => <button type="button" className="service-row" key={row.id}
+        aria-current={desktop && row.id === selected ? "true" : undefined} onClick={() => { if (row.id !== orderId) onOpen(row.id); }}>
+        {desktop ? <span className="service-board-row-meta"><small>{row.id}</small><ServiceStatus row={row} /></span> : null}
+        <strong>{orderName(row)}</strong>
+        <span className="service-row-schedule">{desktop ? null : `${labels[row.status]} · `}{sourceLabels[row.source]} · {row.units} {business === "companionship" ? "时段" : "天"} · {row.scheduledStartAt
+          ? desktop ? `${boardTime.format(new Date(row.scheduledStartAt))}（北京时间）` : beijingTime(row.scheduledStartAt)
+          : `${row.startDate} 起`}</span>
         {scope === "finance" && row.accounting ? <span>{accountingStatus[row.accounting.status]} · 实际验收 {row.accounting.acceptedUnits} {business === "companionship" ? "时段" : "天"}
           {row.accounting.receivedCents === undefined ? "" : ` · 实收 ${money(row.accounting.receivedCents)}`}
           {row.accounting.netReceivedCents === undefined ? "" : ` · 净实收 ${money(row.accounting.netReceivedCents)}`}
           {row.accounting.clubFeeCents === undefined ? "" : ` · 团费净额 ${money(row.accounting.clubFeeCents)}`}</span> : null}
-        <small>{row.id}</small>
-      </button>)}</div> : <p>暂无{name}订单</p>}
-      {page && !error ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total ?? page.items.length}
+        {desktop ? null : <small>{row.id}</small>}
+      </button>)}</div> : <p className="service-list-message">暂无{name}订单</p>}
+      {page ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total ?? page.items.length}
         label={`${name}订单分页`} onChange={(page, pageSize) => changeList(page, pageSize, source)} /> : null}
-    </>}
-  </section>;
+    </section> : null}
+    {!create && (desktop || selected) ? <section className={desktop ? "service-board-detail" : "service-order-detail"} aria-label={`${name}订单详情`}>
+      {orderId ? <button type="button" className="service-order-back" onClick={() => onOpen()}>返回{name}订单</button> : null}
+      {desktop ? null : <h2>{name}订单详情</h2>}
+      {detail.error ? <p className="service-detail-message" role="alert">{detail.error} <button type="button" onClick={refresh}>重试</button></p>
+        : selectedDetail ? <OrderDetail key={`${userId}:${selectedDetail.id}`} {...props} row={selectedDetail} refresh={refresh} refreshing={detail.loading}
+          board={desktop} onAssigned={() => { setNotice("分配已保存"); refresh(); onOpen(); }} />
+        : selected || list.loading ? <p className="service-detail-message" role="status">正在读取订单…</p>
+        : <p className="service-detail-message">暂无可查看的订单</p>}
+    </section> : null}
+  </section>
+  </>;
+}
+
+function ServiceStatus({ row }: { row: ServiceOrderView }) {
+  return <span className="service-board-status" data-status={row.status}>{labels[row.status]}</span>;
 }
 
 type WriterProps = { app: App; userId: string; token: string; business: ServiceBusinessType; path: string; onSaved: (row: ServiceOrderView) => void };
-function WriteForm({ app, storageKey, path, token, initial, fields, submitLabel, onSaved }: { app: App; storageKey: string; path: string; token: string; initial: Record<string, string>; fields: ReactNode; submitLabel: string; onSaved: (row: ServiceOrderView) => void }) {
+type BusyChange = (busy: boolean) => void;
+type CreateProps = Omit<WriterProps, "path"> & { onBusyChange?: BusyChange; disabled?: boolean; submitTimeoutMs?: number };
+function WriteForm({ app, storageKey, path, token, initial, fields, submitLabel, onSaved, onBusyChange, disabled, submitTimeoutMs }: {
+  app: App; storageKey: string; path: string; token: string; initial: Record<string, string>; fields: ReactNode;
+  submitLabel: string; onSaved: (row: ServiceOrderView) => void; onBusyChange?: BusyChange; disabled?: boolean; submitTimeoutMs?: number;
+}) {
   const [pending, setPending] = useState(() => readPending(storageKey));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -155,7 +225,7 @@ function WriteForm({ app, storageKey, path, token, initial, fields, submitLabel,
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (lock.current) return;
+    if (lock.current || disabled) return;
     const form = new FormData(event.currentTarget);
     const body: Payload = pending ?? { requestId: crypto.randomUUID() };
     if (!pending) for (const [key, value] of form.entries()) {
@@ -178,27 +248,49 @@ function WriteForm({ app, storageKey, path, token, initial, fields, submitLabel,
     const originalRoute = window.location.href;
     const current = () => alive.current && getAppToken(app) === token && window.location.href === originalRoute;
     setPending(body); storePending(storageKey, body); lock.current = true; setBusy(true); setError("");
+    onBusyChange?.(true);
+    const timeout = submitTimeoutMs === undefined ? undefined : new AbortController();
+    const timer = timeout ? setTimeout(() => timeout.abort(), submitTimeoutMs) : undefined;
     try {
-      const row = await serviceRequest<ServiceOrderView>(app, token, path, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const row = await serviceRequest<ServiceOrderView>(app, token, path, {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: timeout?.signal,
+      });
       storePending(storageKey, null);
       if (current()) { setPending(null); onSaved(row); }
     } catch (reason) {
-      if (definiteFailure(reason)) storePending(storageKey, null);
+      const timedOut = timeout?.signal.aborted;
+      const rejected = !timedOut && definiteFailure(reason);
+      if (rejected) storePending(storageKey, null);
       if (current()) {
-        if (definiteFailure(reason)) setPending(null);
-        setError(`${errorMessage(reason)}${definiteFailure(reason) ? "" : "。请重试本次提交。"}`);
+        if (rejected) setPending(null);
+        setError(timedOut ? "提交超时，结果待确认。请重试本次提交。" : `${errorMessage(reason)}${rejected ? "" : "。请重试本次提交。"}`);
       }
-    } finally { lock.current = false; if (current()) setBusy(false); }
+    } finally {
+      clearTimeout(timer);
+      lock.current = false;
+      if (current()) {
+        setBusy(false);
+        onBusyChange?.(false);
+      }
+    }
   }
   return <form className="service-form" onSubmit={submit}>
     {pending && !busy ? <PendingSubmission data={pending} /> : null}
-    <fieldset disabled={busy || !!pending} hidden={!!pending && !busy}>{fields}</fieldset>
+    <fieldset disabled={disabled || busy || !!pending} hidden={!!pending && !busy}>{fields}</fieldset>
     {error ? <p role="alert">{error}</p> : null}
-    <button type="submit" disabled={busy}>{busy ? "提交中…" : pending ? "重试本次提交" : submitLabel}</button>
+    <button type="submit" disabled={disabled || busy}>{busy ? "提交中…" : pending ? "重试本次提交" : submitLabel}</button>
   </form>;
 }
 
-function CreateOrder(props: WriterProps) {
+function CreateOrder({ hidden, ...props }: CreateProps & { hidden?: boolean }) {
+  const name = serviceBusinessLabels[props.business];
+  return <details hidden={hidden} open={props.app === "client"} className="service-create">
+    <summary>{props.app === "employee" ? `为客户代录${name}订单` : "填写服务约定"}</summary>
+    <ServiceOrderCreateForm {...props} />
+  </details>;
+}
+
+export function ServiceOrderCreateForm(props: CreateProps) {
   const storageKey = `sky-service-create:${props.app}:${props.userId}${suffix(props.business)}`;
   const [units, setUnits] = useState(() => String(readPending(storageKey)?.units ?? ""));
   const [start, setStart] = useState("");
@@ -212,8 +304,8 @@ function CreateOrder(props: WriterProps) {
   const end = companion && validUnits && Number.isFinite(startTime) && Number.isFinite(endDate.getTime())
     ? beijingTime(endDate.toISOString()) : null;
   const name = serviceBusinessLabels[props.business];
-  return <details open={props.app === "client"} className="service-create"><summary>{props.app === "employee" ? `为客户代录${name}订单` : "填写服务约定"}</summary>
-    <WriteForm app={props.app} storageKey={storageKey} path={props.path} token={props.token} initial={{ businessType: props.business }} onSaved={props.onSaved} submitLabel={`提交${name}订单`} fields={<>
+  return <WriteForm app={props.app} storageKey={storageKey} path={`/${props.app}/club/service-orders`} token={props.token} initial={{ businessType: props.business }}
+    onSaved={props.onSaved} onBusyChange={props.onBusyChange} disabled={props.disabled} submitTimeoutMs={props.submitTimeoutMs} submitLabel={`提交${name}订单`} fields={<>
       {props.app === "employee" ? <label>客户四位 ID<input name="customerUserId" required pattern="[A-Za-z0-9]{4}" maxLength={4} /></label> : null}
       <label>老板游戏号<input name="recipientGameAccount" required maxLength={120} /></label>
       <label>服务约定<textarea name="serviceDescription" required maxLength={500} /></label>
@@ -221,8 +313,7 @@ function CreateOrder(props: WriterProps) {
       <label>{companion ? "连续半小时时段数" : "连续服务天数"}<input name="units" type="number" min={1} max={3660} step={1} required value={units} onChange={event => setUnits(event.target.value)} /></label>
       <p>每验收{companion ? "时段" : "日"} {money(price)}{total ? ` · 服务费合计 ${total}` : ""}{end ? ` · 预约结束 ${end}` : ""}</p>
       {props.app === "client" ? <label>指定派单人四位 ID（选填）<input name="dispatcherUserId" pattern="[A-Za-z0-9]{4}" maxLength={4} /></label> : null}
-    </>} />
-  </details>;
+  </>} />;
 }
 
 function AppointmentTimeField({ row, opening }: { row: ServiceOrderView; opening?: boolean }) {
@@ -239,7 +330,7 @@ function AppointmentTimeField({ row, opening }: { row: ServiceOrderView; opening
   </label>;
 }
 
-function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () => void; onAssigned: () => void }) {
+function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () => void; refreshing: boolean; onAssigned: () => void; board: boolean }) {
   const { row } = props;
   const [action, setAction] = useState("");
   const companion = row.businessType === "companionship";
@@ -267,13 +358,17 @@ function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () =
   const pendingActions = Object.keys(names).filter(item => readPending(`sky-service-action:${props.app}:${props.userId}:${row.id}:${item}${suffix(props.business)}`));
   const availableActions = [...new Set([...row.actions, ...pendingActions])];
   const submitLabel = action === "accept" ? "保存验收结果" : action === "close" ? "确认入账" : `确认${names[action]}`;
-  return <div className="service-detail"><div className="service-heading"><strong>{orderName(row)} · {labels[row.status]}</strong><button type="button" onClick={props.refresh}>刷新详情</button></div>
-    <p>订单 {row.id}</p><p>{row.serviceDescription}</p>
-    <p>{companion ? row.scheduledStartAt && row.scheduledEndAt ? `预约 ${beijingTime(row.scheduledStartAt)} 至 ${beijingTime(row.scheduledEndAt)} · ${row.units} 时段` : `预约时间待核对 · ${row.units} 时段` : `${row.startDate} 起 · ${row.units} 天`}</p>
-    {row.startedAt ? <p>实际开场 {beijingTime(row.startedAt)}</p> : null}
-    <p>{row.customerUserId ? `客户 ${row.customerUserId} · ` : ""}派单人 {row.dispatcherUserId ?? "待分配"} · 执行人 {row.executorUserId ?? "待承接"}</p>
-    {row.quote ? <p>约定服务费 {money(row.quote.totalCents)} · {money(row.quote.unitPriceCents)}/{unit}</p> : null}
-    {row.receipt ? <p>已收首款 {money(row.receipt.amountCents)} · {beijingTime(row.receipt.occurredAt)}</p> : null}
+  const refreshButton = <button type="button" onClick={props.refresh} disabled={props.refreshing}>刷新详情</button>;
+  return <div className="service-detail" aria-busy={props.refreshing}>
+    {props.board ? <BoardOrderFacts row={row} refreshButton={refreshButton} /> : <>
+      <div className="service-heading"><strong>{orderName(row)} · {labels[row.status]}</strong>{refreshButton}</div>
+      <p>订单 {row.id}</p><p>{row.serviceDescription}</p>
+      <p>{companion ? row.scheduledStartAt && row.scheduledEndAt ? `预约 ${beijingTime(row.scheduledStartAt)} 至 ${beijingTime(row.scheduledEndAt)} · ${row.units} 时段` : `预约时间待核对 · ${row.units} 时段` : `${row.startDate} 起 · ${row.units} 天`}</p>
+      {row.startedAt ? <p>实际开场 {beijingTime(row.startedAt)}</p> : null}
+      <p>{row.customerUserId ? `客户 ${row.customerUserId} · ` : ""}派单人 {row.dispatcherUserId ?? "待分配"} · 执行人 {row.executorUserId ?? "待承接"}</p>
+      {row.quote ? <p>约定服务费 {money(row.quote.totalCents)} · {money(row.quote.unitPriceCents)}/{unit}</p> : null}
+      {row.receipt ? <p>已收首款 {money(row.receipt.amountCents)} · {beijingTime(row.receipt.occurredAt)}</p> : null}
+    </>}
     {row.accounting ? <Accounting accounting={row.accounting} unit={unit} /> : null}
     {row.postings?.length ? <section className="service-accounting" aria-label="结单原始分录">
       <h3>结单原始分录</h3>
@@ -284,13 +379,13 @@ function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () =
     </section> : null}
     <h3>{companion ? "时段交付" : "每日交付"}</h3>{row.deliveries.length ? <ul>{row.deliveries.map(delivery => <li key={delivery.unit}>第 {delivery.unit} {unit} · {delivery.businessDate} · {delivery.evidence}{delivery.finishedAt ? ` · 完成 ${beijingTime(delivery.finishedAt)}` : ""} · {delivery.acceptedAt ? "已确认" : "待客户确认"}</li>)}</ul> : <p>暂无交付</p>}
     {row.stop ? <p>终止原因：{row.stop.reason} · {beijingTime(row.stop.stoppedAt)}</p> : null}
-    <div className="service-actions">{availableActions.map(item => <button type="button" key={item} onClick={() => setAction(item)}>{pendingActions.includes(item) ? `核对${names[item]}` : names[item]}</button>)}</div>
+    <div className="service-actions">{availableActions.map(item => <button type="button" key={item} data-action={item} disabled={props.refreshing} onClick={() => setAction(item)}>{pendingActions.includes(item) ? `核对${names[item]}` : names[item]}</button>)}</div>
     {action && availableActions.includes(action) ? <div>
       <h3>{names[action]}</h3>
       <WriteForm app={props.app} key={action}
         storageKey={`sky-service-action:${props.app}:${props.userId}:${row.id}:${action}${suffix(props.business)}`}
         path={`${props.path}/${encodeURIComponent(row.id)}/${action}`}
-        token={props.token} initial={{}} fields={inputs[action]} submitLabel={submitLabel}
+        token={props.token} initial={{}} fields={inputs[action]} submitLabel={submitLabel} disabled={props.refreshing}
         onSaved={updated => {
           setAction("");
           if (action === "assign") props.onAssigned();
@@ -298,6 +393,35 @@ function OrderDetail(props: WriterProps & { row: ServiceOrderView; refresh: () =
         }} />
     </div> : null}
   </div>;
+}
+
+function BoardOrderFacts({ row, refreshButton }: { row: ServiceOrderView; refreshButton: ReactNode }) {
+  const companion = row.businessType === "companionship";
+  return <>
+    <header className="service-board-order-header">
+      <div><p className="service-board-order-id">订单 {row.id}</p><h2>{orderName(row)}</h2></div>
+      <div className="service-board-order-controls"><ServiceStatus row={row} />{refreshButton}</div>
+    </header>
+    <dl className="service-board-summary">
+      <div><dt>{companion ? "预约时段" : "连续服务"}</dt><dd><strong>{row.units}</strong> {companion ? "时段" : "天"}</dd></div>
+      {companion ? <>
+        <div><dt>预约开始（北京时间）</dt><dd>{row.scheduledStartAt ? boardTime.format(new Date(row.scheduledStartAt)) : "待核对"}</dd></div>
+        <div><dt>预约结束（北京时间）</dt><dd>{row.scheduledEndAt ? boardTime.format(new Date(row.scheduledEndAt)) : "待核对"}</dd></div>
+      </> : <div><dt>首个服务日</dt><dd>{row.startDate}</dd></div>}
+    </dl>
+    <h3>订单信息</h3>
+    <dl className="service-board-facts">
+      <div><dt>订单来源</dt><dd>{sourceLabels[row.source]}</dd></div>
+      <div><dt>派单人</dt><dd>{row.dispatcherUserId ?? "待分配"}</dd></div>
+      {row.executorUserId ? <div><dt>执行人</dt><dd>{row.executorUserId}</dd></div> : null}
+      {row.customerUserId ? <div><dt>客户</dt><dd>{row.customerUserId}</dd></div> : null}
+      {row.recipientGameAccount ? <div><dt>老板游戏号</dt><dd>{row.recipientGameAccount}</dd></div> : null}
+      {row.startedAt ? <div><dt>实际开场</dt><dd>{beijingTime(row.startedAt)}</dd></div> : null}
+      {row.quote ? <div><dt>约定服务费</dt><dd>{money(row.quote.totalCents)} · {money(row.quote.unitPriceCents)}/{companion ? "时段" : "日"}</dd></div> : null}
+      {row.receipt ? <div><dt>已收首款</dt><dd>{money(row.receipt.amountCents)} · {beijingTime(row.receipt.occurredAt)}</dd></div> : null}
+      {row.serviceDescription !== orderName(row) ? <div className="service-board-description"><dt>服务约定</dt><dd>{row.serviceDescription}</dd></div> : null}
+    </dl>
+  </>;
 }
 
 const accountingStatus: Record<NonNullable<ServiceOrderView["accounting"]>["status"], string> = {
