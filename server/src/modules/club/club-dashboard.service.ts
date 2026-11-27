@@ -135,7 +135,195 @@ export class ClubDashboardService {
       readyOrders, readyNetCents: dashboardNumber(readyNetCents), ready,
       clubBalanceCents: (await this.financial.financeBalance(actor)).balanceCents,
     };
+
+    // 添加分析数据
+    if (operations || finance) {
+      result.analytics = await this.generateAnalytics(actor, operations, finance);
+    }
+
     return result;
+  }
+
+  private async generateAnalytics(actor: SessionUser, operations: boolean, finance: boolean) {
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    // 获取近30天的订单趋势
+    const trends = await this.getOrderTrends(thirtyDaysAgo, now);
+
+    // 获取订单状态统计
+    const statusStats = await this.getStatusStats();
+
+    // 获取团员贡献排行
+    const topMembers = operations ? await this.getTopMembers(10) : [];
+
+    // 获取热力图数据
+    const heatmap = await this.getHeatmapData(thirtyDaysAgo, now);
+
+    // 计算履约率
+    const fulfillmentRate = await this.calculateFulfillmentRate();
+
+    // 计算总收入和平均订单价值
+    const { totalRevenue, averageOrderValue } = finance ? await this.calculateRevenueStats() : { totalRevenue: 0, averageOrderValue: 0 };
+
+    return {
+      trends,
+      statusStats,
+      topMembers,
+      heatmap,
+      fulfillmentRate,
+      totalRevenue,
+      averageOrderValue,
+    };
+  }
+
+  private async getOrderTrends(startDate: Date, endDate: Date) {
+    const pipeline = [
+      {
+        $match: {
+          clubId: CLUB_ID,
+          createdAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+          newOrders: { $sum: 1 },
+          completedOrders: {
+            $sum: { $cond: [{ $eq: ['$dispatchStatus', 'published'] }, 1, 0] },
+          },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    return results.map(r => ({
+      date: r._id,
+      newOrders: r.newOrders,
+      completedOrders: r.completedOrders,
+      revenue: 0,
+    }));
+  }
+
+  private async getStatusStats() {
+    const pipeline = [
+      { $match: { clubId: CLUB_ID } },
+      {
+        $group: {
+          _id: '$dispatchStatus',
+          count: { $sum: 1 },
+        },
+      },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    return results.map(r => ({
+      status: r._id as any,
+      count: r.count,
+    }));
+  }
+
+  private async getTopMembers(limit: number) {
+    const pipeline = [
+      { $match: { clubId: CLUB_ID } },
+      { $unwind: '$shares' },
+      {
+        $group: {
+          _id: '$shares.userId',
+          deliveredGiftTimes: { $sum: { $ifNull: ['$shares.deliveredGiftTimes', 0] } },
+          knownReceivedHearts: { $sum: 0 },
+          ordersCount: { $sum: 1 },
+        },
+      },
+      { $sort: { deliveredGiftTimes: -1 } },
+      { $limit: limit },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    const userIds = results.map(r => r._id);
+    const names = await this.directory.memberNicknames(userIds);
+
+    return results.map(r => ({
+      userId: r._id,
+      nickname: names.get(r._id) ?? null,
+      deliveredGiftTimes: r.deliveredGiftTimes,
+      knownReceivedHearts: r.knownReceivedHearts,
+      ordersCount: r.ordersCount,
+    }));
+  }
+
+  private async getHeatmapData(startDate: Date, endDate: Date) {
+    const pipeline = [
+      {
+        $match: {
+          clubId: CLUB_ID,
+          createdAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    return results.map(r => ({
+      date: r._id,
+      count: r.count,
+    }));
+  }
+
+  private async calculateFulfillmentRate() {
+    const pipeline = [
+      { $match: { clubId: CLUB_ID, 'giftDispatch.segments': { $exists: true } } },
+      {
+        $project: {
+          agreed: { $sum: '$giftDispatch.segments.dailyGiftTimes' },
+          delivered: { $ifNull: ['$reportedGiftTimes', 0] },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalAgreed: { $sum: '$agreed' },
+          totalDelivered: { $sum: '$delivered' },
+        },
+      },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    if (results.length === 0 || results[0].totalAgreed === 0) return 0;
+    return Math.round((results[0].totalDelivered / results[0].totalAgreed) * 100);
+  }
+
+  private async calculateRevenueStats() {
+    const pipeline = [
+      {
+        $match: {
+          clubId: CLUB_ID,
+          'receipt.receivedCents': { $exists: true },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: { $sum: { $ifNull: ['$receipt.receivedCents', 0] } },
+          count: { $sum: 1 },
+        },
+      },
+    ];
+
+    const results = await this.orders.aggregate(pipeline).exec();
+    if (results.length === 0) return { totalRevenue: 0, averageOrderValue: 0 };
+
+    const totalRevenue = results[0].totalRevenue;
+    const averageOrderValue = results[0].count > 0 ? Math.round(totalRevenue / results[0].count) : 0;
+
+    return { totalRevenue, averageOrderValue };
   }
 
   async list(actor: SessionUser, query: DashboardOrderQuery): Promise<DashboardOrderList> {

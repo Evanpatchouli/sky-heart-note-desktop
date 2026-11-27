@@ -134,6 +134,31 @@ export interface DashboardSourceTotals {
   unknownReceivedLines: number;
 }
 
+export interface DashboardTrendData {
+  date: string;
+  newOrders: number;
+  completedOrders: number;
+  revenue: number;
+}
+
+export interface DashboardStatusStats {
+  status: DashboardOrderStatus;
+  count: number;
+}
+
+export interface DashboardMemberStats {
+  userId: string;
+  nickname: string | null;
+  deliveredGiftTimes: number;
+  knownReceivedHearts: number;
+  ordersCount: number;
+}
+
+export interface DashboardHeatmapData {
+  date: string;
+  count: number;
+}
+
 export interface ClubDashboard {
   operations?: {
     pendingOrders: number;
@@ -152,6 +177,15 @@ export interface ClubDashboard {
     readyNetCents: number;
     clubBalanceCents: number;
     ready: { orderId: string; netReceivedCents: number }[];
+  };
+  analytics?: {
+    trends: DashboardTrendData[];
+    statusStats: DashboardStatusStats[];
+    topMembers: DashboardMemberStats[];
+    heatmap: DashboardHeatmapData[];
+    fulfillmentRate: number;
+    totalRevenue: number;
+    averageOrderValue: number;
   };
 }
 
