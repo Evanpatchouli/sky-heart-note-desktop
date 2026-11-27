@@ -27,4 +27,6 @@ curl -fsS http://localhost:8793/api/site
 
 送心实时接单需要同时发布 API 和团员端。边缘代理须把 `/api/gift-live/` 的 WebSocket Upgrade 转发给 API。当前实时推送使用单个 API 进程内的房间，部署多个副本前需配置跨副本 Socket.IO 适配器，再验证不同实例间的消息转发。
 
+执行候选确认迁移 `v5` 前，先停下仍按旧规则写入的 API 实例。启用 `MIGRATE_ON_START` 时由新版 API 启动执行，也可使用 `pnpm --dir server migrate`。
+
 回滚时使用上一可用版本和原部署配置运行 `DEPLOY_SKIP_PULL=1 ./deploy-all.sh`，再核对版本、数据卷和登录。独立 API Compose 使用同版本的 `server/redeploy.sh`，切回旧容器前先释放端口。涉及数据迁移时先确认旧版本能否读取迁移后数据。需要恢复时使用已核对的部署前备份，并保留迁移后的副本供比对。

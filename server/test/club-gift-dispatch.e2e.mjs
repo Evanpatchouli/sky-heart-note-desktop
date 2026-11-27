@@ -12,7 +12,7 @@ const firstDay = '2026-12-01';
 const lastDay = '2026-12-10';
 
 test('已核款订单按计价段公开或定向承接，改派保留已送事实并用一次性邀请注册', { timeout: 120000 }, async t => {
-  const { db, base, password, seedClub, startPeer } = await startSystem(t, {
+  const { db, base, password, seedClub, startPeer, restartServer } = await startSystem(t, {
     database: 'club_gift_dispatch_e2e', adminUsername: 'gift_admin',
     origins: Object.fromEntries(['admin', 'employee', 'client', 'site'].map(app => [app, origin(app)])),
   });
@@ -380,4 +380,49 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   assert.equal(stopped.totals.claimedGiftTimes, 16);
   await db.collection('club_members').updateOne({ clubId: 'club', userId: racers[winner].auth.id }, { $set: { active: false } });
   await get(racers[winner].auth, receiptPath(customerOrder.id, racers[winner].body.requestId), 403);
+
+  await t.test('旧按次单升级后只分配剩余份额，保留原领取和派发回执', async sub => {
+    await db.collection('club_members').updateOne({ clubId: 'club', userId: racers[winner].auth.id }, { $set: { active: true } });
+    const old = await post(dispatcher, actorPath + '/orders', {
+      ...clientInput(100, 'partly allocated before upgrade'), existingCustomerUserId: registered.id,
+    });
+    await pay(old.id, [quote(100, 10)]);
+    const originalPublish = publishInput([schedule(0, lastDay)]);
+    await post(dispatcher, orderPath(old.id) + '/publish', originalPublish);
+    const oldRequest = { requestId: randomUUID() };
+    const prior = await claim(executor, old.id, 3, 201, oldRequest);
+    const saved = await orders.findOne({ _id: new mongoose.Types.ObjectId(old.id) });
+    await db.collection('migrations').deleteOne({ version: 'v5' });
+    await restartServer();
+    const upgraded = await orders.findOne({ _id: saved._id });
+    assert.equal(upgraded.giftCandidateSelection, true);
+    assert.deepEqual(upgraded.giftDispatch, saved.giftDispatch);
+    await post(dispatcher, orderPath(old.id) + '/publish', originalPublish);
+    assert.deepEqual(await claim(executor, old.id, 3, 201, oldRequest), prior);
+    await claim(executor, old.id, 7, 409);
+    assert.equal((await get(executor, claimPath(old.id))).manualSelection, true);
+
+    async function connect(auth) {
+      const socket = io(base.replace(/\/api$/, ''), {
+        path: '/api/gift-live', auth: { token: auth.token }, transports: ['websocket'],
+        extraHeaders: { Origin: origin('employee') }, reconnection: false,
+      });
+      sub.after(() => socket.disconnect());
+      await Promise.race([once(socket, 'connect'), once(socket, 'connect_error').then(([error]) => { throw error; })]);
+      return socket;
+    }
+    const [leader, member] = await Promise.all([connect(dispatcher), connect(executor)]);
+    const select = (socket, command) => socket.timeout(6000).emitWithAck('gift:select', { id: old.id, index: 0, ...command });
+    const full = await leader.timeout(6000).emitWithAck('gift:view', { id: direct.id });
+    assert.equal(full.data.segments[0].locked, true);
+    assert.equal(full.data.segments[0].capacity, 0);
+    const applied = await select(member, { action: 'apply', dailyGiftTimes: 7, requestId: randomUUID() });
+    assert.equal(applied.data.segments[0].capacity, 70);
+    const auto = await select(leader, { action: 'auto', revision: applied.data.revision });
+    const confirmed = await select(leader, { action: 'confirm', revision: auto.data.revision, requestId: randomUUID() });
+    assert.equal(confirmed.data.segments[0].applicants[0].awardedDaily, 7);
+    const final = await get(executor, claimPath(old.id));
+    assert.deepEqual(final.segments[0].shares.map(share => share.giftTimes), [30, 70]);
+    assert.equal(final.segments[0].shares[0].id, prior.shareId);
+  });
 });

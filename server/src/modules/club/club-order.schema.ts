@@ -271,6 +271,9 @@ export class ClubOrder {
   @Prop({ type: SchemaTypes.Mixed })
   giftDispatch?: GiftDispatchState;
 
+  @Prop({ type: Boolean })
+  giftCandidateSelection?: boolean;
+
   @Prop({ type: [SchemaTypes.Mixed], default: undefined })
   giftPriceAdjustments?: StoredGiftPriceAdjustment[];
 

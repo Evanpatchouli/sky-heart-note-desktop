@@ -4,6 +4,7 @@ import { logger } from '@/common/logger';
 import { v1 } from './v1';
 import { v3 } from './v3';
 import { v4 } from './v4';
+import { v5 } from './v5';
 
 const MigratorConfig = AppConfig.Migrator;
 
@@ -34,6 +35,7 @@ export const migrate = async () => {
     });
 
     manager.register({ version: 'v4', name: '更新团员角色名称', up: v4 });
+    manager.register({ version: 'v5', name: '为已派发按次单启用候选确认', up: v5 });
 
     await manager.connect();
 
