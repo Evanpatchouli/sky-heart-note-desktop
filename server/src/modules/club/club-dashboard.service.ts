@@ -178,7 +178,7 @@ export class ClubDashboardService {
   }
 
   private async getOrderTrends(startDate: Date, endDate: Date) {
-    const pipeline = [
+    const pipeline: PipelineStage[] = [
       {
         $match: {
           clubId: CLUB_ID,
@@ -225,7 +225,7 @@ export class ClubDashboardService {
   }
 
   private async getTopMembers(limit: number) {
-    const pipeline = [
+    const pipeline: PipelineStage[] = [
       { $match: { clubId: CLUB_ID } },
       { $unwind: '$shares' },
       {
@@ -254,7 +254,7 @@ export class ClubDashboardService {
   }
 
   private async getHeatmapData(startDate: Date, endDate: Date) {
-    const pipeline = [
+    const pipeline: PipelineStage[] = [
       {
         $match: {
           clubId: CLUB_ID,
