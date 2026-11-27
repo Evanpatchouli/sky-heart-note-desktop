@@ -1,6 +1,6 @@
 .admin-navigation-toggle {
   --toggle-size: 36px;
-  top: 80px;
+  top: 50%;
   z-index: 1;
   display: grid;
   place-items: center;
@@ -18,13 +18,13 @@
 .admin-navigation-collapse {
   position: absolute;
   right: 0;
-  transform: translateX(50%);
+  transform: translate(50%, -50%);
 }
 
 .admin-navigation-expand {
   position: fixed;
   left: 0;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   padding-left: calc(var(--toggle-size) / 2);
 }
 
