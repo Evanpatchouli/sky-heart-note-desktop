@@ -103,6 +103,7 @@ export const createAppRequest = (subpath: string = "") => {
 };
 
 const handleError = (error: AxiosError) => {
+  if (axios.isCancel(error)) return Promise.reject(error);
   // 网络错误或请求超时
   if (error.code === "ECONNABORTED") {
     message.error("请求超时，请稍后重试");

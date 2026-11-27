@@ -25,5 +25,6 @@ export default function Dashboard() {
     return <OrderList key={`${token}/${metric}/${canReadOrders}/${canReadFinance}`} metric={metric as DashboardMetric}
       canReadOrders={canReadOrders} canReadFinance={canReadFinance} />;
   }
-  return <EnhancedDashboard />;
+  return <EnhancedDashboard key={`${token}/${canReadOrders}/${canReadFinance}`} clubName={club?.name}
+    canReadOrders={canReadOrders} canReadFinance={canReadFinance} />;
 }
