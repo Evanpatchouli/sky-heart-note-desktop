@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Empty, Input, InputNumber, Tag } from "antd";
+import { Alert, Button, Empty, Input, InputNumber, Tag } from "antd";
 import { io, type Socket } from "socket.io-client";
 import { formatCentsAsYuan, type GiftClaimOrder } from "@sky-club/common";
 import { employeeRequest } from "#/service/request";
@@ -239,14 +239,23 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
       </select></label>}
       {isManual && state ? <>
         <p>{segment?.confirmed ? "分配已确认" : state.locked ? "接单已关闭" : `尚待分配 ${remaining} 次`}</p>
-        {state.applicants.length ? <ol>{state.applicants.map(applicant => <li key={applicant.userId}>
-          <span>{applicant.nickname || applicant.userId}</span>
-          <span>报 {applicant.dailyGiftTimes}{applicant.awardedDaily !== undefined ? ` / 分 ${applicant.awardedDaily}` : ""}</span>
-          {dispatcher ? <Checkbox aria-label={`选中 ${applicant.nickname || applicant.userId}`} checked={applicant.selected}
-            disabled={pending || !socket || state.locked || (!applicant.selected && remaining === 0)}
-            onChange={event => void act({ action: "select", userId: applicant.userId, selected: event.target.checked, revision: selection!.revision })} />
-            : applicant.selected ? <Tag color="blue">已选</Tag> : null}
-        </li>)}</ol> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无人报数" />}
+        {state.applicants.length ? <ol>{state.applicants.map(applicant => {
+          const unavailable = state.locked || (!applicant.selected && remaining === 0);
+          const style = { className: "gift-live-candidate", "data-selected": applicant.selected, "data-unavailable": unavailable };
+          const content = <>
+            <span className="gift-live-candidate__name">{applicant.nickname || applicant.userId}</span>
+            <span className="gift-live-candidate__amount">
+              报 {applicant.dailyGiftTimes}{applicant.awardedDaily !== undefined ? ` / 分 ${applicant.awardedDaily}` : ""}
+            </span>
+          </>;
+          return <li key={applicant.userId}>
+            {dispatcher ? <button {...style} type="button" aria-pressed={applicant.selected}
+              disabled={pending || !socket || unavailable}
+              onClick={() => void act({ action: "select", userId: applicant.userId, selected: !applicant.selected, revision: selection!.revision })}>
+              {content}
+            </button> : <div {...style}>{content}{applicant.selected && <span className="gift-live-candidate__status">已选</span>}</div>}
+          </li>;
+        })}</ol> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无人报数" />}
         {dispatcher && !state.locked && <div className="gift-live-actions">
           <Button disabled={pending || !socket || !state.applicants.length} onClick={() => void act({ action: "auto", revision: selection!.revision })}>按顺序选够</Button>
           <Button type="primary" disabled={pending || !socket || remaining > 0 || !state.applicants.some(item => item.selected)}
