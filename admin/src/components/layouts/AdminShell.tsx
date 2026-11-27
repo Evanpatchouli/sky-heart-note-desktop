@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useMatches } from "react-router";
-import { BarsOutlined, LeftOutlined } from "@ant-design/icons";
-import { Breadcrumb, Button, Drawer, Flex, Grid, Layout, theme, Typography } from "antd";
+import { LeftOutlined, RightOutlined } from "@ant-design/icons";
+import { Breadcrumb, Drawer, Flex, Grid, Layout, theme, Typography } from "antd";
 import dayjs from "dayjs";
 import { APP_NAME } from "@/constants";
 import "./admin-shell.css";
@@ -41,14 +41,14 @@ function MobileNavigation({ menu }: { menu: ReactNode }) {
     }
   }, [open]);
   return <>
-    <Button ref={trigger} aria-label="展开导航" aria-haspopup="dialog" aria-expanded={open}
-      icon={<BarsOutlined />} onClick={() => setOpenedAt(location.key)} />
+    {!open && <button type="button" ref={trigger} className="admin-navigation-toggle admin-navigation-expand"
+      aria-label="展开导航" title="展开导航" aria-haspopup="dialog" aria-expanded={false}
+      onClick={() => setOpenedAt(location.key)}><RightOutlined /></button>}
     <Drawer aria-label="管理端导航" closable={false} placement="left" size={260} open={open} onClose={() => setOpenedAt(null)}
       focusable={{ focusTriggerAfterClose: false }}
-      afterOpenChange={visible => { if (!visible) setOpenedAt(null); }}
       styles={{ section: { position: "relative", overflow: "visible" }, body: { background: "#001529", padding: 0 } }} destroyOnHidden>
       <NavigationTitle />
-      <button type="button" className="admin-navigation-collapse" aria-label="收起导航" title="收起导航"
+      <button type="button" className="admin-navigation-toggle admin-navigation-collapse" aria-label="收起导航" title="收起导航"
         onClick={() => setOpenedAt(null)}><LeftOutlined /></button>
       <nav aria-label="管理端导航">{menu}</nav>
     </Drawer>

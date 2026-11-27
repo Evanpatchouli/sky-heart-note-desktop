@@ -1,12 +1,13 @@
-.admin-navigation-collapse {
-  position: absolute;
+.admin-navigation-toggle {
+  --toggle-size: 36px;
   top: 80px;
-  right: -22px;
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  box-sizing: border-box;
+  padding: 0;
+  width: var(--toggle-size);
+  height: var(--toggle-size);
   border: 1px solid #405266;
   border-radius: 10px;
   background: #102b43;
@@ -14,7 +15,20 @@
   cursor: pointer;
 }
 
-.admin-navigation-collapse:focus-visible {
+.admin-navigation-collapse {
+  position: absolute;
+  right: 0;
+  transform: translateX(50%);
+}
+
+.admin-navigation-expand {
+  position: fixed;
+  left: 0;
+  transform: translateX(-50%);
+  padding-left: calc(var(--toggle-size) / 2);
+}
+
+.admin-navigation-toggle:focus-visible {
   outline: 2px solid #91caff;
   outline-offset: 2px;
 }
