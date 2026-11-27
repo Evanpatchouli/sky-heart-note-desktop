@@ -232,6 +232,7 @@ export class ClubServiceOrder {
 }
 
 export const ClubServiceOrderSchema = SchemaFactory.createForClass(ClubServiceOrder);
+ClubServiceOrderSchema.index({ clubId: 1, createdAt: 1 });
 ClubServiceOrderSchema.index({ clubId: 1, businessType: 1, source: 1, createdByUserId: 1, requestId: 1 }, { unique: true });
 ClubServiceOrderSchema.index({ clubId: 1, businessType: 1, _id: -1 });
 ClubServiceOrderSchema.index({ clubId: 1, businessType: 1, status: 1, _id: -1 });

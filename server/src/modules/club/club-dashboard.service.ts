@@ -1,21 +1,24 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { ClubDashboard, CommissionRule, DashboardMetric, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, DashboardOrderRow, DashboardSourceTotals, OrderSupervisionQuery } from '@sky-club/common';
+import type { ClubDashboard, CommissionRule, DashboardAnalytics, DashboardMemberStats, DashboardMetric, DashboardOrderDetail, DashboardOrderList, DashboardOrderQuery, DashboardOrderRow, DashboardPeriod, DashboardSnapshot, DashboardSourceTotals, DashboardStatusStats, OrderSupervisionQuery } from '@sky-club/common';
 import { isObjectIdOrHexString, Model, Types, type PipelineStage, type QueryFilter } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
 import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubDailyReportStore } from './club-daily-report.store';
-import { type DashboardProjection, dashboardNumber, dashboardOrder, dashboardOrderNames, isDashboardGiftOrder, matchesDashboardMetric } from './club-dashboard';
-import { dashboardOrderDetail, dashboardReceivedAmount } from './club-dashboard-detail';
+import { type DashboardProjection, dashboardNumber, dashboardOrder, dashboardOrderNames, dashboardReadOrder, isDashboardGiftOrder, matchesDashboardMetric } from './club-dashboard';
+import { dashboardOrderDetail, dashboardReceivedAmount, memberProgress } from './club-dashboard-detail';
+import { dashboardWindow, dispatchStatus, orderPeriodStats, receiptPeriodStats, receiptSnapshot } from './club-dashboard-analytics';
 import { DailyReport } from './club-delivery.schema';
 import { ClubDirectoryService } from './club-directory.service';
 import { ClubFinancialAdjustment } from './club-financial-adjustment.schema';
 import { ClubFinancialAdjustmentService } from './club-financial-adjustment.service';
 import { giftFactsForOrders } from './club-gift-delivery';
+import { activeGiftSegments } from './club-gift-allocation';
 import { giftSettlementOrders } from './club-gift-settlement.service';
 import { calculateGiftSettlement } from './club-gift-settlement';
 import { collectFilteredPage } from './club-list-pagination';
 import { ClubOrder } from './club-order.schema';
+import { ClubServiceOrder } from './club-service-order.schema';
 import { orderSupervisionFilters, substringPattern } from './club-order-supervision.filters';
 import { effectiveSettlementCash } from './club-settlement-cash';
 import { CLUB_ID } from './club.schema';
@@ -28,7 +31,7 @@ function isReadyCandidate(order: ClubOrder) {
   if (order.closedAt) return false;
   return order.dispatchStatus === 'published' && order.dispatchPricing?.priceUnit === 'gift_times' ||
     (order.dispatchStatus === 'draft' || order.dispatchStatus === 'pending') &&
-    order.receipt?.quote.priceUnit === 'gift_times' && !!order.giftTermination?.id;
+    order.receipt?.quote?.priceUnit === 'gift_times' && !!order.giftTermination?.id;
 }
 
 function groupByOrder<T extends { orderId?: Types.ObjectId }>(documents: readonly T[]) {
@@ -50,10 +53,14 @@ function emptySource(source: DashboardSourceTotals['source']): DashboardSourceTo
 type DashboardReadOptions = {
   ready?: boolean;
   finance?: boolean;
+  orderStats?: boolean;
   detail?: { currentRule: CommissionRule | null };
 };
 
-type DashboardReadResult = DashboardProjection & { detail?: DashboardOrderDetail };
+type DashboardReadResult = DashboardProjection & {
+  detail?: DashboardOrderDetail;
+  stats?: { status: DashboardStatusStats['status']; dispatchedGift: boolean; members: DashboardOrderDetail['members'] };
+};
 
 @Injectable()
 export class ClubDashboardService {
@@ -64,18 +71,31 @@ export class ClubDashboardService {
     private readonly directory: ClubDirectoryService,
     private readonly financial: ClubFinancialAdjustmentService,
     private readonly dailyReports: ClubDailyReportStore,
+    @InjectModel(ClubServiceOrder.name) private readonly serviceOrders: Model<ClubServiceOrder>,
   ) {}
 
-  async dashboard(actor: SessionUser): Promise<ClubDashboard> {
+  async periodAnalytics(actor: SessionUser, period: DashboardPeriod): Promise<DashboardAnalytics> {
+    const { operations, finance } = await this.access(actor);
+    if (!operations && !finance) throw new ForbiddenException('当前账号没有查看运营分析的权限');
+    const window = dashboardWindow(period);
+    const [orderData, receiptData] = await Promise.all([
+      operations ? orderPeriodStats(this.orders, this.serviceOrders, this.directory, window) : undefined,
+      finance ? receiptPeriodStats(this.orders, window) : undefined,
+    ]);
+    return { startDate: period.startDate, endDate: period.endDate, ...(orderData && { orders: orderData }),
+      ...(receiptData && { finance: receiptData }) };
+  }
+
+  async dashboard(actor: SessionUser, view?: 'snapshot'): Promise<ClubDashboard & DashboardSnapshot> {
     const { operations, finance } = await this.access(actor);
     if (!operations && !finance) return {};
-    if (!finance) return this.readDashboard(actor, operations, finance);
+    if (!finance) return this.readDashboard(actor, operations, finance, view);
 
     // Closing posts the ledger and removes the order from the ready queue in
     // one write. Retry the summary if that marker changed during these reads.
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.closedOrderCount();
-      const data = await this.readDashboard(actor, operations, finance);
+      const data = await this.readDashboard(actor, operations, finance, view);
       if (before === await this.closedOrderCount()) return data;
     }
     throw new ConflictException('订单正在结单，请刷新仪表盘后重试');
@@ -85,7 +105,7 @@ export class ClubDashboardService {
     return this.orders.countDocuments({ clubId: CLUB_ID, closedAt: { $type: 'date' } }).readConcern('majority');
   }
 
-  private async readDashboard(actor: SessionUser, operations: boolean, finance: boolean): Promise<ClubDashboard> {
+  private async readDashboard(actor: SessionUser, operations: boolean, finance: boolean, view?: 'snapshot'): Promise<ClubDashboard & DashboardSnapshot> {
     const bySource = { direct_dispatch: emptySource('direct_dispatch'), client_order: emptySource('client_order') };
     let pendingOrders = 0;
     let claimableGiftTimes = 0n;
@@ -95,9 +115,28 @@ export class ClubDashboardService {
     let readyOrders = 0;
     let readyNetCents = 0n;
     const ready: NonNullable<ClubDashboard['finance']>['ready'] = [];
+    const statusCounts = new Map<DashboardStatusStats['status'], number>();
+    const memberTotals = new Map<string, DashboardMemberStats>();
+    const fulfillment = { delivered: 0, agreed: 0 };
 
-    for await (const projection of this.projectedOrders(operations ? {} : readyScope, { ready: finance })) {
-      const { row, readyNetCents: net } = projection;
+    for await (const projection of this.projectedOrders(operations ? {} : readyScope, { ready: finance, orderStats: operations && view === 'snapshot' })) {
+      const { row, readyNetCents: net, stats } = projection;
+      if (stats) {
+        statusCounts.set(stats.status, (statusCounts.get(stats.status) ?? 0) + 1);
+        if (stats.dispatchedGift) {
+          fulfillment.agreed = dashboardNumber(fulfillment.agreed + (row.agreedGiftTimes ?? 0));
+          fulfillment.delivered = dashboardNumber(fulfillment.delivered + (row.deliveredGiftTimes ?? 0));
+        }
+        for (const member of stats.members) {
+          const total = memberTotals.get(member.userId) ?? {
+            userId: member.userId, nickname: null, deliveredGiftTimes: 0, knownReceivedHearts: 0, ordersCount: 0,
+          };
+          total.deliveredGiftTimes = dashboardNumber(total.deliveredGiftTimes + (member.deliveredGiftTimes ?? 0));
+          total.knownReceivedHearts = dashboardNumber(total.knownReceivedHearts + member.knownReceivedHearts);
+          total.ordersCount++;
+          memberTotals.set(member.userId, total);
+        }
+      }
       if (operations) {
         const source = bySource[row.source];
         source.orders++;
@@ -122,7 +161,7 @@ export class ClubDashboardService {
     }
 
     const sources = Object.values(bySource);
-    const result: ClubDashboard = {};
+    const result: ClubDashboard & DashboardSnapshot = {};
     if (operations) result.operations = {
       pendingOrders, claimableGiftTimes: dashboardNumber(claimableGiftTimes), actionOrders, attentionOrders, sources,
       deliveredGiftTimes: dashboardNumber(sources.reduce((sum, source) => sum + source.deliveredGiftTimes, 0)),
@@ -136,8 +175,16 @@ export class ClubDashboardService {
       clubBalanceCents: (await this.financial.financeBalance(actor)).balanceCents,
     };
 
-    // 添加分析数据
-    if (operations || finance) {
+    if (view === 'snapshot') {
+      if (operations) {
+        const topMembers = [...memberTotals.values()].sort((a, b) => b.deliveredGiftTimes - a.deliveredGiftTimes ||
+          b.ordersCount - a.ordersCount || a.userId.localeCompare(b.userId)).slice(0, 10);
+        const names = await this.directory.memberNicknames(topMembers.map(row => row.userId));
+        result.orderStats = { statusStats: [...statusCounts].map(([status, count]) => ({ status, count })), fulfillment,
+          topMembers: topMembers.map(row => ({ ...row, nickname: names.get(row.userId) ?? null })) };
+      }
+      if (finance) result.receiptStats = await receiptSnapshot(this.orders);
+    } else if (operations && finance) {
       result.analytics = await this.generateAnalytics(actor, operations, finance);
     }
 
@@ -219,7 +266,7 @@ export class ClubDashboardService {
 
     const results = await this.orders.aggregate(pipeline).exec();
     return results.map(r => ({
-      status: r._id as any,
+      status: r._id,
       count: r.count,
     }));
   }
@@ -515,9 +562,11 @@ export class ClubDashboardService {
     throw new ConflictException('仪表盘正在同步最新订单，请刷新后重试');
   }
 
-  private async readBatch(orders: ClubOrder[], { ready, finance, detail }: DashboardReadOptions) {
-    const giftOrders = orders.filter(isDashboardGiftOrder);
-    const candidates = ready ? giftOrders.filter(isReadyCandidate) : [];
+  private async readBatch(orders: ClubOrder[], { ready, finance, detail, orderStats }: DashboardReadOptions) {
+    const inputs = orders.map(dashboardReadOrder);
+    const giftOrders = inputs.map(({ order }) => order).filter(isDashboardGiftOrder);
+    const candidates = ready ? inputs.filter(({ order, incompleteReceipt }) =>
+      !incompleteReceipt && isDashboardGiftOrder(order) && isReadyCandidate(order)).map(input => input.order) : [];
     const reportsScope: QueryFilter<DailyReport>[] = [];
     const legacyIds = orders.filter(order => !isDashboardGiftOrder(order) && order.shares?.length).map(order => order._id);
     if (legacyIds.length) reportsScope.push({ orderId: { $in: legacyIds }, kind: 'daily', priceUnit: null });
@@ -538,25 +587,33 @@ export class ClubDashboardService {
     const reportsByOrder = groupByOrder(reports);
     const adjustmentsByOrder = groupByOrder(adjustments);
 
-    return orders.map((order): DashboardReadResult => {
+    return inputs.map(({ order, incompleteReceipt }): DashboardReadResult => {
       const id = order._id.toHexString();
       const shareIds = new Set(this.giftShareIds(order));
       const orderFacts = (factsByOrder.get(id) ?? []).flatMap(({ fact }) => shareIds.has(fact._id.shareId.toHexString()) ? [fact] : []);
       const orderReports = reportsByOrder.get(id) ?? [];
       const orderAdjustments = adjustmentsByOrder.get(id) ?? [];
       const gift = isDashboardGiftOrder(order);
-      const readyCandidate = ready && isReadyCandidate(order);
+      const readyCandidate = ready && !incompleteReceipt && isReadyCandidate(order);
       const needsCash = !!order.giftTermination || order.giftPriceAdjustmentState === 'stopped' ||
         orderAdjustments.some(item => item.kind === 'customer_compensation' && item.status === 'approved');
       const giftReports = readyCandidate ? orderReports.filter(report => report.priceUnit === 'gift_times' ||
         shareIds.has(report.shareId.toHexString()) || report.lines?.some(line => line.shareId && shareIds.has(line.shareId.toHexString())),
       ) : [];
-      const calculation = gift && (readyCandidate || needsCash || detail && finance && order.receipt) ? effectiveSettlementCash(order,
+      const calculation = gift && !incompleteReceipt && (readyCandidate || needsCash || detail && finance && order.receipt) ? effectiveSettlementCash(order,
         calculateGiftSettlement(order, orderFacts, giftReports, orderAdjustments)) : null;
       const row = dashboardOrder(order, orderFacts, orderReports, calculation?.cash?.refundRemainingCents ?? null);
-      if (finance) row.receivedAmountCents = dashboardReceivedAmount(order, gift);
+      if (finance) row.receivedAmountCents = incompleteReceipt ? incompleteReceipt.amountCents : dashboardReceivedAmount(order, gift);
+      const orderDetail = detail ? dashboardOrderDetail(order, row, orderFacts, orderReports, !!finance, calculation, detail.currentRule) : undefined;
+      if (orderDetail?.finance && incompleteReceipt) {
+        orderDetail.finance.originalReceivedCents = incompleteReceipt.amountCents;
+        orderDetail.finance.netReceivedCents = null;
+        orderDetail.finance.hasSettlement = false;
+      }
       return {
-        row, ...(detail ? { detail: dashboardOrderDetail(order, row, orderFacts, orderReports, !!finance, calculation, detail.currentRule) } : {}),
+        row, ...(orderDetail && { detail: orderDetail }),
+        ...(orderStats && { stats: { status: dispatchStatus(order.dispatchStatus), dispatchedGift: gift && !!order.giftDispatch?.segments,
+          members: memberProgress(order, gift ? activeGiftSegments(order) : null, orderFacts, orderReports, false) } }),
         readyNetCents: readyCandidate && calculation?.status === 'ready_to_close' ? calculation.cash?.netReceivedCents ?? null : null,
       };
     });

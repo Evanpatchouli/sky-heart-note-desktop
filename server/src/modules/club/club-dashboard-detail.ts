@@ -89,7 +89,7 @@ function dashboardFinance(order: ClubOrder, row: DashboardOrderRow, calculation:
 
 type MemberSchedules = DashboardOrderDetail['members'][number]['schedules'];
 
-function memberProgress(order: ClubOrder, quotes: GiftPriceSegment[] | null, facts: GiftDayFact[], reports: DailyReport[]) {
+export function memberProgress(order: ClubOrder, quotes: GiftPriceSegment[] | null, facts: GiftDayFact[], reports: DailyReport[], schedules = true) {
   const members = new Map<string, { assigned: number; delivered: number; counts: ReturnType<typeof emptyCounts>; schedules: MemberSchedules }>();
   function share(userId: string, assigned: number, delivered: number, counts: ReturnType<typeof emptyCounts>) {
     const values = members.get(userId) ?? { assigned: 0, delivered: 0, counts: emptyCounts(), schedules: [] };
@@ -106,7 +106,7 @@ function memberProgress(order: ClubOrder, quotes: GiftPriceSegment[] | null, fac
         const performance = giftSharePerformance(byShare.get(item.id) ?? [], assigned, quotes[segment.segmentIndex]?.unitPriceCents ?? 0);
         share(item.userId, assigned, performance.delivered, performance.counts);
       }
-      for (const { userId, schedule } of giftMemberAllocations(segment.shares)) {
+      if (schedules) for (const { userId, schedule } of giftMemberAllocations(segment.shares)) {
         if (schedule.length) members.get(userId)!.schedules.push({ segmentIndex: segment.segmentIndex, days: schedule });
       }
     }

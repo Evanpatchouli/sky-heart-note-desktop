@@ -368,6 +368,8 @@ ClubOrderSchema.index(
   { unique: true },
 );
 ClubOrderSchema.index({ clubId: 1, _id: -1 });
+ClubOrderSchema.index({ clubId: 1, createdAt: 1 });
+ClubOrderSchema.index({ clubId: 1, 'receipt.receivedAt': 1 }, { partialFilterExpression: { 'receipt.receivedAt': { $type: 'date' } } });
 ClubOrderSchema.index({ clubId: 1, source: 1, _id: -1 });
 const postedOrders = { partialFilterExpression: { closedAt: { $type: 'date' as const } } };
 ClubOrderSchema.index({ clubId: 1, closedAt: 1 }, postedOrders);

@@ -43,6 +43,9 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   });
   const dashboardPath = '/admin/club/dashboard';
   const dashboard = (actor = administrator, status) => get('admin', actor, dashboardPath, status);
+  const snapshotV2 = (actor = administrator) => get('admin', actor, dashboardPath + '?view=snapshot');
+  const period = (actor, startDate, endDate, status = 200) => get('admin', actor,
+    dashboardPath + '/analytics?' + new URLSearchParams({ startDate, endDate }), status);
   const list = (query = {}, actor = administrator, status) => get('admin', actor,
     `${dashboardPath}/orders?${new URLSearchParams(query)}`, status);
   const supervisionPath = '/admin/club/supervision/orders';
@@ -58,6 +61,8 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   }
 
   assert.deepEqual(await dashboard(), {});
+  assert.deepEqual(await snapshotV2(), {});
+  await period(administrator, '2026-11-01', '2026-11-30', 403);
   await list({}, operations, 403);
   await supervision({}, operations, 403);
   await seedClub('grant', administrator.id, 'CLUB_ORDERS_READ');
@@ -88,6 +93,11 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.deepEqual(await get('admin', finance, '/admin/club/balance'), { balanceCents: 0, entries: [] });
   assert.deepEqual(await dashboard(operations), { operations: empty.operations });
   assert.deepEqual(await dashboard(finance), { finance: empty.finance });
+  assert.deepEqual((await snapshotV2()).orderStats, { statusStats: [], fulfillment: { delivered: 0, agreed: 0 }, topMembers: [] });
+  for (const [start, end] of [['2026-02-30', '2026-03-01'], ['2026-03-01', '2026-02-28'], ['2026-01-01', '2026-04-01']]) {
+    await period(operations, start, end, 400);
+  }
+  assert.equal((await period(operations, '2026-01-01', '2026-03-31')).orders.days.length, 90);
   await list({ metric: 'ready_to_close' }, operations, 403);
   await list({ metric: 'claimable' }, finance, 403);
   await list({ metric: 'unknown' }, administrator, 400);
@@ -211,6 +221,13 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.equal(delivered.pricing.segments[0].unitPriceCents, 50);
   assert.equal(delivered.receivedAmountCents, 200);
   assert.equal(delivered.finance.netReceivedCents, 200);
+  const v2Current = await snapshotV2();
+  assert.deepEqual(v2Current.orderStats.fulfillment, { delivered: 4, agreed: 4 });
+  assert.deepEqual(v2Current.orderStats.topMembers.map(m => [m.userId, m.deliveredGiftTimes, m.knownReceivedHearts, m.ordersCount]),
+    [[worker.id, 4, 2, 1]]);
+  assert.deepEqual(v2Current.receiptStats, { totalRevenue: 200, averageOrderValue: 200 });
+  assert.deepEqual(Object.keys(await snapshotV2(finance)).sort(), ['finance', 'receiptStats']);
+  assert.deepEqual(Object.keys(await snapshotV2(operations)).sort(), ['operations', 'orderStats']);
   assert.deepEqual(delivered.dispatchSegments, [{
     segmentIndex: 0, public: true, window: { startDate: firstDay, endDate: nextDay }, period: 'normal', dailyGiftTimes: 2, directed: [],
   }]);
@@ -473,6 +490,13 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   assert.equal(largeDashboard.deliveredGiftTimes, opsOnly.operations.deliveredGiftTimes + 750);
   assert.equal(largeDashboard.unknownReceivedLines, opsOnly.operations.unknownReceivedLines + 250);
   assert.ok(largeFinance.ready.length <= 6);
+  const v2Start = performance.now();
+  const largeSnapshot = await snapshotV2();
+  const v2Ms = performance.now() - v2Start;
+  assert.ok(v2Ms < 8_000, `500 笔订单驾驶舱快照耗时 ${v2Ms.toFixed()} ms`);
+  assert.equal(largeSnapshot.orderStats.fulfillment.delivered, largeDashboard.deliveredGiftTimes);
+  assert.equal(largeSnapshot.orderStats.topMembers.reduce((sum, row) => sum + row.deliveredGiftTimes, 0), largeDashboard.deliveredGiftTimes);
+  t.diagnostic(`500 笔增量样单的 V2 快照 ${v2Ms.toFixed()} ms`);
   const paginatedIds = [];
   let after;
   const searchStartedAt = performance.now();
@@ -627,6 +651,67 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
       assert.equal(currentPage.total, 1);
       assert.equal(currentPage.items[0][field], current);
     }
+  });
+
+  await t.test('驾驶舱按北京自然日匹配创建与原始收款，按权限及俱乐部隔离', async () => {
+    const start = '2020-04-05', end = '2020-04-07';
+    const first = new Date('2020-04-04T16:00:00Z');
+    const last = new Date('2020-04-07T15:59:59.999Z');
+    const after = new Date('2020-04-07T16:00:00Z');
+    const before = new Date(first.getTime() - 1);
+    const row = (createdAt, extra = {}) => ({
+      clubId: 'club', businessType: 'heart_delivery', source: 'direct_dispatch', dispatchStatus: 'draft',
+      createdByUserId: dispatcher.id, requestId: randomUUID(), recipientGameAccount: '同一游戏号', createdAt,
+      dispatcherUserId: dispatcher.id, heartDelivery: { requestedGiftTimes: 1 }, ...extra,
+    });
+    const beforeReceipts = (await snapshotV2(finance)).receiptStats;
+    const previousReceiptCount = await legacyOrders.countDocuments({ clubId: 'club', 'receipt.receivedAmountCents': { $type: 'number' } });
+    const { insertedIds } = await legacyOrders.insertMany([
+      row(first, { dispatchStatus: 'published', publishedAt: first, shares: [{ _id: new mongoose.Types.ObjectId(), userId: worker.id, hearts: 1 }],
+        receipt: { receivedAt: last, receivedAmountCents: 260, receivedCents: 180 } }),
+      row(last, { dispatcherUserId: '', recipientGameAccount: '另一游戏号' }),
+      row(before, { receipt: { receivedAt: first, receivedCents: 140 } }),
+      row(after, { receipt: { receivedAt: after, receivedAmountCents: 100 } }),
+      row(first, { clubId: 'another_club', receipt: { receivedAt: first, receivedAmountCents: 9000 } }),
+      row(before, { heartDelivery: { requestedHearts: 2 }, receipt: { receivedCents: 320 } }),
+    ]);
+    const services = db.collection('club_service_orders');
+    await services.insertMany(['daily_run', 'companionship'].map(businessType => ({
+      clubId: 'club', businessType, createdAt: first, createdByUserId: dispatcher.id, requestId: randomUUID(), source: 'direct_dispatch',
+    })));
+    await services.insertOne({ clubId: 'another_club', businessType: 'daily_run', createdAt: first });
+    const all = await period(administrator, start, end);
+    const snapshotWithHistory = await snapshotV2();
+    const total = beforeReceipts.totalRevenue + 260 + 140 + 100 + 320;
+    assert.deepEqual(snapshotWithHistory.receiptStats, { totalRevenue: total, averageOrderValue: Math.round(total / (previousReceiptCount + 4)) });
+    assert.deepEqual((await snapshotV2(operations)).orderStats, snapshotWithHistory.orderStats);
+    for (const [index, amount] of [[0, 260], [2, 140], [5, 320]]) {
+      const history = await detail(insertedIds[index]);
+      assert.equal(history.receivedAmountCents, amount);
+      assert.equal(history.finance.originalReceivedCents, amount);
+      assert.equal(history.finance.netReceivedCents, null);
+      assert.equal(history.finance.hasSettlement, false);
+      assert.equal((await detail(insertedIds[index], operations)).finance, undefined);
+    }
+    assert.deepEqual(all.orders.days, [
+      { date: start, newOrders: 1, publishedOrders: 1 }, { date: '2020-04-06', newOrders: 0, publishedOrders: 0 },
+      { date: end, newOrders: 1, publishedOrders: 0 },
+    ]);
+    assert.deepEqual(all.orders.hours, [{ weekday: 2, hour: 23, count: 1 }, { weekday: 7, hour: 0, count: 1 }]);
+    assert.deepEqual(all.orders.businesses, [{ businessType: 'heart_delivery', count: 2 },
+      { businessType: 'daily_run', count: 1 }, { businessType: 'companionship', count: 1 }]);
+    assert.deepEqual(all.orders.funnel, { created: 2, assigned: 1, published: 1, claimed: 1 });
+    assert.deepEqual(all.orders.dispatchers.map(m => [m.userId, m.count]), [[dispatcher.id, 1]]);
+    assert.deepEqual(new Set(all.orders.accounts.map(a => a.account)), new Set(['同一游戏号', '另一游戏号']));
+    assert.deepEqual(all.finance.days, [
+      { date: start, receivedCents: 140, receiptCount: 1 }, { date: '2020-04-06', receivedCents: 0, receiptCount: 0 },
+      { date: end, receivedCents: 260, receiptCount: 1 },
+    ]);
+    const limitedOrders = await period(operations, start, end);
+    const limitedFinance = await period(finance, start, end);
+    assert.deepEqual(limitedOrders, { startDate: start, endDate: end, orders: all.orders });
+    assert.deepEqual(limitedFinance, { startDate: start, endDate: end, finance: all.finance });
+    await get('employee', worker, dashboardPath + '/analytics?startDate=' + start + '&endDate=' + end, 403);
   });
 });
 

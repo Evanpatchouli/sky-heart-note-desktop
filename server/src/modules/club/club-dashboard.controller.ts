@@ -1,12 +1,26 @@
 import { Controller, Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import type { DashboardMetric, DashboardOrderQuery } from '@sky-club/common';
+import { BUSINESS_DATE_PATTERN, type DashboardMetric, type DashboardOrderQuery, type DashboardPeriod } from '@sky-club/common';
 import { Transform } from 'class-transformer';
-import { IsIn, IsString, Length, ValidateIf } from 'class-validator';
+import { IsIn, IsString, Length, Matches, ValidateIf } from 'class-validator';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClubDashboardService } from './club-dashboard.service';
 import { ClubOrderIdentityQuery } from './club-order-supervision.dto';
+
+class DashboardViewQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['snapshot'])
+  view?: 'snapshot';
+}
+
+class DashboardPeriodQuery implements DashboardPeriod {
+  @Matches(BUSINESS_DATE_PATTERN)
+  startDate: string;
+
+  @Matches(BUSINESS_DATE_PATTERN)
+  endDate: string;
+}
 
 export class ClubDashboardOrderQuery extends ClubOrderIdentityQuery implements DashboardOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
@@ -27,8 +41,13 @@ export class ClubDashboardController {
   constructor(private readonly dashboardService: ClubDashboardService) {}
 
   @Get()
-  async dashboard(@AuthUser() actor: SessionUser) {
-    return Resp.success(await this.dashboardService.dashboard(actor));
+  async dashboard(@AuthUser() actor: SessionUser, @Query() query: DashboardViewQuery) {
+    return Resp.success(await this.dashboardService.dashboard(actor, query.view));
+  }
+
+  @Get('analytics')
+  async analytics(@AuthUser() actor: SessionUser, @Query() query: DashboardPeriodQuery) {
+    return Resp.success(await this.dashboardService.periodAnalytics(actor, query));
   }
 
   @Get('orders')

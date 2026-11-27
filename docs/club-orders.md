@@ -561,11 +561,13 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 ### 管理端运营仪表盘
 
-管理端首页 `/#/dashboard` 显示本俱乐部送心运营数据，回到前台、手动刷新或页面可见时的 15 秒轮询会重新读取。点击指标或全部待办可打开该项统计明细。来源进度按有效履约次数除以约定赠送次数，实际到账按颗独立汇总。待办预览显示最多六笔，待结单行可直接打开原单财务核对。
+管理端首页 `/#/dashboard` 展示本俱乐部的经营快照和周期分析。两者独立读取，返回前台、手动刷新或页面可见时的 30 秒轮询会更新数据。切换日期仅刷新周期分析。运营指标、全部待办和待结单行可打开对应明细，预览各取最多六笔。图表字段、权限、时间边界及历史数据说明见[驾驶舱统计口径](specs/dashboard-analytics.md)。
 
 | 接口 | 口径 |
 | --- | --- |
 | `GET /api/admin/club/dashboard` | 订单部分统计已分配派单人的待派单笔数、可承接次数、有效履约次数、已知到账颗数和改价退款待办笔数。财务部分显示待结单笔数、对应净实收及已入账团费余额。 |
+| `GET /api/admin/club/dashboard?view=snapshot` | 驾驶舱使用的全量快照。订单权限附带派发状态、履约完成率分子分母及团员贡献；财务权限附带原始收款总额和平均值。 |
+| `GET /api/admin/club/dashboard/analytics?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` | 含首尾日期，最多 90 个北京自然日。订单和财务分析按权限分别返回。 |
 | `GET /api/admin/club/dashboard/orders` | 仪表盘明细按 `metric` 选取构成该指标的订单，可用下表中的单项属性继续筛选。旧链接的跨字段关键词 `q` 在页面上单独标明，可清除。结果按订单 ID 倒序。 |
 | `GET /api/admin/club/supervision/orders` | 订单监管默认合并送心、代跑和陪玩订单。`businessType` 可选 `heart_delivery`、`daily_run`、`companionship`，与其他记录属性取交集后统一分页。每行返回所属板块；使用 `page`、`pageSize` 时另返回完整匹配数 `total`。 |
 | `GET /api/admin/club/dashboard/orders/:id` | 有订单查看权限的管理员可核对身份、派发方式及对象、每位送心员承接份额、实际已送、有效履约、到账和原始报价版本。按次分段列出报价约定日量、派发执行窗口及定向待承接排期。团员排期按分段、执行日期汇总已承接的每日净份额，已改派的次数归入新的排期。历史按颗订单保留按颗份额及到账记录，未知到账单独列明。 |

@@ -189,6 +189,34 @@ export interface ClubDashboard {
   };
 }
 
+export interface DashboardSnapshot extends Pick<ClubDashboard, 'operations' | 'finance'> {
+  orderStats?: {
+    statusStats: DashboardStatusStats[];
+    fulfillment: { delivered: number; agreed: number };
+    topMembers: DashboardMemberStats[];
+  };
+  receiptStats?: { totalRevenue: number; averageOrderValue: number };
+}
+
+export interface DashboardPeriod {
+  startDate: string;
+  endDate: string;
+}
+
+export interface DashboardAnalytics extends DashboardPeriod {
+  orders?: {
+    days: { date: string; newOrders: number; publishedOrders: number }[];
+    hours: { weekday: number; hour: number; count: number }[];
+    businesses: { businessType: SettlementBusiness; count: number }[];
+    dispatchers: { userId: string; nickname: string | null; count: number }[];
+    accounts: { account: string; count: number }[];
+    funnel: { created: number; assigned: number; published: number; claimed: number };
+  };
+  finance?: {
+    days: { date: string; receivedCents: number; receiptCount: number }[];
+  };
+}
+
 export interface DashboardOrderList {
   items: DashboardOrderRow[];
   nextCursor: string | null;

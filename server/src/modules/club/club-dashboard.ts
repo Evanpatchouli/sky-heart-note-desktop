@@ -15,8 +15,20 @@ export function dashboardNumber(value: bigint | number) {
 }
 
 export function isDashboardGiftOrder(order: ClubOrder) {
-  return order.dispatchPricing?.priceUnit === 'gift_times' || order.receipt?.quote.priceUnit === 'gift_times' ||
+  return order.dispatchPricing?.priceUnit === 'gift_times' || order.receipt?.quote?.priceUnit === 'gift_times' ||
     order.pricing?.priceUnit === 'gift_times' || order.heartDelivery?.requestedGiftTimes != null;
+}
+
+// Early receipts may store only an amount. Keep that observation separate from settlement evidence.
+export function dashboardReadOrder(order: ClubOrder) {
+  const receipt: (NonNullable<ClubOrder['receipt']> & { receivedCents?: number }) | undefined = order.receipt;
+  if (!receipt || (receipt.quote && receipt.receivedAt instanceof Date && Number.isSafeInteger(receipt.receivedAmountCents)))
+    return { order };
+  const amount = receipt.receivedAmountCents ?? receipt.receivedCents;
+  return {
+    order: receipt.quote ? order : { ...order, receipt: undefined },
+    incompleteReceipt: { amountCents: amount != null && Number.isSafeInteger(amount) && amount >= 0 ? amount : null },
+  };
 }
 
 export type DashboardProjection = { row: DashboardOrderRow; readyNetCents: number | null };
