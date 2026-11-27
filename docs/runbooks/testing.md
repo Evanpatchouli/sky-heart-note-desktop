@@ -5,7 +5,7 @@
 | 命令 | 覆盖 |
 | --- | --- |
 | `pnpm build` | 各工作区构建、前端 TypeScript 编译和三端 PWA 生成 |
-| `pnpm test` | 服务端 Jest 和团员端待确认领取记录 |
+| `pnpm test` | 服务端 Jest、团员端待确认领取与批量日报重试 |
 | `pnpm test:pwa` | 已构建三端的安装元数据、离线页、缓存更新和通知路由 |
 | `pnpm --dir server test:e2e` | HTTP 生产入口、跨端会话及俱乐部业务集成 |
 | `pnpm --dir admin build:prototype` | 管理端设计原型的独立构建 |

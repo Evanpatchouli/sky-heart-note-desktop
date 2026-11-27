@@ -19,7 +19,7 @@ export function GiftExecutionAccounts({ orderRoute, share, readOnly, onSaved }: 
   const { token } = useAuthSession();
   const [linkOpen, setLinkOpen] = useState(false);
   const [accounts, setAccounts] = useState<PersonalAccount[]>();
-  const [selection, setSelection] = useState<string>();
+  const [selection, setSelection] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [revision, setRevision] = useState(0);
@@ -72,7 +72,7 @@ export function GiftExecutionAccounts({ orderRoute, share, readOnly, onSaved }: 
   function open() {
     setError("");
     setFeedback("");
-    setSelection(undefined);
+    setSelection([]);
     setAccounts(undefined);
     setLoadError("");
     setCreating(false);
@@ -85,16 +85,46 @@ export function GiftExecutionAccounts({ orderRoute, share, readOnly, onSaved }: 
       void save("songxinhao", { name: name.trim() }, () => {
         setCreating(false);
         setName("");
-        setSelection(undefined);
+        setSelection([]);
         setAccounts(undefined);
         setRevision(value => value + 1);
       });
-    } else if (selection) {
-      void save(route, { personalAccountId: selection }, () => {
-        setLinkOpen(false);
-        setFeedback("送心号已关联");
-        onSaved();
-      });
+    } else if (selection.length) {
+      void linkSelected();
+    }
+  }
+
+  async function linkSelected() {
+    if (inFlight.current || !selection.length || getAppToken("employee") !== token || readOnly) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    setBusy(true);
+    setError("");
+    setFeedback("");
+    let completed = 0;
+    try {
+      for (const personalAccountId of selection) {
+        const timer = window.setTimeout(() => controller.abort(), 20_000);
+        try {
+          await employeeRequest(route, "POST", { personalAccountId }, controller.signal);
+          if (controller.signal.aborted || getAppToken("employee") !== token) throw new Error("关联结果待确认");
+          completed++;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+      setLinkOpen(false);
+      setSelection([]);
+      setFeedback(`已关联 ${completed} 个送心号`);
+    } catch (reason) {
+      if (getAppToken("employee") === token) {
+        setSelection(selection.slice(completed));
+        setError(`${completed ? `已关联 ${completed} 个。` : ""}${message(reason)}，可重试剩余选择。`);
+      }
+    } finally {
+      if (completed && getAppToken("employee") === token) onSaved();
+      inFlight.current = undefined;
+      setBusy(false);
     }
   }
 
@@ -114,19 +144,19 @@ export function GiftExecutionAccounts({ orderRoute, share, readOnly, onSaved }: 
       onCancel={() => setLinkOpen(false)} onOk={submit} confirmLoading={busy} closable={!busy} keyboard={!busy}
       cancelText="取消" cancelButtonProps={{ disabled: busy }} mask={{ closable: !busy }}
       okText={creating ? "保存个人送心号" : "确认关联"}
-      okButtonProps={{ disabled: readOnly || (creating ? !name.trim() || !!error : !selection) }}>
+      okButtonProps={{ disabled: readOnly || (creating ? !name.trim() || !!error : !selection.length) }}>
       {creating ? <>
         <label htmlFor={`gift-account-${share.id}`}>送心号名称</label>
         <Input id={`gift-account-${share.id}`} value={name} maxLength={120} disabled={busy}
           onChange={event => setName(event.target.value)} />
       </> : <>
-        <Select aria-label="选择个人送心号" placeholder="选择个人送心号" showSearch loading={!accounts && !loadError}
+        <Select mode="multiple" aria-label="选择个人送心号" placeholder="选择要关联的送心号，可多选" showSearch loading={!accounts && !loadError}
           optionFilterProp="label" value={selection} onChange={setSelection} options={options} style={{ width: "100%" }} />
         {loadError && <Alert type="error" showIcon title={loadError} action={<Button onClick={() => {
           setLoadError("");
           setRevision(value => value + 1);
         }}>重试</Button>} />}
-        <Button type="link" disabled={!accounts} onClick={() => { setError(""); setSelection(undefined); setCreating(true); }}>新建个人送心号</Button>
+        <Button type="link" disabled={!accounts} onClick={() => { setError(""); setSelection([]); setCreating(true); }}>新建个人送心号</Button>
       </>}
       {error && <Alert showIcon type="error" title={error} style={{ marginTop: 8 }} />}
     </Modal>}

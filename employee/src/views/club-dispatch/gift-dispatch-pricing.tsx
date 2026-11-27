@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import GiftSettlementCard from "../club-assignments/gift-settlement";
-import { Alert, Button, Card, Flex, Form, Input, InputNumber, Modal, Select, Spin, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import {
   calculateGiftQuote, deliveryPeriodPreferenceLabel, formatCentsAsYuan, giftFulfillmentSegments, parseYuanAsCents, platformPromotionDescription, platformPromotionLabels,
   type ClubPromotionPolicy, type CommissionRule, type ContinuationQuote, type ContinuationRequest, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type GiftPriceSegment, type GiftSegmentDispatchInput, type OrderPricing, type PlatformPromotionSource,
@@ -147,6 +147,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [planningDays, setPlanningDays] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const inFlight = useRef(false);
@@ -215,6 +216,11 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const savedCouponId = (pricing?.promotions ? pricing.promotions.selectedCouponId : preparation?.requestedPromotionCouponId) ?? "";
   const commissionVersion = commissionReview?.ruleVersion ?? pricing?.ruleVersion;
   const isPublished = preparation?.dispatchStatus === "published";
+  const editableSegments = Form.useWatch("segments", form);
+  const simpleSegment = editableSegments?.length === 1 ? editableSegments[0] : undefined;
+  const suggestedDaily = simpleSegment && planningDays && Number.isSafeInteger(simpleSegment.paidGiftTimes) && simpleSegment.paidGiftTimes > 0
+    ? Math.ceil(simpleSegment.paidGiftTimes / planningDays) : undefined;
+  const stage = isPublished ? 3 : receipt && preparation?.paymentStatus === "paid_in_full" ? 2 : receipt || quote && !dirty ? 1 : 0;
   function save(fields: PriceFields) {
     const dispatchFeeCents = parseYuanAsCents(fields.dispatchFee);
     const giftSegments = fields.segments.map(decodeSegment);
@@ -285,6 +291,16 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
       订购赠送 {requestedGiftTimes} 次 · 建单预计实收爱心 {order.estimatedReceivedHearts === undefined ? "待确认" : `${order.estimatedReceivedHearts} 颗`}
       {deliveryPeriodPreference ? ` · ${deliveryPeriodPreferenceLabel[deliveryPeriodPreference]}` : ""}
     </Typography.Paragraph>
+    {preparation && !isPublished && <>
+      <Flex gap="small" wrap aria-label="派单步骤">
+        {["1 设置报价", "2 登记实收", "3 发布抢单"].map((label, index) =>
+          <Tag key={label} color={stage === index ? "blue" : undefined}>{label}{stage > index ? " · 已完成" : ""}</Tag>)}
+      </Flex>
+      <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+        {stage === 0 ? "先核对交付数量、日量、单价和派抽。" : receipt && preparation.paymentStatus !== "paid_in_full"
+          ? "已登记的实收与报价有差额，请先核对。" : stage === 1 ? "核实转账后登记实际收款金额和时间。" : "核对执行日期后发布，团员即可抢单。"}
+      </Typography.Paragraph>
+    </>}
     {!isPublished && preparation?.giftDeliveryStopped && receipt ?
       <GiftSettlementCard route={route} revision={attempt} role="dispatcher" showTerminationEvidence={false} onClosed={onFulfillmentChanged} /> : null}
     {loadError ? <Alert type="error" showIcon title={loadError} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
@@ -314,7 +330,26 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
         <Typography.Paragraph>当前规则 V{rule.version} · 团抽 {money(rule.clubFeeCents)}/次</Typography.Paragraph>
         {preparation.promotionPolicy?.activity && <p>本团全场折扣活动「{preparation.promotionPolicy.activity.name}」 · 服务款实付 {preparation.promotionPolicy.activity.payableBasisPoints / 100}%</p>}
         {!receipt ? <Form form={form} layout="vertical" onFinish={save} onValuesChange={() => setDirty(true)}>
-          <Form.Item name="dispatchFee" label="每次派抽（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
+          {simpleSegment && <div style={{ marginBlock: "8px 16px" }}>
+            <label htmlFor="gift-planning-days">预计完成天数（选填）</label>
+            <Flex align="center" gap="small" wrap style={{ marginTop: 4 }}>
+              <InputNumber id="gift-planning-days" min={1} max={3660} precision={0} value={planningDays} placeholder="例如 10 天"
+                onChange={value => {
+                  const days = typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 3660 ? value : null;
+                  setPlanningDays(days);
+                  if (days && Number.isSafeInteger(simpleSegment.paidGiftTimes) && simpleSegment.paidGiftTimes > 0) {
+                    form.setFieldValue(["segments", 0, "dailyGiftTimes"], Math.ceil(simpleSegment.paidGiftTimes / days));
+                    setDirty(true);
+                  }
+                }} />
+              {suggestedDaily !== undefined && <Typography.Text>建议日量 {suggestedDaily} 次，可在下方调整。</Typography.Text>}
+              {suggestedDaily !== undefined && suggestedDaily !== simpleSegment.dailyGiftTimes && <Button size="small" onClick={() => {
+                form.setFieldValue(["segments", 0, "dailyGiftTimes"], suggestedDaily);
+                setDirty(true);
+              }}>应用建议日量</Button>}
+            </Flex>
+            <Typography.Text type="secondary">按本段付费次数计算，赠送段另计；填写天数会设置下方日量。</Typography.Text>
+          </div>}
           {maxGifts > 0 && <p>本单各段促销赠送合计最多 {maxGifts} 次，由本团团费承担。</p>}
           <Form.List name="segments">{(fields, { add, remove }) => <>
             {fields.map(field => <Flex key={field.key} gap="small" align="baseline" wrap>
@@ -326,6 +361,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
             </Flex>)}
             <Button onClick={() => add({ period: "normal" })}>增加报价段</Button>
           </>}</Form.List>
+          <Form.Item name="dispatchFee" label="每次派抽（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
           <Flex gap="small" wrap>
             {(coupons.length > 0 || savedCouponId) && <Form.Item name="platformCoupon" label="老板优惠券" extra="有效用券时替代全场折扣。">
               <Select style={{ minWidth: 220 }} options={[
@@ -357,7 +393,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
           void write("/receipts", "POST", { pricingRevision: quote.revision, receivedAmountCents, receivedAt: time.toISOString() }, undefined, true);
         }}>
           <Flex gap="small" wrap>
-            <Form.Item name="amount" label="实收金额（元）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
+            <Form.Item name="amount" label="实收金额（元）" rules={[{ required: true }]}><Input inputMode="decimal" placeholder={`应付 ${formatCentsAsYuan(quote.totalAmountCents)}`} /></Form.Item>
             <Form.Item name="receivedAt" label="实收时间" rules={[{ required: true }]}><Input type="datetime-local" /></Form.Item>
           </Flex>
           <Button htmlType="submit" loading={busy}>登记实收</Button>

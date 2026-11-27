@@ -262,6 +262,9 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
     {!data ? !error && <Spin aria-label="加载按次分工" /> : <>
       <Card size="small" title="整单领取汇总"><AllocationTotals totals={data.totals} />
       </Card>
+      {data.acceptingClaims && data.totals.claimedGiftTimes > 0 &&
+        data.totals.claimedGiftTimes === data.totals.paidGiftTimes + (data.totals.promotionalGiftTimes ?? 0) &&
+        <Alert type="info" showIcon title="本单份额已分配" description="请建立沟通群，并把群码发给老板和接单团员。送心进度在系统中记录。" />}
       {!data.acceptingClaims && <p>本单已停止新领取。</p>}
       {data.segmentTotals.map(totals => {
         const segment = data.segments.find(item => item.segmentIndex === totals.segmentIndex);

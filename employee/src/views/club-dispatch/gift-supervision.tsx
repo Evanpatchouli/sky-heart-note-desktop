@@ -28,9 +28,10 @@ export type HistoricalSupervision = {
   shares: { id: string; userId: string; nickname: string | null; promisedHearts: number; observedHearts: number | string; remainingHearts: number }[];
 };
 
-export function GiftSupervisionCard({ route, through, revision, onRefresh, onShowCurrent }: {
+export function GiftSupervisionCard({ route, through, orderLabel, revision, onRefresh, onShowCurrent }: {
   route: string;
   through?: string;
+  orderLabel?: string;
   revision: number;
   onRefresh: () => void;
   onShowCurrent: () => void;
@@ -58,7 +59,7 @@ export function GiftSupervisionCard({ route, through, revision, onRefresh, onSho
           <GiftTerminationPanel route={route} progress={data} reload={onRefresh} />
           <GiftPriceAdjustmentPanel route={route} progress={data} reload={onRefresh} />
         </>}
-        <GiftSupervisionFacts progress={data} />
+        <GiftSupervisionFacts progress={data} through={through} orderLabel={orderLabel} />
       </>
         : <><p>历史按颗 · 实际到账 {data.observedHearts} 颗 · 已履约 {data.creditedHearts} 颗 · 剩余 {data.remainingHearts} 颗
           {" · "}{data.closedAt ? "已确认结单" : "尚未结单"}</p>
@@ -74,7 +75,22 @@ function GiftDays({ days }: { days: GiftSupervisionDay[] }) {
   </li>)}</ul> : null;
 }
 
-export function GiftSupervisionFacts({ progress, compact = false }: { progress: GiftDispatchSupervision; compact?: boolean }) {
+export function GiftSupervisionFacts({ progress, compact = false, through, orderLabel }: {
+  progress: GiftDispatchSupervision; compact?: boolean; through?: string; orderLabel?: string;
+}) {
+  const members = new Map<string, { nickname: string | null; agreed: number; delivered: number }>();
+  for (const segment of progress.segments) for (const member of segment.members) {
+    const current = members.get(member.userId) ?? { nickname: member.nickname, agreed: 0, delivered: 0 };
+    current.agreed += member.agreedGiftTimes;
+    current.delivered += member.deliveredGiftTimes;
+    members.set(member.userId, current);
+  }
+  const progressText = [
+    ...(orderLabel ? [orderLabel] : []),
+    `送心进度（${through ? `截至 ${through}` : "当前"}）`,
+    `约定 ${progress.agreedGiftTimes} 次 · 已送 ${progress.deliveredGiftTimes} 次 · 剩余 ${progress.remainingGiftTimes} 次`,
+    ...[...members].map(([userId, member]) => `${member.nickname ? `${member.nickname}（${userId}）` : userId} ${member.delivered} / ${member.agreed}`),
+  ].join("\n");
   return <>
     <p>约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 剩余 {progress.remainingGiftTimes} 次 · 日报到账 {hearts(progress.actualReceivedHearts)}</p>
     {progress.promotionalGiftTimes ? <p>付费 {progress.deliveredPaidGiftTimes}/{progress.paidGiftTimes} 次 · 促销赠送 {progress.deliveredPromotionalGiftTimes}/{progress.promotionalGiftTimes} 次</p> : null}
@@ -86,6 +102,13 @@ export function GiftSupervisionFacts({ progress, compact = false }: { progress: 
     </>}
     {!compact && <p>{progress.closedAt && !["completed", "stopped"].includes(progress.fulfillmentStatus) ? "履约已结束" : fulfillment[progress.fulfillmentStatus]}
       {" · "}{progress.closedAt ? "派单人已确认结单" : "尚未结单"}</p>}
+    {!compact && members.size > 0 && <section aria-label="接单人进度">
+      <Typography.Title level={5}>接单人进度</Typography.Title>
+      <ul>{[...members].map(([userId, member]) => <li key={userId}>
+        {member.nickname ? `${member.nickname}（${userId}）` : userId} · 已送 {member.delivered} / {member.agreed} 次
+      </li>)}</ul>
+      <Typography.Text copyable={{ text: progressText, tooltips: ["复制进度", "已复制"] }}>复制进度</Typography.Text>
+    </section>}
     {progress.segments.map(segment => <section key={segment.segmentIndex}>
       <Typography.Title level={5}>第 {segment.segmentIndex + 1} 段 · {segment.promotionalGiftTimes ? "促销赠送" : "付费"} · {periodLabels[segment.period]}</Typography.Title>
       <p>约定 {segment.agreedGiftTimes} 次 · {segment.dailyGiftTimes} 次/日 · ¥{formatCentsAsYuan(segment.unitPriceCents)}/次

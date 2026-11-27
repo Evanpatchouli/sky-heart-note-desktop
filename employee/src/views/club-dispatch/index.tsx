@@ -302,6 +302,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
       {order.requestedGiftTimes !== undefined ? <>
       {order.dispatchStatus === "published" && <div ref={fulfillmentPanel} tabIndex={-1}>
         <GiftSupervisionCard key={order.id} route={`${route}/${order.id}`} through={through}
+          orderLabel={`接收号 ${order.recipientGameAccount} · 订单 ${order.id.slice(-6)}`}
           revision={fulfillmentRevision} onRefresh={refreshFulfillment} onShowCurrent={() => setThrough(undefined)} />
       </div>}
       {order.dispatchStatus === "published" ?

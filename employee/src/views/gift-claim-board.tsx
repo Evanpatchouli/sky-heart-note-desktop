@@ -14,7 +14,10 @@ export const giftClaimFilters = [
   { value: "directed", label: "指定给我" },
 ] as const;
 
-export type ClaimTarget = { orderId: string; segmentIndex: number; offer?: GiftOffer; previousDaily?: number; myGiftTimes?: number };
+export type ClaimTarget = {
+  orderId: string; segmentIndex: number; offer?: GiftOffer; previousDaily?: number; myGiftTimes?: number;
+  availableDaily?: number; remainingGiftTimes?: number;
+};
 
 export function summarizeGiftOrder(order: GiftClaimOrder) {
   let available = 0;
@@ -68,7 +71,8 @@ function OrderRow({ summary, activeId, locatedId, onSelect }: {
         <code className="club-order-number">{order.id}</code>
         <OrderStatus summary={summary} />
       </span>
-      <strong>{order.requestedGiftTimes} 次送心{order.promotionalGiftTimes ? ` · 赠 ${order.promotionalGiftTimes} 次` : ""}</strong>
+      <strong>{order.requestedGiftTimes} 次送心{order.promotionalGiftTimes ? ` · 赠 ${order.promotionalGiftTimes} 次` : ""}
+        {order.segments.length === 1 && available > 0 ? ` · 剩余最高日 ${order.segments[0].publicDailyGiftTimes}` : ""}</strong>
       <span className="gift-claim-row__line gift-claim-row__meta">
         <span>{order.id === locatedId ? "通知定位 · " : ""}{sources[order.source]} · {order.dispatcherUserId}</span>
         <span className="gift-claim-row__amount" data-available={directed > 0 || available > 0}>{amount}<RightOutlined /></span>
@@ -146,13 +150,13 @@ export function GiftOrderCard({ order, desktop, located, onDiary, canClaim, onCl
   const hearts = order.estimatedReceivedHearts === undefined ? "未记录" : `${order.estimatedReceivedHearts} 颗`;
   const promotion = order.promotionalGiftTimes ? ` + 赠 ${order.promotionalGiftTimes} 次` : "";
   const warning = order.claimBlockReason && <Alert type="info" showIcon title={order.claimBlockReason} />;
-  const diary = summary.hasShares && <Button onClick={onDiary}>我的日报</Button>;
+  const diary = summary.hasShares && <Button type="primary" onClick={onDiary}>记录送心</Button>;
   const segments = <GiftOrderSegments order={order} desktop={desktop} canClaim={canClaim} onClaim={onClaim} onRefresh={onRefresh} />;
 
   if (!desktop) return <Card data-claim-order={order.id} size="small"
     title={`${located ? "通知对应的派单 · " : ""}${sources[order.source]} · ${order.requestedGiftTimes} 次${promotion}`}>
-    <p>订单 <code>{order.id}</code> · 派单人 {order.dispatcherUserId}</p>
-    <p>建单预计实收爱心 {hearts}{order.recipientGameAccount ? ` · 接收游戏号 ${order.recipientGameAccount}` : ""}</p>
+    <p>派单人 {order.dispatcherUserId}{order.recipientGameAccount ? ` · 接收游戏号 ${order.recipientGameAccount}` : ""}</p>
+    <details><summary>查看订单信息</summary><p>订单 <code>{order.id}</code> · 建单预计实收爱心 {hearts}</p></details>
     {warning}
     {diary}
     {segments}
@@ -196,10 +200,11 @@ function GiftOrderSegments({ order, desktop, canClaim, onClaim, onRefresh }: Pic
   return order.segments.map(segment => {
     const previousDaily = segment.myPublicRequestedDailyGiftTimes ?? 0;
     const myGiftTimes = segment.shares.reduce((sum, share) => sum + share.netGiftTimes, 0);
-    const publicTarget = { orderId: order.id, segmentIndex: segment.segmentIndex, previousDaily, myGiftTimes };
+    const publicTarget = { orderId: order.id, segmentIndex: segment.segmentIndex, previousDaily, myGiftTimes,
+      availableDaily: segment.publicDailyGiftTimes, remainingGiftTimes: segment.publicRemainingGiftTimes };
     const offers = accepting ? segment.offers.filter(offer => !offer.accepted) : [];
     return <section key={segment.segmentIndex} className="gift-claim-segment">
-      <Typography.Title level={desktop ? 3 : 5}>第 {segment.segmentIndex + 1} 段
+      <Typography.Title level={desktop ? 3 : 5}>{order.segments.length === 1 && !segment.promotionalGiftTimes ? "接单与送心" : `第 ${segment.segmentIndex + 1} 段`}
         {segment.quotePeriod === "double" ? " · 双倍期" : segment.quotePeriod === "normal" ? " · 普通期" : ""}
         {segment.promotionalGiftTimes ? " · 促销赠送" : ""}
       </Typography.Title>
@@ -211,10 +216,10 @@ function GiftOrderSegments({ order, desktop, canClaim, onClaim, onRefresh }: Pic
         {segment.publicRemainingGiftTimes === 0 && " · 已抢完"}
       </p>}
       {accepting && segment.publicRemainingGiftTimes > 0 && <>
-        <GiftSchedule schedule={segment.publicSchedule} />
         <Button type={desktop && offers.length === 0 ? "primary" : "default"}
           disabled={!canClaim(publicTarget) || previousDaily >= Number.MAX_SAFE_INTEGER}
-          onClick={() => onClaim(publicTarget)}>{previousDaily ? "提高申报日量" : "抢单"}</Button>
+          onClick={() => onClaim(publicTarget)}>{previousDaily ? "提高申报日量" : "我要抢单"}</Button>
+        <details><summary>查看每日剩余</summary><GiftSchedule schedule={segment.publicSchedule} /></details>
       </>}
       {offers.map(offer => {
         const directedTarget = { orderId: order.id, segmentIndex: segment.segmentIndex, offer };

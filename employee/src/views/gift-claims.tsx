@@ -426,7 +426,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     </Card>}
     {receiptsInView.map(({ orderId: receiptOrder, input, result }) => <Alert key={input.requestId} showIcon
       type={result.giftTimes > 0 ? "success" : "info"}
-      title={result.giftTimes > 0 ? `本次分得 ${result.giftTimes} 次，最高 ${result.dailyGiftTimes} 次/日` : "本段已无可领余量，本次分得 0 次"}
+      title={result.giftTimes > 0 ? `${input.kind === "directed" ? "承接成功" : "抢单成功"} · 最高 ${result.dailyGiftTimes} 次/日，共 ${result.giftTimes} 次` : "本段已无可领余量，本次分得 0 次"}
       description={<>
         <div className="gift-claim-text-wrap">订单 {receiptOrder} · 第 {input.segmentIndex + 1} 段 · 申报 {result.requestedDailyGiftTimes} 次/日
           {result.additionalRequestedDailyGiftTimes !== undefined ? ` · 本次新增申报 ${result.additionalRequestedDailyGiftTimes} 次/日` : ""}</div>
@@ -457,16 +457,19 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
           <p>指定承接 {target.offer.giftTimes} 次</p>
           <GiftSchedule schedule={target.offer.schedule} />
         </> : <>
+          <p>当前公开待领 {target.remainingGiftTimes} 次，剩余最高 {target.availableDaily} 次/日。实际份额以提交结果为准。</p>
           {target.previousDaily ? <p>此前申报 {target.previousDaily} 次/日，当前承接 {target.myGiftTimes} 次。提高后只按新增的日量分配。</p> : null}
           <Form.Item name="dailyGiftTimes" label={target.previousDaily ? "提高后的每日总量（次/日）" : "每日可赠送（次/日）"}
             rules={[{ required: true, type: "integer", min: (target.previousDaily ?? 0) + 1, max: Number.MAX_SAFE_INTEGER }]}>
             <InputNumber min={(target.previousDaily ?? 0) + 1} precision={0} />
           </Form.Item>
         </>}
-        <Form.Item name="actualReceivedHearts" label="接单实际实收爱心（颗，可留空）"
-          rules={[{ type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER }]}>
-          <InputNumber min={0} precision={0} />
-        </Form.Item>
+        <details><summary>记录接单时实际实收爱心（选填）</summary>
+          <Form.Item name="actualReceivedHearts" label="接单实际实收爱心（颗）"
+            rules={[{ type: "integer", min: 0, max: Number.MAX_SAFE_INTEGER }]}>
+            <InputNumber min={0} precision={0} />
+          </Form.Item>
+        </details>
         <Button type="primary" htmlType="submit" loading={busy} disabled={!canClaim(target)}>
           {target.offer ? "确认承接" : target.previousDaily ? "确认提高日量" : "提交抢单"}
         </Button>
