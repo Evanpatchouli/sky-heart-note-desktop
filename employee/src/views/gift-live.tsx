@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, InputNumber, Tag } from "antd";
+import { ArrowUpOutlined, CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { io, type Socket } from "socket.io-client";
 import { formatCentsAsYuan, type GiftClaimOrder } from "@sky-club/common";
 import { employeeRequest } from "#/service/request";
@@ -304,31 +305,39 @@ function GiftChat({ id, live, userId }: { id: string; live: Live; userId: string
     <form className="gift-live-compose" onSubmit={event => { event.preventDefault(); void send(); }}>
       {live.storageError && <small role="status">浏览器存储不可用，刷新后可能丢失本地记录。</small>}
       {error && <small role="alert">{error}</small>}
-      {picture ? <div><img src={picture} alt="待发送图片" /><Button disabled={sending} onClick={() => setPicture("")}>移除图片</Button></div> :
-        <Input.TextArea aria-label="聊天消息" value={draft} maxLength={2000} autoSize={{ minRows: 2, maxRows: 4 }}
-          disabled={sending} onChange={event => setDraft(event.target.value)}
-          onCompositionStart={() => { composing.current = true; }}
-          onCompositionEnd={() => { composing.current = false; }}
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            event.preventDefault(); void send();
-          }} />}
-      <div className="gift-live-actions">
-        <label className="gift-live-attach">图片<input aria-label="选择聊天图片" type="file" accept="image/png,image/jpeg,image/webp" disabled={sending}
-          onChange={event => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (!file) return;
-            if (file.size > 500_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-              setError("请选择 500 KB 以内的 PNG、JPEG 或 WebP 图片");
-              return;
-            }
-            const reader = new FileReader();
-            reader.onload = () => { if (typeof reader.result === "string") { setPicture(reader.result); setError(""); } };
-            reader.onerror = () => setError("无法读取图片");
-            reader.readAsDataURL(file);
-          }} /></label>
-        <Button type="primary" htmlType="submit" loading={sending} disabled={!ready || (!picture && !draft.trim())}>发送</Button>
+      <div className="gift-live-composer">
+        {picture ? <div className="gift-live-composer__preview">
+          <img src={picture} alt="待发送图片" />
+          <Button type="text" shape="circle" icon={<CloseOutlined />} aria-label="移除图片" title="移除图片"
+            disabled={sending} onClick={() => setPicture("")} />
+        </div> :
+          <Input.TextArea className="gift-live-composer__input" variant="borderless" placeholder="输入消息…" aria-label="聊天消息"
+            value={draft} maxLength={2000} autoSize={{ minRows: 2, maxRows: 5 }}
+            disabled={sending} onChange={event => setDraft(event.target.value)}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault(); void send();
+            }} />}
+        <div className="gift-live-composer__toolbar">
+          <label className="gift-live-attach" title="添加图片"><PlusOutlined aria-hidden="true" /><input aria-label="选择聊天图片" type="file" accept="image/png,image/jpeg,image/webp" disabled={sending}
+            onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              if (file.size > 500_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+                setError("请选择 500 KB 以内的 PNG、JPEG 或 WebP 图片");
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = () => { if (typeof reader.result === "string") { setPicture(reader.result); setError(""); } };
+              reader.onerror = () => setError("无法读取图片");
+              reader.readAsDataURL(file);
+            }} /></label>
+          <Button className="gift-live-composer__send" type="primary" htmlType="submit" shape="circle" icon={<ArrowUpOutlined />}
+            aria-label="发送" title="发送" loading={sending} disabled={!ready || (!picture && !draft.trim())} />
+        </div>
       </div>
     </form>
   </section>;
