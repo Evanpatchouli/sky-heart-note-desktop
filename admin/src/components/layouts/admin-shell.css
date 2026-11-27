@@ -1,3 +1,24 @@
+.admin-navigation-collapse {
+  position: absolute;
+  top: 80px;
+  right: -22px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #405266;
+  border-radius: 10px;
+  background: #102b43;
+  color: white;
+  cursor: pointer;
+}
+
+.admin-navigation-collapse:focus-visible {
+  outline: 2px solid #91caff;
+  outline-offset: 2px;
+}
+
 .admin-shell {
   --admin-shell-inline-gutter: 16px;
   height: 100vh;
