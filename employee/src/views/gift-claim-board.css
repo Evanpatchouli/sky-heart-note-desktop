@@ -18,9 +18,50 @@
 
 .gift-claim-segment__share { margin-block: 8px; }
 
+.gift-live-center, .gift-live-candidates {
+  min-width: 0;
+  background: white;
+  border: 1px solid #d8e0ed;
+  border-radius: 12px;
+}
+.gift-live-center { display: flex; flex-direction: column; overflow: hidden; }
+.gift-live-summary, .gift-live-candidates { padding: 16px; overflow-wrap: anywhere; }
+.gift-live-summary h2, .gift-live-chat h3, .gift-live-candidates h3 { margin: 0; }
+.gift-live-summary p { margin: 6px 0; }
+.gift-live-summary details { margin-top: 8px; }
+.gift-live-terms, .gift-live-apply, .gift-live-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gift-live-apply { margin-block: 10px; }
+.gift-live-chat { display: flex; flex-direction: column; min-height: 390px; flex: 1; border-top: 1px solid #d8e0ed; }
+.gift-live-chat > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+.gift-live-chat small { color: #52637c; }
+.gift-live-messages { min-height: 220px; height: min(43vh, 520px); overflow-y: auto; padding: 12px 16px; background: #f3f6fb; }
+.gift-live-empty { color: #52637c; text-align: center; }
+.gift-live-message { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 12px; }
+.gift-live-message[data-mine="true"] { align-items: flex-end; }
+.gift-live-message p { margin: 3px 0 0; background: white; padding: 8px 10px; border-radius: 8px; max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gift-live-message[data-mine="true"] p { background: #dfeaff; }
+.gift-live-message img { max-width: min(85%, 320px); max-height: 260px; object-fit: contain; margin-top: 4px; border-radius: 8px; }
+.gift-live-compose { padding: 12px 16px; }
+.gift-live-compose img { max-width: 100px; max-height: 70px; vertical-align: middle; margin-right: 8px; }
+.gift-live-compose .gift-live-actions { justify-content: space-between; margin-top: 8px; }
+.gift-live-attach { position: relative; padding: 6px; cursor: pointer; color: #2851aa; }
+.gift-live-attach input { position: absolute; width: 100%; inset: 0; opacity: 0; cursor: pointer; }
+.gift-live-attach:focus-within { outline: 2px solid #3359ba; }
+.gift-live-candidates { display: flex; flex-direction: column; gap: 8px; }
+.gift-live-candidates p { margin: 0; }
+.gift-live-candidates ol { padding-left: 24px; margin: 0; overflow-y: auto; max-height: 55vh; }
+.gift-live-candidates li { padding-block: 8px; border-bottom: 1px solid #e4eaf2; }
+.gift-live-candidates li > span, .gift-live-candidates li > label { margin-right: 6px; }
+.gift-live-candidates .gift-live-actions { margin-top: auto; }
+.gift-live-mobile, .gift-live-mobile-list { display: grid; gap: 10px; min-width: 0; }
+.gift-live-mobile .gift-live-center { display: contents; }
+.gift-live-mobile .gift-live-summary, .gift-live-mobile .gift-live-chat { background: white; border: 1px solid #d8e0ed; border-radius: 12px; overflow: hidden; }
+.gift-live-mobile .gift-live-candidates { grid-row: 2; }
+.gift-live-mobile-list { list-style: none; padding: 0; margin: 0; }
+
 @media (min-width: 900px) {
   .club-claim-page.gift-claim-page {
-    width: min(100%, 1280px);
+    width: min(100%, 1680px);
     padding-inline: clamp(20px, 3.05vw, 44px);
   }
 
@@ -28,7 +69,7 @@
 
   .gift-claim-layout {
     display: grid;
-    grid-template-columns: minmax(265px, 2fr) minmax(0, 3.12fr);
+    grid-template-columns: minmax(185px, 1fr) minmax(0, 2.2fr) minmax(155px, .85fr);
     align-items: start;
     gap: 18px;
     color: #182846;
@@ -36,6 +77,7 @@
     --gift-claim-muted: #4c5f79;
     --gift-claim-active: #3359ba;
   }
+  .gift-live-candidates { align-self: stretch; }
 
   .gift-claim-queue,
   .gift-claim-detail {

@@ -147,6 +147,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [specialRequirements, setSpecialRequirements] = useState("");
   const [planningDays, setPlanningDays] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -265,6 +266,8 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
     void write("/publish", "POST", {
       pricingRevision: quote.revision, ruleVersion: rule.version, commissionReviewRevision: commissionReview?.revision ?? 0,
       giftDispatchSegments,
+      manualSelection: true,
+      ...(specialRequirements.trim() ? { specialRequirements: specialRequirements.trim() } : {}),
     }, () => { setPublishOpen(false); onPublished(); }, true);
   }
 
@@ -409,6 +412,9 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
       onRefresh={() => { setAttempt(value => value + 1); onFulfillmentChanged?.(); }} onShowCurrent={() => {}} />}
     <Modal open={publishOpen} destroyOnHidden title="正式派发与各段分工" footer={null} onCancel={() => !busy && setPublishOpen(false)}>
       {error && <Alert type="error" showIcon title={error} />}
+      <label htmlFor="gift-special-requirements">特殊要求（选填，接单区可见）</label>
+      <Input.TextArea id="gift-special-requirements" value={specialRequirements} maxLength={240} disabled={busy}
+        onChange={event => setSpecialRequirements(event.target.value)} />
       {executionSegments?.length ? <GiftDispatchForm quotes={executionSegments} indices={executionSegments.map((_, index) => index)}
         clubRoute={route.split("/orders/")[0]} submitLabel="确认正式派发" busy={busy} onSubmit={publish} /> : null}
     </Modal>

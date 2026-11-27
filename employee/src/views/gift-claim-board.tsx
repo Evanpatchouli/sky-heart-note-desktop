@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Alert, Button, Card, Empty, Spin, Tag, Typography } from "antd";
+import { Alert, Badge, Button, Card, Empty, Spin, Tag, Typography } from "antd";
 import { ReloadOutlined, RightOutlined } from "@ant-design/icons";
 import type { GiftClaimFilter, GiftClaimOrder, GiftOffer } from "@sky-club/common";
 import { GiftSchedule } from "./club-dispatch/gift-allocation";
@@ -50,14 +50,16 @@ function OrderStatus({ summary }: { summary: GiftOrderSummary }) {
   if (summary.available > 0) return <Tag color="green">公开可抢</Tag>;
   if (summary.order.acceptingClaims === false || summary.order.claimBlockReason) return <Tag>不可接单</Tag>;
   if (summary.hasShares) return <Tag color="green">我已承接</Tag>;
+  if (summary.order.manualSelection && summary.order.segments.some(segment => segment.confirmed)) return <Tag>分配已确认</Tag>;
   if (summary.publicOrder) return <Tag>已抢完</Tag>;
   return null;
 }
 
-function OrderRow({ summary, activeId, locatedId, onSelect }: {
+function OrderRow({ summary, activeId, locatedId, unread, onSelect }: {
   summary: GiftOrderSummary;
   activeId?: string;
   locatedId?: string;
+  unread?: number;
   onSelect: (orderId: string) => void;
 }) {
   const { order, available, directed, claimed, publicOrder } = summary;
@@ -69,7 +71,7 @@ function OrderRow({ summary, activeId, locatedId, onSelect }: {
       onClick={() => { if (!active) onSelect(order.id); }}>
       <span className="gift-claim-row__line">
         <code className="club-order-number">{order.id}</code>
-        <OrderStatus summary={summary} />
+        <span><OrderStatus summary={summary} /> <Badge count={unread} aria-label={unread ? `${unread} 条未读聊天` : undefined} /></span>
       </span>
       <strong>{order.requestedGiftTimes} 次送心{order.promotionalGiftTimes ? ` · 赠 ${order.promotionalGiftTimes} 次` : ""}
         {order.segments.length === 1 && available > 0 ? ` · 剩余最高日 ${order.segments[0].publicDailyGiftTimes}` : ""}</strong>
@@ -82,7 +84,7 @@ function OrderRow({ summary, activeId, locatedId, onSelect }: {
 }
 
 export function GiftClaimQueue({ summaries, separateOrders, activeId, locatedId, total, loading, error, emptyDescription,
-  filter, onFilter, onRefresh, onSelect, children }: {
+  filter, onFilter, onRefresh, onSelect, children, unread = {} }: {
   summaries: GiftOrderSummary[];
   separateOrders: GiftOrderSummary[];
   activeId?: string;
@@ -92,6 +94,7 @@ export function GiftClaimQueue({ summaries, separateOrders, activeId, locatedId,
   error?: string;
   emptyDescription: string;
   filter: GiftClaimFilter;
+  unread?: Record<string, number>;
   onFilter: (kind: GiftClaimFilter) => void;
   onRefresh: () => void;
   onSelect: (orderId: string) => void;
@@ -123,11 +126,11 @@ export function GiftClaimQueue({ summaries, separateOrders, activeId, locatedId,
       {separateOrders.length > 0 && <section className="gift-claim-queue__located" aria-label="已定位派单">
         <h3>已定位派单</h3>
         <ul>{separateOrders.map(summary => <OrderRow key={summary.order.id} summary={summary} activeId={activeId}
-          locatedId={locatedId} onSelect={onSelect} />)}</ul>
+          locatedId={locatedId} unread={unread[summary.order.id]} onSelect={onSelect} />)}</ul>
       </section>}
       {error ? <Alert type="error" showIcon title={error} action={<Button onClick={onRefresh}>重试</Button>} />
         : summaries.length ? <ul>{summaries.map(summary => <OrderRow key={summary.order.id} summary={summary} activeId={activeId}
-          locatedId={locatedId} onSelect={onSelect} />)}</ul>
+          locatedId={locatedId} unread={unread[summary.order.id]} onSelect={onSelect} />)}</ul>
         : loading ? <div className="gift-claim-queue__loading"><Spin aria-label="加载接单列表" /></div>
         : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />}
     </div>
@@ -136,6 +139,7 @@ export function GiftClaimQueue({ summaries, separateOrders, activeId, locatedId,
 }
 
 type OrderCardProps = {
+  inlinePublic?: boolean;
   order: GiftClaimOrder;
   desktop: boolean;
   located: boolean;
@@ -145,13 +149,13 @@ type OrderCardProps = {
   onRefresh: () => void;
 };
 
-export function GiftOrderCard({ order, desktop, located, onDiary, canClaim, onClaim, onRefresh }: OrderCardProps) {
+export function GiftOrderCard({ order, desktop, located, onDiary, canClaim, onClaim, onRefresh, inlinePublic }: OrderCardProps) {
   const summary = summarizeGiftOrder(order);
   const hearts = order.estimatedReceivedHearts === undefined ? "未记录" : `${order.estimatedReceivedHearts} 颗`;
   const promotion = order.promotionalGiftTimes ? ` + 赠 ${order.promotionalGiftTimes} 次` : "";
   const warning = order.claimBlockReason && <Alert type="info" showIcon title={order.claimBlockReason} />;
   const diary = summary.hasShares && <Button type="primary" onClick={onDiary}>记录送心</Button>;
-  const segments = <GiftOrderSegments order={order} desktop={desktop} canClaim={canClaim} onClaim={onClaim} onRefresh={onRefresh} />;
+  const segments = <GiftOrderSegments order={order} desktop={desktop} canClaim={canClaim} onClaim={onClaim} onRefresh={onRefresh} inlinePublic={inlinePublic} />;
 
   if (!desktop) return <Card data-claim-order={order.id} size="small"
     title={`${located ? "通知对应的派单 · " : ""}${sources[order.source]} · ${order.requestedGiftTimes} 次${promotion}`}>
@@ -194,8 +198,8 @@ export function GiftOrderCard({ order, desktop, located, onDiary, canClaim, onCl
   </article>;
 }
 
-function GiftOrderSegments({ order, desktop, canClaim, onClaim, onRefresh }: Pick<OrderCardProps,
-  "order" | "desktop" | "canClaim" | "onClaim" | "onRefresh">) {
+function GiftOrderSegments({ order, desktop, canClaim, onClaim, onRefresh, inlinePublic }: Pick<OrderCardProps,
+  "order" | "desktop" | "canClaim" | "onClaim" | "onRefresh" | "inlinePublic">) {
   const accepting = order.acceptingClaims !== false && !order.claimBlockReason;
   return order.segments.map(segment => {
     const previousDaily = segment.myPublicRequestedDailyGiftTimes ?? 0;
@@ -215,7 +219,7 @@ function GiftOrderSegments({ order, desktop, canClaim, onClaim, onRefresh }: Pic
         公开待领 {segment.publicRemainingGiftTimes} 次 · 最高 {segment.publicDailyGiftTimes} 次/日
         {segment.publicRemainingGiftTimes === 0 && " · 已抢完"}
       </p>}
-      {accepting && segment.publicRemainingGiftTimes > 0 && <>
+      {!inlinePublic && accepting && segment.publicRemainingGiftTimes > 0 && <>
         <Button type={desktop && offers.length === 0 ? "primary" : "default"}
           disabled={!canClaim(publicTarget) || previousDaily >= Number.MAX_SAFE_INTEGER}
           onClick={() => onClaim(publicTarget)}>{previousDaily ? "提高申报日量" : "我要抢单"}</Button>

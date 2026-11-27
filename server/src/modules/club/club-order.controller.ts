@@ -1,4 +1,5 @@
 import { CLUB_ID } from './club.schema';
+import { ClubGiftLive } from './club-gift-live';
 import {
   Body,
   Controller,
@@ -125,6 +126,7 @@ export class EmployeeClubOrderController {
     private readonly terminations: ClubTerminationService,
     private readonly giftTerminations: ClubGiftTerminationService,
     private readonly giftSettlements: ClubGiftSettlementService,
+    private readonly giftLive: ClubGiftLive,
   ) {}
 
   @Post()
@@ -401,14 +403,14 @@ export class EmployeeClubOrderController {
     @Param('orderId') orderId: string,
     @Body() input: PublishOrderDto,
   ) {
-    return Resp.success(
-      await this.orders.commitDispatchAfterPayment(
+    const result = await this.orders.commitDispatchAfterPayment(
         CLUB_ID,
         user.id,
         orderId,
         input,
-      ),
-    );
+      );
+    this.giftLive.changed();
+    return Resp.success(result);
   }
 }
 

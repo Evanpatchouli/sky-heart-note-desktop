@@ -14,7 +14,7 @@ import type { ClubCursorPageQuery } from './club-order.dto';
 import { eligiblePromotionalFacts, giftDayFacts } from './club-gift-delivery';
 import {
   activeGiftSegments, awardGiftShare, buildGiftSegments, directedGiftDays, emptyGiftDispatch, giftClaimFields, giftDispatchFingerprint, giftOfferView,
-  giftMemberAllocations, giftSegmentView, giftShareView, publicGiftDays, transferGiftDays, type GiftDispatchState, type StoredGiftClaim,
+  giftMemberAllocations, giftSegmentView, giftShareView, planGiftApplicants, publicGiftDays, transferGiftDays, type GiftDispatchState, type StoredGiftClaim,
 } from './club-gift-allocation';
 import type { ClaimGiftDispatchDto, ConfigureGiftDispatchDto, ReassignGiftDispatchDto } from './club-gift-dispatch.dto';
 import { ClubOrder } from './club-order.schema';
@@ -25,6 +25,12 @@ import {
 } from './club-gift-execution.service';
 const concurrentChange = () => new ConflictException('订单分工或履约正在更新，请重新加载后重试');
 const retryClaim = () => new ServiceUnavailableException('订单分工或履约正在更新，请重试本次领取');
+
+export type SelectionCommand =
+  | { action: 'apply'; dailyGiftTimes: number; requestId: string; actualReceivedHearts?: number }
+  | { action: 'select'; userId: string; selected: boolean; revision: number }
+  | { action: 'auto'; revision: number }
+  | { action: 'confirm'; revision: number; requestId: string };
 
 function eligibleOrder(order: ClubOrder) {
   if (order.dispatchPricing?.priceUnit !== 'gift_times' || order.receipt?.quote.priceUnit !== 'gift_times' ||
@@ -84,7 +90,9 @@ function readOrder(order: ClubOrder, userId: string): GiftClaimOrder {
       accountsByShare.set(shareId, linked);
     }
   }
+  const isDispatcher = order.dispatcherUserId === userId;
   const authorizedSegments = (order.giftDispatch?.segments ?? []).filter(segment =>
+    isDispatcher || segment.applicants?.some(applicant => applicant.userId === userId) ||
     segment.shares.some(share => share.userId === userId) ||
     acceptingClaims && (segment.openToClaim || segment.offers.some(offer => offer.userId === userId)),
   );
@@ -92,10 +100,14 @@ function readOrder(order: ClubOrder, userId: string): GiftClaimOrder {
   const requested = publicRequestBySegment(order.giftDispatch?.claims ?? [], userId);
   const segments = authorizedSegments.map(segment => {
     const quote = quotes[segment.segmentIndex];
-    const view = giftSegmentView(segment, quote, userId, acceptingClaims);
+    const view = giftSegmentView(segment, quote, userId, acceptingClaims && !segment.selectionRequestId);
     return {
       ...view,
       quotePeriod: quote.period,
+      agreedDailyGiftTimes: quote.dailyGiftTimes,
+      agreedGiftTimes: giftSegmentTimes(quote),
+      wageCents: quote.unitPriceCents - order.dispatchPricing!.dispatchFeeCents - order.dispatchPricing!.clubFeeCents,
+      confirmed: !!segment.selectionRequestId,
       shares: view.shares.map(share => ({ ...share, executionGameAccounts: accountsByShare.get(share.id) ?? [] })),
       myPublicRequestedDailyGiftTimes: requested.get(segment.segmentIndex) ?? 0,
     };
@@ -110,7 +122,8 @@ function readOrder(order: ClubOrder, userId: string): GiftClaimOrder {
     ...(estimatedReceivedHearts === undefined ? {} : { estimatedReceivedHearts }),
     ...(hasOwnShare || order.dispatcherUserId === userId
       ? { recipientGameAccount: order.recipientGameAccount } : {}),
-    segments, acceptingClaims, claimBlockReason: blockReason,
+    segments, acceptingClaims, claimBlockReason: blockReason, isDispatcher, manualSelection: order.giftDispatch?.manualSelection,
+    specialRequirements: order.giftDispatch?.specialRequirements,
   };
 }
 
@@ -177,7 +190,7 @@ export class ClubGiftDispatchService {
       sentByShare.set(id, (sentByShare.get(id) ?? 0n) + (row.eligibleGiftTimes ?? BigInt(row.giftTimes.toString())));
     }
     const segments = (order.giftDispatch?.segments ?? []).map(segment => {
-      const view = giftSegmentView(segment, quotes[segment.segmentIndex], undefined, acceptingClaims);
+        const view = giftSegmentView(segment, quotes[segment.segmentIndex], undefined, acceptingClaims && !segment.selectionRequestId);
       return {
         ...view,
         memberAllocations: giftMemberAllocations(segment.shares),
@@ -271,7 +284,93 @@ export class ClubGiftDispatchService {
 
   async detail(clubId: string, userId: string, orderId: string) {
     await this.directory.requireMember(clubId, userId);
-    return readOrder(await this.getOrder(orderId, this.readScope(clubId, userId)), userId);
+    const order = await this.getOrder(orderId, this.readScope(clubId, userId));
+    const names = await this.directory.memberNicknames([order.dispatcherUserId, order.customerUserId].filter((id): id is string => !!id));
+    return { ...readOrder(order, userId), dispatcherNickname: names.get(order.dispatcherUserId!) ?? null,
+      customerNickname: names.get(order.customerUserId!) ?? order.newCustomerNickname ?? order.customerLabel ?? null };
+  }
+
+  async roomOrder(clubId: string, userId: string, id: string) {
+    await this.directory.requireMember(clubId, userId);
+    return this.getOrder(id, this.readScope(clubId, userId));
+  }
+
+  async roomOrders(clubId: string, userId: string, ids: string[]) {
+    const orders = await this.orders.find({ ...this.readScope(clubId, userId),
+      _id: { $in: ids.map(id => new Types.ObjectId(id)) } }).select({ _id: 1 }).lean();
+    return orders.map(order => order._id.toHexString());
+  }
+
+  async selectionView(clubId: string, userId: string, id: string) {
+    const order = await this.roomOrder(clubId, userId, id);
+    const segments = readOrder(order, userId).segments;
+    const stored = order.giftDispatch?.segments.filter(segment => segments.some(view => view.segmentIndex === segment.segmentIndex)) ?? [];
+    const ids = stored.flatMap(segment => segment.applicants?.map(item => item.userId) ?? []);
+    const names = await this.directory.memberNicknames([...new Set(ids)]);
+    const quotes = activeGiftSegments(order);
+    return { revision: order.fulfillmentRevision ?? 0, segments: stored.filter(segment => segment.openToClaim).map(segment => {
+      const plan = segment.selectionRequestId ? undefined : planGiftApplicants(segment, quotes[segment.segmentIndex], false);
+      const capacity = plan ? giftSegmentView(segment, quotes[segment.segmentIndex]).publicRemainingGiftTimes : 0;
+      return { index: segment.segmentIndex, capacity, locked: !!segment.selectionRequestId || !acceptsGiftExecution(order),
+        applicants: (segment.applicants ?? []).map(({ userId: id, selected, dailyGiftTimes }) => ({
+          userId: id, nickname: names.get(id) ?? null, selected, dailyGiftTimes, awardedTotal: plan?.granted.get(id)?.total,
+          awardedDaily: plan?.granted.get(id)?.daily ??
+            (segment.selectionRequestId && selected ? segment.shares.find(share => share.userId === id && share.kind === 'public')?.dailyGiftTimes : undefined),
+        })) };
+    }) };
+  }
+
+  async selectApplicant(clubId: string, userId: string, id: string, index: number, command: SelectionCommand) {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const order = await this.roomOrder(clubId, userId, id);
+      const state = order.giftDispatch;
+      const segment = state?.segments.find(item => item.segmentIndex === index);
+      if (!state?.manualSelection || !segment?.openToClaim) throw new NotFoundException('本段未启用候选分配');
+      const applicants = segment.applicants ??= [];
+      const existing = applicants.find(item => item.userId === userId);
+      if (command.action === 'apply' && existing) {
+        if (existing.dailyGiftTimes !== command.dailyGiftTimes || existing.actualReceivedHearts !== command.actualReceivedHearts)
+          throw new ConflictException('你已经报数');
+        return;
+      }
+      if (command.action !== 'apply' && order.dispatcherUserId !== userId)
+        throw new ForbiddenException('仅本单派单人可分配');
+      if (command.action === 'confirm' && segment.selectionRequestId === command.requestId) return;
+      if (!acceptsGiftExecution(order) || segment.selectionRequestId) throw new ConflictException('本段接单已结束');
+      const quote = eligibleOrder(order)[index];
+      if (command.action === 'apply') {
+        if (applicants.length >= 500) throw new ConflictException('候选名单已满');
+        if (!giftSegmentView(segment, quote).publicRemainingGiftTimes) throw new ConflictException('本段没有公开余量');
+        applicants.push({ userId, requestId: command.requestId, dailyGiftTimes: command.dailyGiftTimes, selected: false,
+          ...(command.actualReceivedHearts === undefined ? {} : { actualReceivedHearts: command.actualReceivedHearts }) });
+      } else {
+        if ((order.fulfillmentRevision ?? 0) !== command.revision) throw concurrentChange();
+        if (command.action === 'select') {
+          const applicant = applicants.find(item => item.userId === command.userId);
+          if (!applicant) throw new NotFoundException('候选人不存在');
+          if (command.selected && !applicant.selected && !planGiftApplicants(segment, quote, false).remaining)
+            throw new ConflictException('份额已足，请先取消一个选中项');
+          applicant.selected = command.selected;
+          if (command.selected) {
+            const plan = planGiftApplicants(segment, quote, false);
+            if (applicants.some(item => item.selected && !plan.granted.has(item.userId)))
+              throw new ConflictException('选中此人会让另一位已选团员分不到份额，请先取消该团员');
+          }
+        } else if (command.action === 'auto') {
+          const plan = planGiftApplicants(segment, quote, true);
+          for (const applicant of applicants) applicant.selected = plan.granted.has(applicant.userId);
+        } else {
+          const plan = planGiftApplicants(segment, quote, false);
+          if (plan.remaining || !plan.granted.size) throw new ConflictException('请先选够公开份额');
+          for (const id of plan.granted.keys()) await this.directory.requireAssignmentCandidate(clubId, id);
+          for (const applicant of applicants) applicant.selected = plan.granted.has(applicant.userId);
+          segment.shares = plan.shares;
+          segment.selectionRequestId = command.requestId;
+        }
+      }
+      if (await this.save(order, { ...claimable, clubId }, state)) return;
+    }
+    throw concurrentChange();
   }
 
   async receipt(clubId: string, userId: string, orderId: string, requestId: string) {
@@ -308,6 +407,7 @@ export class ClubGiftDispatchService {
       let requestedDaily;
       let additionalDaily;
       if (kind === 'public') {
+        if (state.manualSelection) throw new ConflictException('本单须先报数，等待派单人确认分配');
         if (!segment.openToClaim) throw new ForbiddenException('此段仅接受定向承接');
         const previousDaily = publicRequestBySegment(state.claims, userId).get(segmentIndex) ?? 0;
         requestedDaily = dailyGiftTimes!;
@@ -371,7 +471,10 @@ export class ClubGiftDispatchService {
   }
 
   private readScope(clubId: string, userId: string): QueryFilter<ClubOrder> {
-    return { $or: [this.claimScope(clubId, userId), ...giftHistoryScopes(clubId, userId)] };
+    return { $or: [this.claimScope(clubId, userId), ...giftHistoryScopes(clubId, userId),
+      { ...publishedGiftOrder, clubId, dispatcherUserId: userId, 'giftDispatch.manualSelection': true },
+      { ...publishedGiftOrder, clubId, 'giftDispatch.manualSelection': true, 'giftDispatch.segments.applicants.userId': userId },
+    ] };
   }
 
   private claimScope(clubId: string, userId: string): QueryFilter<ClubOrder> {

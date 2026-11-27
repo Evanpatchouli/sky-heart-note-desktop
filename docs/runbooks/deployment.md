@@ -25,4 +25,6 @@ curl -fsS http://localhost:8793/api/site
 
 上线后核对 `docker compose ps`、公网 HTTPS 域名、`GET /api/site` 的名称和三端登录。涉及业务时用测试账号走查对应订单流程，涉及 Web Push 时确认通知跳转。失败先查 `docker compose logs --tail=100 <服务>`。
 
+送心实时接单需要同时发布 API 和团员端。边缘代理须把 `/api/gift-live/` 的 WebSocket Upgrade 转发给 API。当前实时推送使用单个 API 进程内的房间，部署多个副本前需配置跨副本 Socket.IO 适配器，再验证不同实例间的消息转发。
+
 回滚时使用上一可用版本和原部署配置运行 `DEPLOY_SKIP_PULL=1 ./deploy-all.sh`，再核对版本、数据卷和登录。独立 API Compose 使用同版本的 `server/redeploy.sh`，切回旧容器前先释放端口。涉及数据迁移时先确认旧版本能否读取迁移后数据。需要恢复时使用已核对的部署前备份，并保留迁移后的副本供比对。

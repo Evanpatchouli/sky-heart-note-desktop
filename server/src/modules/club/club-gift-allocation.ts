@@ -19,7 +19,11 @@ export type StoredGiftSegment = GiftWindow & {
   openToClaim: boolean;
   offers: StoredGiftOffer[];
   shares: StoredGiftShare[];
+  applicants?: GiftApplicant[];
+  selectionRequestId?: string;
 };
+
+export type GiftApplicant = { userId: string; requestId: string; dailyGiftTimes: number; selected: boolean; actualReceivedHearts?: number };
 export type StoredGiftExecutionAccount = Omit<GiftExecutionAccount, 'linkedAt'> & {
   customerUserId: string | null;
   customerNickname: string | null;
@@ -27,6 +31,8 @@ export type StoredGiftExecutionAccount = Omit<GiftExecutionAccount, 'linkedAt'> 
 };
 
 export type GiftDispatchState = {
+  manualSelection?: boolean;
+  specialRequirements?: string;
   executionAccounts?: StoredGiftExecutionAccount[];
   segments: StoredGiftSegment[];
   configurations: { requestId: string; fingerprint: string }[];
@@ -238,6 +244,29 @@ export function publicGiftDays(segment: StoredGiftSegment, quote: GiftPriceSegme
   return take(take(free, Number.MAX_SAFE_INTEGER, remaining), requestedDaily, remaining);
 }
 
+export function planGiftApplicants(segment: StoredGiftSegment, quote: GiftPriceSegment, all: boolean) {
+  const capacity = inventory(segment, quote);
+  const free = take(capacity.free, Number.MAX_SAFE_INTEGER, capacity.remaining);
+  let remaining = total(free);
+  const working = { ...segment, shares: [...segment.shares] };
+  const granted = new Map<string, { daily: number; total: number }>();
+  for (const applicant of segment.applicants ?? []) {
+    if (!remaining) break;
+    if (!all && !applicant.selected) continue;
+    const days = take(free, applicant.dailyGiftTimes, remaining);
+    const result = awardGiftShare(working, 'public', applicant.userId, days, applicant.dailyGiftTimes, applicant.actualReceivedHearts);
+    if (!result.giftTimes) continue;
+    for (const [day, used] of days) {
+      const left = free.get(day)! - used;
+      if (left) free.set(day, left);
+      else free.delete(day);
+    }
+    remaining -= result.giftTimes;
+    granted.set(applicant.userId, { daily: result.dailyGiftTimes, total: result.giftTimes });
+  }
+  return { granted, shares: working.shares, remaining };
+}
+
 export function awardGiftShare(
   segment: StoredGiftSegment, kind: 'public' | 'directed', userId: string,
   amounts: DayAmounts, requestedDailyGiftTimes: number, actualReceivedHearts?: number,
@@ -308,7 +337,8 @@ export function moveRepricedGifts(
   const source = state.segments.find(segment => segment.segmentIndex === sourceIndex);
   if (!source) return;
   const destination: StoredGiftSegment = {
-    ...source, segmentIndex: destinationIndex, offers: [], shares: [],
+    startDate: source.startDate, endDate: source.endDate, openToClaim: source.openToClaim,
+    segmentIndex: destinationIndex, offers: [], shares: [],
   };
   // Unreserved obligations carry over without allocating them to a new member.
   let reservedToMove = Math.max(0, moving - inventory(source, sourceQuote).remaining);

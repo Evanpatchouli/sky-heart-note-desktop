@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Typography } from "antd";
+import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
@@ -14,6 +14,7 @@ import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 import { GiftSchedule } from "./club-dispatch/gift-allocation";
 import { GiftClaimQueue, GiftOrderCard, giftClaimFilters, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
 import { useWorkspaceScroll } from "./workspace-scroll";
+import { GiftLiveOrder, useGiftLive } from "./gift-live";
 
 type Club = { name: string };
 type Page = { items: GiftClaimOrder[]; page: number; total: number };
@@ -102,7 +103,7 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
   const noticeId = params.get("noticeId") ?? undefined;
   const orderId = noticeId === undefined ? params.get("orderId")?.toLowerCase() : undefined;
   const selected = params.get("selectedOrderId");
-  const selectedId = desktop && selected && orderIdPattern.test(selected) ? selected.toLowerCase() : undefined;
+  const selectedId = selected && orderIdPattern.test(selected) ? selected.toLowerCase() : undefined;
   const savedQueue = params.has("filter") ? undefined : readQueue(id);
   const rawFilter = params.get("filter") ?? savedQueue?.get("filter");
   const filter = rawFilter === "public" || rawFilter === "directed" ? rawFilter : "all";
@@ -363,9 +364,9 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     void send({ orderId: target.orderId, input });
   }
 
-  function refresh() {
+  const refresh = useCallback(() => {
     setAttempt(value => value + 1);
-  }
+  }, []);
 
   function applyFilters({ kind }: ClaimFilters) {
     if (queueSearch(kind, 1, pageSize).toString() === pageKey && noticeId === undefined) refresh();
@@ -396,15 +397,26 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const focusedOrder = detailId ? locatedOrder ?? queuedOrder ?? direct : located ?? (noticeLoading ? undefined : defaultSummary?.order);
   const separateOrders = [noticeOnPage ? undefined : located, direct].flatMap(order => order ? [summarizeGiftOrder(order)] : []);
   const mobileOrders = orderId ? (direct ? [direct] : []) : noticeFirst;
+  const mobileFocus = detailId || noticeId ? focusedOrder : undefined;
+  const shown = desktop ? focusedOrder : mobileFocus;
+  const live = useGiftLive(id, token, [...pageOrders.map(item => item.id), ...(located ? [located.id] : []),
+    ...(shown ? [shown.id] : [])], shown?.id, refresh);
   const pagination = page && <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" />;
-  const renderOrder = (order: GiftClaimOrder) => <GiftOrderCard key={order.id} order={order} desktop={desktop}
-    located={order.id === located?.id} onDiary={() => setDiaryOrder(order)} canClaim={canClaim} onClaim={select} onRefresh={refresh} />;
+  const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id}
+    onLegacyClaim={(segmentIndex, dailyGiftTimes) => {
+      if (!canClaim({ orderId: order.id, segmentIndex })) return;
+      setReceipts([]);
+      void send({ orderId: order.id, input: { kind: "public", segmentIndex, dailyGiftTimes, requestId: crypto.randomUUID() } });
+    }}>
+    <GiftOrderCard order={order} desktop={false} inlinePublic={order.manualSelection} located={order.id === located?.id}
+      onDiary={() => setDiaryOrder(order)} canClaim={canClaim} onClaim={select} onRefresh={refresh} />
+  </GiftLiveOrder>;
 
   return <>
     {!desktop && !orderId ? <ListFilterBar<ClaimFilters> label="筛选已发布派单" values={{ kind: filter }} defaults={defaultClaimFilters} fields={[
       { name: "kind", label: "派单范围", width: 144, control: <Select options={[...giftClaimFilters]} /> },
     ]} onSearch={applyFilters} onClear={() => applyFilters(defaultClaimFilters)} onRefresh={refresh} refreshing={queueLoading} /> : null}
-    {(orderId || noticeId !== undefined) && <Flex gap="small" wrap>
+    {(orderId || noticeId !== undefined || !desktop && selectedId) && <Flex gap="small" wrap>
       <Button onClick={onClearOrder}>返回接单列表</Button>
       {!desktop && orderId && <Button onClick={refresh} loading={detailLoading}>刷新派单</Button>}
     </Flex>}
@@ -435,20 +447,24 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     {claimError && <Alert type="error" showIcon title={claimError} />}
     {desktop ? <div className="gift-claim-layout">
       <GiftClaimQueue summaries={summaries} separateOrders={separateOrders} locatedId={located?.id} activeId={focusedOrder?.id}
+        unread={live.chat.unread}
         total={page?.total} loading={queueLoading} error={queueError} emptyDescription={emptyDescription} filter={filter}
         onRefresh={refresh} onSelect={onSelect} onFilter={onFilter}>{pagination}</GiftClaimQueue>
-      <section className="gift-claim-detail" aria-label="派单详情">
-        {detailError ? <Alert type="error" showIcon title={detailError} action={<Button onClick={refresh}>重试</Button>} />
+      {detailError ? <Alert type="error" showIcon title={detailError} action={<Button onClick={refresh}>重试</Button>} />
           : focusedOrder ? renderOrder(focusedOrder)
           : detailLoading || queueLoading || noticeLoading ? <Spin aria-label="加载派单详情" />
           : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无派单详情" />}
-      </section>
     </div> : <>
       {queueError || detailError ? <Alert type="error" showIcon title={queueError ?? detailError} action={<Button onClick={refresh}>重试</Button>} />
         : ((!page && queueLoading) || (!direct && detailLoading)) ? <Spin aria-label="加载接单列表" />
         : !mobileOrders.length && <Empty description={emptyDescription} />}
-      {mobileOrders.map(renderOrder)}
-      {pagination}
+      {mobileFocus ? <div className="gift-live-mobile">{renderOrder(mobileFocus)}</div> :
+        <ul className="gift-live-mobile-list">{mobileOrders.map(order => <li key={order.id}>
+          <Button block onClick={() => onSelect(order.id)}>{order.requestedGiftTimes} 次送心 · {order.id.slice(-6)}
+            {live.chat.unread[order.id] ? <Tag color="red">{live.chat.unread[order.id]} 条未读</Tag> : null}
+          </Button>
+        </li>)}</ul>}
+      {!mobileFocus && pagination}
     </>}
     <Modal open={!!target} destroyOnHidden title={target?.offer ? "确认承接指定份额" : target?.previousDaily ? "提高申报日量" : "申报每日赠送次数"} footer={null}
       onCancel={() => !busy && setTarget(undefined)}>

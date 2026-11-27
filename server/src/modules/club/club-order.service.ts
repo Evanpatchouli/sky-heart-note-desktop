@@ -1279,7 +1279,10 @@ export class ClubOrderService implements OnModuleInit {
             dispatchPricing,
             publication,
             ...(allocation ? { allocation } : { giftPublicationRequestId: input.requestId }),
-            ...(giftDispatch ? { giftDispatch, giftPublicationScheduleFingerprint: giftDispatchFingerprint(input.giftDispatchSegments!) } : {}),
+            ...(giftDispatch ? {
+              giftDispatch: { ...giftDispatch, manualSelection: input.manualSelection === true, specialRequirements: input.specialRequirements?.trim() || undefined },
+              giftPublicationScheduleFingerprint: giftDispatchFingerprint(input.giftDispatchSegments!),
+            } : {}),
           },
           $unset: { pricing: '' },
         },
@@ -1326,6 +1329,8 @@ export class ClubOrderService implements OnModuleInit {
         order.dispatchPricing.version !== input.ruleVersion ||
         (order.commissionReview?.revision ?? 0) !== input.commissionReviewRevision ||
         input.publicHearts !== undefined || input.directed !== undefined ||
+        (order.giftDispatch?.manualSelection === true) !== (input.manualSelection === true) ||
+        (order.giftDispatch?.specialRequirements ?? '') !== (input.specialRequirements?.trim() ?? '') ||
         order.giftPublicationScheduleFingerprint !== (input.giftDispatchSegments && giftDispatchFingerprint(input.giftDispatchSegments))
       ) throw new ConflictException('订单已派发，提交标识或派发内容不同');
       return this.dispatchReceipt(order);

@@ -25,6 +25,7 @@ import { ClubDirectoryService } from './club-directory.service';
 import { EmployeeClubOperationsController } from './employee-club-operations.controller';
 import { ClubGiftDispatchController } from './club-gift-dispatch.controller';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
+import { ClubGiftLive } from './club-gift-live';
 import { ClubGiftDeliveryService } from './club-gift-delivery.service';
 import { ClubGiftSupervision } from './club-gift-supervision';
 import { ClientGiftPriceAdjustmentController, EmployeeGiftPriceAdjustmentController } from './club-gift-price-adjustment.controller';
@@ -158,6 +159,7 @@ import { ClubWithdrawalStore } from './club-withdrawal.store';
     ClubGiftPriceAdjustmentService,
     ClubDirectoryService,
     ClubGiftDispatchService,
+    ClubGiftLive,
     ClubMemberInvitationService,
     ClubCustomerService,
     ClubOrderService,

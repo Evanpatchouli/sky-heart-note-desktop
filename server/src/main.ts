@@ -11,6 +11,7 @@ import { appOrigins } from './auth/app-access';
 import { ClubDispatchNoticeService } from './modules/club/club-dispatch-notice.service';
 import { ClubDispatchPushService } from './modules/club/club-dispatch-push.service';
 import { AppNotificationService } from './modules/club/app-notification.service';
+import { ClubGiftLive } from './modules/club/club-gift-live';
 
 class ApplicationStarter {
   private readonly name = 'nest-server-starter';
@@ -72,6 +73,8 @@ class ApplicationStarter {
 
     const port = AppConfig.Server.PORT;
     const host = AppConfig.Server.HOST;
+    const live = app.get(ClubGiftLive);
+    live.attach(app.getHttpServer());
     await app.listen(port, host);
     app.get(ClubDispatchNoticeService).startDelivery();
     app.get(ClubDispatchPushService).startDelivery();

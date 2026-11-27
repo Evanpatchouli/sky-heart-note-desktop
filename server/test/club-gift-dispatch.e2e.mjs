@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { once } from 'node:events';
+import { io } from 'socket.io-client';
 import mongoose from 'mongoose';
 import { captchaCode, startSystem } from './start-system.mjs';
 
@@ -104,6 +106,81 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   }
   const claim = (actor, id, dailyGiftTimes, status = 201, input = {}) =>
     post(actor, claimPath(id), { requestId: randomUUID(), segmentIndex: 0, kind: 'public', dailyGiftTimes, ...input }, status);
+
+  await t.test('实时接单只报数，派单人确认后生成份额，聊天按订单隔离', async sub => {
+    async function publishManual(name, directed = []) {
+      const order = await post(dispatcher, actorPath + '/orders', {
+        ...clientInput(100, name), existingCustomerUserId: registered.id,
+      });
+      await pay(order.id, [quote(100, 10)]);
+      await post(dispatcher, orderPath(order.id) + '/publish', {
+        ...publishInput([schedule(0, lastDay, directed.length === 0, directed)]), manualSelection: true,
+      });
+      return order.id;
+    }
+    const id = await publishManual('live order');
+    const privateId = await publishManual('private live order', [{ userId: third.id, dailyGiftTimes: 10, startDate: firstDay, endDate: lastDay }]);
+    async function connect(actor) {
+      const socket = io(base.replace(/\/api$/, ''), {
+        path: '/api/gift-live', auth: { token: actor.token }, transports: ['websocket'],
+        extraHeaders: { Origin: origin('employee') }, reconnection: false,
+      });
+      sub.after(() => socket.disconnect());
+      await Promise.race([once(socket, 'connect'), once(socket, 'connect_error').then(([error]) => { throw error; })]);
+      return socket;
+    }
+    const [leader, first, second, last] = await Promise.all([dispatcher, executor, third, fourth].map(connect));
+    const call = (socket, event, data) => socket.timeout(6000).emitWithAck(event, data);
+    const select = (socket, data) => call(socket, 'gift:select', { id, index: 0, ...data });
+    const view = () => call(leader, 'gift:view', { id }).then(result => result.data);
+    const apply = (socket, dailyGiftTimes, requestId = randomUUID()) => select(socket, { action: 'apply', dailyGiftTimes, requestId });
+    assert.deepEqual((await call(first, 'gift:watch', { ids: [id, privateId] })).data, [id]);
+    assert.deepEqual((await call(second, 'gift:watch', { ids: [privateId] })).data, [privateId]);
+    const requestId = randomUUID();
+    const signal = once(last, 'gift:changed');
+    assert.ok((await apply(first, 5, requestId)).data);
+    await signal;
+    assert.ok((await apply(first, 5, requestId)).data);
+    assert.ok((await apply(first, 4, requestId)).error);
+    assert.ok((await apply(second, 1)).data);
+    assert.ok((await apply(last, 5)).data);
+    assert.ok((await apply(leader, 2)).data);
+    await claim(executor, id, 5, 409);
+    const before = await view();
+    assert.deepEqual(before.segments[0].applicants.map(item => [item.userId, item.selected]), [[executor.id, false], [third.id, false], [fourth.id, false], [dispatcher.id, false]]);
+    assert.equal((await get(executor, claimPath(id))).segments[0].shares.length, 0);
+    assert.ok((await select(first, { action: 'auto', revision: before.revision })).error);
+    const toggle = (userId, revision) => select(leader, { action: 'select', revision, userId, selected: true });
+    const pickedLast = (await toggle(dispatcher.id, before.revision)).data;
+    const pickedFourth = (await toggle(fourth.id, pickedLast.revision)).data;
+    assert.ok((await toggle(executor.id, pickedFourth.revision)).error);
+    const auto = (await select(leader, { action: 'auto', revision: pickedFourth.revision })).data;
+    assert.deepEqual(auto.segments[0].applicants.map(item => item.awardedDaily), [5, 1, 4, undefined]);
+    assert.ok((await select(leader, { action: 'select', revision: auto.revision, userId: dispatcher.id, selected: true })).error);
+    const confirm = { action: 'confirm', revision: auto.revision, requestId: randomUUID() };
+    assert.ok((await select(leader, confirm)).data);
+    assert.ok((await select(leader, confirm)).data);
+    assert.ok((await select(leader, { action: 'select', revision: auto.revision, userId: executor.id, selected: false })).error);
+    const after = await get(executor, claimPath(id));
+    assert.equal(after.segments[0].shares[0].giftTimes, 50);
+    assert.equal(after.segments[0].publicRemainingGiftTimes, 0);
+    assert.deepEqual((await call(leader, 'gift:watch', { ids: [id] })).data, [id]);
+    let leaked = false;
+    second.on('gift:message', () => { leaked = true; });
+    const message = once(first, 'gift:message');
+    assert.equal((await call(leader, 'gift:chat', { id, messageId: randomUUID(), kind: 'text', content: '已确认，可以继续聊' })).data, true);
+    assert.equal((await message)[0].content, '已确认，可以继续聊');
+    const image = once(leader, 'gift:message');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
+    assert.equal((await call(first, 'gift:chat', { id, messageId: randomUUID(), kind: 'image', content: png })).data, true);
+    assert.equal((await image)[0].content, png);
+    assert.ok((await call(second, 'gift:chat', { id, messageId: randomUUID(), kind: 'text', content: '未订阅' })).error);
+    assert.equal(leaked, false);
+    const stored = await db.collection('club_orders').findOne({ _id: new mongoose.Types.ObjectId(id) });
+    assert.equal(stored.giftDispatch.segments[0].applicants.length, 4);
+    assert.equal(stored.giftDispatch.segments[0].shares.length, 3);
+    assert(!JSON.stringify(stored).includes('已确认，可以继续聊'));
+  });
 
   const direct = await post(dispatcher, actorPath + '/orders', {
     ...clientInput(100, 'direct recipient'), existingCustomerUserId: registered.id,

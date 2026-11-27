@@ -7,6 +7,7 @@ import { AppAccess, AuthUser } from '../../auth/auth.decorator';
 import Resp from '../../common/models/Resp';
 import { ClaimGiftDispatchDto, ConfigureGiftDispatchDto, ReassignGiftDispatchDto } from './club-gift-dispatch.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
+import { ClubGiftLive } from './club-gift-live';
 import { ClubCursorPageQuery } from './club-order.dto';
 
 class GiftClaimQuery extends ClubCursorPageQuery {
@@ -19,7 +20,7 @@ class GiftClaimQuery extends ClubCursorPageQuery {
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
 @Controller('employee/club')
 export class ClubGiftDispatchController {
-  constructor(private readonly dispatch: ClubGiftDispatchService) {}
+  constructor(private readonly dispatch: ClubGiftDispatchService, private readonly live: ClubGiftLive) {}
 
   @Get('gift-candidates')
   async candidates(@AuthUser() user: SessionUser) {
@@ -34,13 +35,17 @@ export class ClubGiftDispatchController {
   @Post('orders/:orderId/gift-dispatch')
   async configure(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
     @Body() input: ConfigureGiftDispatchDto) {
-    return Resp.success(await this.dispatch.configure(CLUB_ID, user.id, orderId, input));
+    const result = await this.dispatch.configure(CLUB_ID, user.id, orderId, input);
+    this.live.changed();
+    return Resp.success(result);
   }
 
   @Post('orders/:orderId/gift-dispatch/reassign')
   async reassign(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
     @Body() input: ReassignGiftDispatchDto) {
-    return Resp.success(await this.dispatch.reassign(CLUB_ID, user.id, orderId, input));
+    const result = await this.dispatch.reassign(CLUB_ID, user.id, orderId, input);
+    this.live.changed();
+    return Resp.success(result);
   }
 
   @Get('gift-claims')
@@ -62,6 +67,8 @@ export class ClubGiftDispatchController {
   @Post('gift-claims/:orderId')
   async claim(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
     @Body() input: ClaimGiftDispatchDto) {
-    return Resp.success(await this.dispatch.claim(CLUB_ID, user.id, orderId, input));
+    const result = await this.dispatch.claim(CLUB_ID, user.id, orderId, input);
+    this.live.changed();
+    return Resp.success(result);
   }
 }

@@ -64,6 +64,10 @@ export interface GiftClaimResult {
 }
 
 export interface GiftDispatchSegment extends GiftWindow {
+  agreedDailyGiftTimes?: number;
+  agreedGiftTimes?: number;
+  wageCents?: number;
+  confirmed?: boolean;
   segmentIndex: number;
   quotePeriod?: GiftPriceSegment['period'];
   promotionalGiftTimes?: number;
@@ -98,6 +102,11 @@ export interface GiftDispatchPreparation {
 }
 
 export interface GiftClaimOrder {
+  manualSelection?: boolean;
+  isDispatcher?: boolean;
+  dispatcherNickname?: string | null;
+  customerNickname?: string | null;
+  specialRequirements?: string;
   id: string;
   source: 'direct_dispatch' | 'client_order';
   dispatcherUserId: string;

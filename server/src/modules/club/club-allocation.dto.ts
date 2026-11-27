@@ -2,6 +2,9 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
+  IsString,
+  MaxLength,
   IsIn,
   IsInt,
   IsObject,
@@ -34,6 +37,15 @@ class DirectedShareDto {
 }
 
 export class PublishOrderDto extends AllocationRequest {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  manualSelection?: boolean;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @MaxLength(240)
+  specialRequirements?: string;
+
   @IsInt()
   @Min(1)
   @Max(Number.MAX_SAFE_INTEGER)
