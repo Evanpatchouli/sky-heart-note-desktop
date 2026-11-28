@@ -6,6 +6,7 @@ import { ClubDirectoryService } from './club-directory.service';
 import { activeGiftSegments, requireGiftWindowCapacity } from './club-gift-allocation';
 import { writableGiftDispatch } from './club-gift-execution.service';
 import { giftPriceAmendmentView } from './club-gift-price-basis';
+import { giftSuborderId, rebuildGiftSuborders, suborderIdAt } from './club-gift-suborders';
 import { canContinueGiftOrder } from './club-gift-supervision';
 import { ClubOrder } from './club-order.schema';
 import type { AddContinuationQuoteDto, ContinuationActionDto, ContinuationWindowDto, RecordContinuationReceiptDto, RequestContinuationDto } from './club-pricing.dto';
@@ -52,7 +53,8 @@ export function continuationView(order: ClubOrder) {
     continuationQuotes: (order.continuationQuotes ?? []).map(quote => ({
       ...quoteTerms(quote),
       ...(quote.acceptance ? { acceptance: acceptanceView(quote.acceptance) } : {}),
-      ...(quote.receipt ? { receipt: receiptView(quote.receipt), segmentIndex: quote.segmentIndex } : {}),
+      ...(quote.receipt ? { receipt: receiptView(quote.receipt), segmentIndex: quote.segmentIndex,
+        suborderId: suborderIdAt(order, quote.segmentIndex!) } : {}),
     })),
   };
 }
@@ -158,7 +160,8 @@ export class ClubContinuationService {
       if (quote.receipt?.requestId === input.requestId) {
         if (quote.receipt.receivedAt.getTime() !== receivedAt.getTime() || quote.receipt.receivedAmountCents !== input.receivedAmountCents)
           throw conflictingRequest();
-        return { result: { ...receiptView(quote.receipt), segmentIndex: quote.segmentIndex! } };
+        return { result: { ...receiptView(quote.receipt), segmentIndex: quote.segmentIndex!,
+          suborderId: suborderIdAt(order, quote.segmentIndex!) } };
       }
       if (order.continuationQuotes?.some(item => item.receipt?.requestId === input.requestId)) throw conflictingRequest();
       if (!quote.window || !quote.acceptance || quote.receipt || input.receivedAmountCents !== quote.amountCents)
@@ -182,7 +185,10 @@ export class ClubContinuationService {
         recordedAt: new Date(), recordedByUserId: userId,
       };
       const segmentIndex = active.length;
-      return { result: { ...receiptView(receipt), segmentIndex }, update: this.replaceQuote(order, { ...quote, receipt, segmentIndex }) };
+      const update = this.replaceQuote(order, { ...quote, receipt, segmentIndex });
+      return { result: { ...receiptView(receipt), segmentIndex,
+        suborderId: giftSuborderId(orderId.toLowerCase(), 'continuation', quote.requestId) },
+        update: { ...update, giftSuborders: rebuildGiftSuborders({ ...order, ...update }) } };
     });
   }
 

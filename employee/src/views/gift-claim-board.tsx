@@ -13,7 +13,7 @@ export const giftClaimFilters = [
 ] as const;
 
 export type ClaimTarget = {
-  orderId: string; segmentIndex: number; offer?: GiftOffer; previousDaily?: number; myGiftTimes?: number;
+  orderId: string; segmentIndex: number; suborderId?: string; offer?: GiftOffer; previousDaily?: number; myGiftTimes?: number;
   availableDaily?: number; remainingGiftTimes?: number; initialDaily?: number;
 };
 
@@ -23,7 +23,7 @@ export function summarizeGiftOrder(order: GiftClaimOrder) {
   let publicOrder = false;
   let hasShares = false;
   for (const segment of order.segments) {
-    if (order.acceptingClaims !== false && !order.claimBlockReason) {
+    if (order.acceptingClaims !== false && !order.claimBlockReason && segment.acceptingClaims !== false) {
       if (segment.openToClaim) {
         publicOrder = true;
         available += segment.publicRemainingGiftTimes;
@@ -43,16 +43,16 @@ export function giftOrderDailyLabel(order: GiftClaimOrder) {
   return order.segments.flatMap(segment => {
     if (segment.agreedDailyGiftTimes === undefined) return [];
     const label = `日 ${segment.agreedDailyGiftTimes}`;
-    return [order.segments.length > 1 ? `第 ${segment.segmentIndex + 1} 段 ${label}` : label];
+    return [order.segments.length > 1 ? `子订单 ${segment.segmentIndex + 1} ${label}` : label];
   }).join(" / ");
 }
 
 export function giftOrderGapLabel(order: GiftClaimOrder) {
   if (order.acceptingClaims === false || order.claimBlockReason) return undefined;
-  const gaps = order.segments.filter(segment => segment.openToClaim).map(segment => {
+  const gaps = order.segments.filter(segment => segment.openToClaim && segment.acceptingClaims !== false).map(segment => {
     const gap = segment.unreportedDailyGiftTimes ?? segment.publicDailyGiftTimes;
     const label = gap === 0 ? "齐" : `缺 ${gap}`;
-    return order.segments.length > 1 ? `第 ${segment.segmentIndex + 1} 段 ${label}` : label;
+    return order.segments.length > 1 ? `子订单 ${segment.segmentIndex + 1} ${label}` : label;
   });
   return gaps.length ? gaps.join(" / ") : undefined;
 }

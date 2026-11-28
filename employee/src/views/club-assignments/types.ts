@@ -57,7 +57,10 @@ export type GiftAssignment = AssignmentPeople & {
 };
 
 export type GiftAssignmentDetail = GiftAssignment & {
-  segments: Pick<GiftDispatchSegment, "segmentIndex" | "startDate" | "endDate" | "quotePeriod" | "shares">[];
+  segments: (Pick<GiftDispatchSegment, "segmentIndex" | "startDate" | "endDate" | "quotePeriod" | "shares"> & {
+    suborderId: string;
+    canSubmitDaily: boolean;
+  })[];
 };
 
 type HistoricalAssignmentRow = Pick<AssignedOrder, "id" | "recipientGameAccount" | "personalSchedule" | "dispatcher" | "customer"> & {

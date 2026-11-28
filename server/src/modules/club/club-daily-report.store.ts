@@ -5,8 +5,10 @@ import { isDuplicateKey } from '../user-module/user-id';
 import { dailyReportView } from './club-daily-report-view';
 import type { DailyReportHistoryQuery } from './club-delivery.dto';
 import { DailyReport } from './club-delivery.schema';
+import { giftSubordersByShare } from './club-gift-allocation';
 import { giftDayFacts } from './club-gift-delivery';
-import { couponCanBeReturned } from './club-gift-termination';
+import { resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
+import { allGiftSubordersStopped, couponCanBeReturned } from './club-gift-termination';
 import { listByPage } from './club-list-pagination';
 import { ClubOrder } from './club-order.schema';
 
@@ -47,11 +49,22 @@ export class ClubDailyReportStore implements OnModuleInit {
   ) {
     await this.flushPendingReport(order);
     const { businessDate, kind } = query;
+    const subordersByShare = giftSubordersByShare(order);
+    const suborderId = query.suborderId === undefined ? undefined
+      : suborderIdAt(order, resolveSuborderIndex(order, query));
+    const matchingShares = suborderId ? [...subordersByShare].flatMap(([shareId, id]) =>
+      id === suborderId ? [new Types.ObjectId(shareId)] : [],
+    ) : [];
     const { rows: current, ...pagination } = await listByPage(this.reports, {
       orderId: order._id,
       userId,
       ...(businessDate ? { businessDate } : {}),
       ...(kind ? { kind } : {}),
+      ...(suborderId ? { $or: [
+        { suborderId }, { 'lines.suborderId': suborderId },
+        { suborderId: null, shareId: { $in: matchingShares } },
+        { lines: { $elemMatch: { suborderId: null, shareId: { $in: matchingShares } } } },
+      ] } : {}),
     }, query);
     const keys = current.flatMap((item) =>
       item.version > 1
@@ -86,13 +99,13 @@ export class ClubDailyReportStore implements OnModuleInit {
         (item) => [item._id.toHexString(), item.version] as const,
       ),
     );
-    const giftShares = new Set(order.giftDispatch?.segments.flatMap(segment => segment.shares.map(share => share.id)));
     return {
       items: current.map((report) => ({
         ...dailyReportView(
           report,
           versions.get(`${report.originalId}:${report.version - 1}`),
-          report.priceUnit === 'gift_times' || giftShares.has(report.shareId.toHexString()),
+          report.priceUnit === 'gift_times' || subordersByShare.has(report.shareId.toHexString()),
+          subordersByShare,
         ),
         latestVersion: latest.get(report.originalId.toHexString()),
       })),
@@ -102,12 +115,35 @@ export class ClubDailyReportStore implements OnModuleInit {
 
   async stage(order: ClubOrder, scope: QueryFilter<ClubOrder>, report: DailyReport,
     priceAdjustment?: Pick<ClubOrder, 'giftPriceAdjustments' | 'giftPriceAdjustmentState'>) {
+    const returnedAt = order.promotionCouponReturnedAt;
+    const couponId = report.priceUnit === 'gift_times' && !order.closedAt && returnedAt &&
+      report.lines.some(line => line.giftTimes > 0)
+      ? order.receipt?.quote.promotions?.platform?.couponId : undefined;
+    // Reject an existing daily report before recording any associated quote or coupon change.
+    if ((priceAdjustment || couponId) && report.version === 1) {
+      const original = await this.reports.findOne({
+        orderId: order._id, userId: report.userId, accountId: report.accountId, businessDate: report.businessDate, version: 1,
+      }).select({ requestId: 1 }).lean();
+      if (original) {
+        if (original.requestId === report.requestId) return false;
+        throw new ConflictException('该送心号在这一天已有日报，请查看原记录或更正');
+      }
+    }
     const { modifiedCount } = await this.orders.updateOne({
       ...scope,
+      ...(couponId ? { closedAt: null, activePromotionCouponId: null, promotionCouponReturnedAt: returnedAt } : {}),
       _id: order._id,
       fulfillmentRevision: order.fulfillmentRevision ?? { $in: [null, 0] },
       pendingDailyReport: null,
-    }, { $set: { pendingDailyReport: report, ...priceAdjustment }, $inc: { fulfillmentRevision: 1 } }, durable);
+    }, {
+      $set: { pendingDailyReport: report, ...priceAdjustment, ...(couponId ? { activePromotionCouponId: couponId } : {}) },
+      ...(couponId ? { $unset: { promotionCouponReturnedAt: 1 } } : {}),
+      $inc: { fulfillmentRevision: 1 },
+    }, durable).catch(error => {
+      if (isDuplicateKey(error, 'activePromotionCouponId'))
+        throw new ConflictException('原优惠券已被另一笔订单使用，请先核对优惠归属');
+      throw error;
+    });
     if (!modifiedCount) return false;
     await this.flushPendingReport({ _id: order._id, pendingDailyReport: report });
     return true;
@@ -130,9 +166,14 @@ export class ClubDailyReportStore implements OnModuleInit {
     const scope = { _id, 'pendingDailyReport._id': pendingDailyReport._id };
     const stopped = pendingDailyReport.priceUnit === 'gift_times' && await this.orders.findOne({
       ...scope, activePromotionCouponId: { $type: 'string' },
-      $or: [{ giftTermination: { $exists: true } }, { giftPriceAdjustmentState: 'stopped' }],
+      $or: [
+        { giftTermination: { $exists: true } }, { giftPriceAdjustmentState: 'stopped' },
+        { 'giftSuborderTerminations.0': { $exists: true } },
+      ],
     }).lean();
-    const refundedCoupon = stopped && couponCanBeReturned(stopped, await giftDayFacts(this.reports.collection, stopped));
+    const refundedCoupon = stopped &&
+      (stopped.giftTermination || stopped.giftPriceAdjustmentState === 'stopped' || allGiftSubordersStopped(stopped)) &&
+      couponCanBeReturned(stopped, await giftDayFacts(this.reports.collection, stopped));
     await this.orders.updateOne(scope, {
       $unset: { pendingDailyReport: 1, ...(refundedCoupon ? { activePromotionCouponId: 1 } : {}) },
       ...(refundedCoupon ? { $set: { promotionCouponReturnedAt: new Date().toISOString() } } : {}),
@@ -143,6 +184,7 @@ export class ClubDailyReportStore implements OnModuleInit {
     scope: { orderId: Types.ObjectId; userId: string; requestId: string },
     hash: string,
     isGiftReport?: boolean,
+    subordersByShare?: ReadonlyMap<string, string>,
   ) {
     const report = await this.reports.findOne(scope).lean();
     if (!report) return null;
@@ -159,6 +201,6 @@ export class ClubDailyReportStore implements OnModuleInit {
               version: report.version - 1,
             })
             .lean();
-    return dailyReportView(report, previous ?? undefined, isGiftReport);
+    return dailyReportView(report, previous ?? undefined, isGiftReport, subordersByShare);
   }
 }

@@ -10,14 +10,21 @@ function timesOf(lines: readonly DailyReportLine[]) {
   );
 }
 
-export function dailyReportView(report: DailyReport, previous?: DailyReport, isGiftReport = report.priceUnit === 'gift_times') {
+export function dailyReportView(
+  report: DailyReport, previous?: DailyReport, isGiftReport = report.priceUnit === 'gift_times',
+  subordersByShare?: ReadonlyMap<string, string>,
+) {
   const status = (version: DailyReport) => isGiftReport || version.kind === 'daily' ? 'recorded' as const : 'pending_review' as const;
-  const lines = (version: DailyReport) => isGiftReport ? version.lines.map(line => ({
-    ...line,
-    shareId: (line.shareId ?? version.shareId).toHexString(),
-    period: line.period ?? 'unconfirmed',
-    receivedHearts: line.receivedHearts ?? null,
-  })) : version.lines;
+  const lines = (version: DailyReport) => isGiftReport ? version.lines.map(line => {
+    const shareId = (line.shareId ?? version.shareId).toHexString();
+    const suborderId = line.suborderId ?? subordersByShare?.get(shareId);
+    return {
+      ...line, shareId, ...(suborderId ? { suborderId } : {}),
+      period: line.period ?? 'unconfirmed', receivedHearts: line.receivedHearts ?? null,
+    };
+  }) : version.lines;
+  const shareId = report.shareId.toHexString();
+  const suborderId = report.suborderId ?? subordersByShare?.get(shareId);
   return {
     id: report._id.toHexString(),
     priceUnit: isGiftReport ? 'gift_times' : 'received_hearts',
@@ -25,7 +32,8 @@ export function dailyReportView(report: DailyReport, previous?: DailyReport, isG
     ...(isGiftReport ? { orderId: report.orderId.toHexString(), memberNickname: report.memberNickname ?? null } : {}),
     originalId: report.originalId.toHexString(),
     userId: report.userId,
-    shareId: report.shareId.toHexString(),
+    shareId,
+    ...(isGiftReport && suborderId ? { suborderId } : {}),
     accountId: report.accountId.toHexString(),
     accountName: report.accountName,
     accountLocalId: report.accountLocalId ?? null,

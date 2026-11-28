@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { deliveryPeriodPreferenceLabel, formatCentsAsYuan, isGiftOrderProgress, paymentStatusLabel, platformPromotionLabels, priceAdjustmentStateLabel,
+import { deliveryPeriodPreferenceLabel, formatCentsAsYuan, giftRemainingTimes, isGiftOrderProgress, paymentStatusLabel, platformPromotionLabels, priceAdjustmentStateLabel,
   type PriceAdjustment, type PriceAdjustmentDecision } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
@@ -13,7 +13,7 @@ import { OrderGiftPriceAdjustment } from "./order-gift-price-adjustment";
 import { OrderGiftTermination } from "./order-gift-termination";
 import { OrderGiftSettlement } from "./order-gift-settlement";
 import { TerminationActions, TerminationFacts } from "./order-termination";
-import { ContinuationFacts, CustomerContinuation, giftCount, GiftOrderProgress, totalGiftPayments } from "./order-gift-progress";
+import { ContinuationFacts, CustomerContinuation, giftCount, GiftOrderProgress, GiftOrderSuborders, totalGiftPayments } from "./order-gift-progress";
 import { orderCursor, orderListHref, orderSource, readClientContext, rememberClientContext, rememberedOrderList, useClientScroll } from "./navigation";
 import { OrderActivity } from "./order-activity";
 
@@ -106,15 +106,15 @@ export function OrderDetail({ orderId }: { orderId: string }) {
       <h1>订单详情</h1>
       <button type="button" disabled={loading} onClick={reload}>刷新</button>
     </div>
-    {error ? <p role="alert">{error}</p> : loading ? <p role="status">正在读取订单…</p> : order ? <section className="client-orders__card">
+    {error ? <p role="alert">{error}</p> : order ? <section className="client-orders__card" aria-busy={loading}>
       <div className="client-orders__summary"><OrderSummaryContent order={order} /></div>
-      <OrderDetailsContent order={order} manageContinuation />
+      <OrderDetailsContent order={order} reload={reload} />
       <OrderActivity order={order} />
       {order.settlement ? <OrderGiftSettlement value={order.settlement} showTerminationEvidence={!progress?.termination} /> : null}
       {progress?.priceAdjustment && <OrderGiftPriceAdjustment key={progress.priceAdjustment.id}
         route={`${clientOrdersPath}/${orderId}`} value={progress.priceAdjustment} history={progress.priceAdjustmentHistory}
         stopped={progress.fulfillmentStatus === "stopped"} reload={reload} />}
-      {progress && <OrderGiftTermination route={`${clientOrdersPath}/${orderId}`}
+      {progress && (progress.termination || !order.suborders?.length) && <OrderGiftTermination route={`${clientOrdersPath}/${orderId}`}
         canRequest={progress.canRequestTermination} value={progress.termination}
         awaitingPriceDecision={progress.priceAdjustment?.state === "awaiting_decision"} reload={reload} />}
       <CustomerContinuation route={`${clientOrdersPath}/${orderId}`}
@@ -127,7 +127,7 @@ export function OrderDetail({ orderId }: { orderId: string }) {
       <div className="client-orders__detail-actions">
         <a className="client-orders__action" href="/order">下单</a>
       </div>
-    </section> : null}
+    </section> : loading ? <p role="status">正在读取订单…</p> : null}
   </>;
 }
 
@@ -137,14 +137,16 @@ function OrderSummaryContent({ order }: { order: Order }) {
   const quoteLabel = order.pendingActivity ? "活动报价待核对" : order.quote ? `${hasContinuation ? "原报价" : "报价"} ¥${formatCentsAsYuan(order.quote.totalAmountCents)}`
     : order.quoteSegments?.length ? "已录分时段报价" : order.dispatchStatus === "published" ? "暂无报价记录" : "待报价";
   const giftChange = isGiftOrderProgress(progress) ? progress.priceAdjustment : undefined;
+  const giftRemaining = isGiftOrderProgress(progress) ? giftRemainingTimes(progress) : undefined;
   return <>
     <strong>{order.recipientGameAccount} · {order.requestedGiftTimes !== undefined
       ? `${hasContinuation ? "初次订购" : "订购"} ${order.requestedGiftTimes} 次`
       : `${order.pendingActivity ? "原订购" : "承诺"} ${order.fulfillmentHearts ?? order.requestedHearts} 颗`}</strong>
-    <span>{sourceLabel[order.source]} · {order.termination ? "已停送" : dispatchLabel[order.dispatchStatus]}</span>
+    <span>{sourceLabel[order.source]} · {order.termination || isGiftOrderProgress(progress) && progress.fulfillmentStatus === "stopped" ? "已停送" : dispatchLabel[order.dispatchStatus]}</span>
     {giftChange ? <strong>{({ awaiting_decision: "需要你确认补差", awaiting_supplement: "已同意，待登记补款", continuing: "已补款，可续送", stopped: "已停送", needs_requote: "改价待重新核对", superseded: "改价已失效" } as const)[giftChange.state]}</strong> : null}
     {isGiftOrderProgress(progress) ? <span className="client-orders__summary-progress">
-      约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 剩余 {progress.remainingGiftTimes} 次
+      约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 待送 {giftRemaining?.active} 次
+      {giftRemaining?.stopped ? ` · 已停送 ${giftRemaining.stopped} 次` : ""}
       {" · "}日报到账 {giftCount(progress.actualReceivedHearts)} · {progress.closedAt ? "已确认结单" : "尚未结单"}
     </span> : progress ? <span className="client-orders__summary-progress">
       到账 {progress.observedHearts} 颗 · {order.termination ? `已停送 ${order.termination.stoppedHearts} 颗` : `剩余 ${progress.remainingHearts} 颗`}
@@ -175,7 +177,7 @@ function OrderCard({ order, onOpen }: { order: Order; onOpen: () => void }) {
   </details>;
 }
 
-function OrderDetailsContent({ order, manageContinuation = false }: { order: Order; manageContinuation?: boolean }) {
+function OrderDetailsContent({ order, reload }: { order: Order; reload?: () => void }) {
   const { quote, receipt, deliveryProgress, pendingActivity } = order;
   const hasContinuation = !!(order.continuationQuotes?.length || order.continuationRequests?.length);
   const segments = quote?.segments ?? order.quoteSegments;
@@ -183,7 +185,7 @@ function OrderDetailsContent({ order, manageContinuation = false }: { order: Ord
   const original = quote?.originalHeartsAmountCents;
   return (
     <div className="client-orders__detail">
-      {isGiftOrderProgress(deliveryProgress) ? <GiftOrderProgress progress={deliveryProgress} />
+      {isGiftOrderProgress(deliveryProgress) ? <GiftOrderProgress progress={deliveryProgress} showSegments={!order.suborders?.length} />
         : deliveryProgress ? <section className="client-orders__progress" aria-label="交付进度">
         <h3>交付进度</h3>
         <div className="client-orders__progress-count">
@@ -215,13 +217,15 @@ function OrderDetailsContent({ order, manageContinuation = false }: { order: Ord
           {periodLabel[segment.period]} · 付费 {segment.hearts} 颗 × ¥{formatCentsAsYuan(segment.unitPriceCents)}/颗 = ¥{formatCentsAsYuan(segment.hearts * segment.unitPriceCents)}{segment.giftHearts ? ` · 赠心 ${segment.giftHearts} 颗` : ""}
         </li>)}</ul>
       </> : null}
-      {quote?.giftSegments?.length ? <>
+      {order.suborders?.length ? <GiftOrderSuborders suborders={order.suborders} status={order.dispatchStatus}
+        progress={isGiftOrderProgress(deliveryProgress) ? deliveryProgress : undefined} route={`${clientOrdersPath}/${order.id}`} reload={reload} />
+        : quote?.giftSegments?.length ? <>
         <h3>{hasContinuation ? "原分段报价" : "分段报价"}</h3>
         <ul>{quote.giftSegments.map((segment, index) => <li key={index}>
           {periodLabel[segment.period]} · {segment.paidGiftTimes} 次 × {amount(segment.unitPriceCents)}/次 = {amount(segment.paidGiftTimes * segment.unitPriceCents)} · {segment.dailyGiftTimes} 次/日
         </li>)}</ul>
       </> : null}
-      {!manageContinuation && <ContinuationFacts requests={order.continuationRequests} quotes={order.continuationQuotes} />}
+      {!reload && <ContinuationFacts requests={order.continuationRequests} quotes={order.continuationQuotes} />}
       {pendingActivity ? <dl>
         <dt>拟议折后爱心款</dt><dd>¥{formatCentsAsYuan(pendingActivity.proposedDiscountedHeartsAmountCents)}</dd>
         <dt>应付总额</dt><dd>买赠与折扣叠加规则待核对</dd>

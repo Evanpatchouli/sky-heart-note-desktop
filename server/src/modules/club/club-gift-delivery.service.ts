@@ -9,7 +9,9 @@ import { DailyReport, type DailyReportLine } from './club-delivery.schema';
 import { ClubDirectoryService } from './club-directory.service';
 import { addGiftTimesByShare, allPaidGiftsDelivered, eligiblePromotionalFacts, giftDayFacts, giftProgress } from './club-gift-delivery';
 import { acceptsGiftExecution, publishedGiftOrder, writableGiftDispatch } from './club-gift-execution.service';
-import { activeGiftSegments } from './club-gift-allocation';
+import { activeGiftSegments, giftSubordersByShare } from './club-gift-allocation';
+import { resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
+import { giftSuborderStoppedAt } from './club-gift-termination';
 import { ClubOrder } from './club-order.schema';
 import { correctionView } from './club-settlement-close';
 
@@ -56,42 +58,20 @@ export class ClubGiftDeliveryService {
     const correction = input.kind === 'correction';
     const targetId = reportObjectId(correction ? input.reportId : input.shareId);
     const requestedAccountId = correction ? undefined : reportObjectId(input.accountId);
-    const requestHash = createHash('sha256').update(JSON.stringify([
-      prepare ? 'closed_correction' : input.kind, targetId, requestedAccountId, correction ? input.expectedVersion : input.businessDate, input.reason,
-      input.lines.map(line => [line.shareId?.toLowerCase(), line.period, line.quoteSegment, line.giftTimes, line.receivedHearts ?? null]),
-    ])).digest('hex');
-
     const deadline = Date.now() + 8000;
     do {
       const order = await this.orderForMember(clubId, userId, orderId);
       if (order.dispatchPricing?.priceUnit !== 'gift_times')
         throw new ConflictException('该订单使用历史按颗日报');
       const scope = { orderId: order._id, userId, requestId: input.requestId };
-      if (order.pendingDailyReport?.requestId === input.requestId && order.pendingDailyReport.userId === userId)
-        await this.store.flushPendingReport(order);
-      const prior = prepare ? null : await this.store.replay(scope, requestHash, true);
-      if (prior) return prior;
-      if (prepare && await this.reports.exists(scope))
-        throw new ConflictException('相同提交标识已用于其他日报');
       if (order.pendingDailyReport) {
         await this.store.flushPendingReport(order);
         continue;
       }
-      if (prepare ? !order.settlementClose || !correction : !!order.closedAt)
-        throw new ConflictException(prepare ? '本单尚未确认结单' : '该单已确认结单，请发起日报更正申请');
-      if (input.kind === 'daily' && !acceptsGiftExecution(order))
-        throw new ConflictException('本单已停止当前送心，请通过补报登记过去实绩');
       const previous = correction ? await this.reports.findOne({
         orderId: order._id, userId, originalId: targetId,
       }).sort({ version: -1 }).lean() : null;
-      if (correction) {
-        if (!previous) throw new NotFoundException('该日报不存在');
-        if (previous.version !== input.expectedVersion) {
-          const replayed = prepare ? null : await this.store.replay(scope, requestHash, true);
-          if (replayed) return replayed;
-          throw new ConflictException('已有新的日报版本，请刷新后核对');
-        }
-      }
+      if (correction && !previous) throw new NotFoundException('该日报不存在');
 
       const shareId = previous?.shareId ?? targetId;
       const accountId = previous?.accountId ?? requestedAccountId!;
@@ -107,18 +87,58 @@ export class ClubGiftDeliveryService {
             linkedShares.set(share.id, segment.segmentIndex);
         }
       }
-      if (!linkedShares.has(shareId.toHexString()))
+      const primaryShareId = shareId.toHexString();
+      const primaryIndex = linkedShares.get(primaryShareId);
+      if (primaryIndex === undefined)
         throw new NotFoundException('该承接份额不存在');
+      const suborderId = suborderIdAt(order, resolveSuborderIndex(order, {
+        segmentIndex: primaryIndex, suborderId: input.suborderId,
+      }));
+      const submittedShares = input.lines.map(line => {
+        const explicitShareId = line.shareId?.toLowerCase();
+        if (line.suborderId === undefined) return explicitShareId;
+        if (explicitShareId !== undefined) {
+          const segmentIndex = linkedShares.get(explicitShareId);
+          if (segmentIndex === undefined) throw new NotFoundException('日报明细含该送心号未关联的本人份额');
+          resolveSuborderIndex(order, { segmentIndex, suborderId: line.suborderId });
+          return explicitShareId;
+        }
+        const selected = resolveSuborderIndex(order, { suborderId: line.suborderId });
+        if (selected === primaryIndex) return undefined;
+        const matches = [...linkedShares].filter(([, index]) => index === selected);
+        if (matches.length !== 1) throw new BadRequestException('请选择日报明细的本人承接份额');
+        return matches[0][0];
+      });
+      // Preserve existing request hashes when the caller supplies the same share IDs.
+      const requestHash = createHash('sha256').update(JSON.stringify([
+        prepare ? 'closed_correction' : input.kind, targetId, requestedAccountId, correction ? input.expectedVersion : input.businessDate, input.reason,
+        input.lines.map((line, index) => [submittedShares[index], line.period, line.quoteSegment, line.giftTimes, line.receivedHearts ?? null]),
+      ])).digest('hex');
+      const subordersByShare = giftSubordersByShare(order);
+      const replay = () => this.store.replay(scope, requestHash, true, subordersByShare);
+      const prior = prepare ? null : await replay();
+      if (prior) return prior;
+      if (prepare && await this.reports.exists(scope))
+        throw new ConflictException('相同提交标识已用于其他日报');
+      if (prepare ? !order.settlementClose || !correction : !!order.closedAt)
+        throw new ConflictException(prepare ? '本单尚未确认结单' : '该单已确认结单，请发起日报更正申请');
+      if (correction && previous!.version !== input.expectedVersion) {
+        const replayed = prepare ? null : await replay();
+        if (replayed) return replayed;
+        throw new ConflictException('已有新的日报版本，请刷新后核对');
+      }
+      if (input.kind === 'daily' && !acceptsGiftExecution(order))
+        throw new ConflictException('本单已停止当前送心，请通过补报登记过去实绩');
       const quotes = activeGiftSegments(order);
-      const lines: DailyReportLine[] = input.lines.map(line => {
-        const lineShareId = line.shareId?.toLowerCase() ?? shareId.toHexString();
+      const lines: DailyReportLine[] = input.lines.map((line, index) => {
+        const lineShareId = submittedShares[index] ?? primaryShareId;
         const segmentIndex = linkedShares.get(lineShareId);
         if (segmentIndex === undefined) throw new NotFoundException('日报明细含该送心号未关联的本人份额');
         const quote = quotes[segmentIndex];
         if (!quote || line.quoteSegment !== undefined && line.quoteSegment !== segmentIndex + 1)
           throw new BadRequestException('日报明细的份额和计价段不匹配');
         return {
-          shareId: new Types.ObjectId(lineShareId), quoteSegment: segmentIndex + 1,
+          shareId: new Types.ObjectId(lineShareId), suborderId: subordersByShare.get(lineShareId)!, quoteSegment: segmentIndex + 1,
           period: line.period ?? quote.period, giftTimes: line.giftTimes, receivedHearts: line.receivedHearts ?? null,
         };
       });
@@ -128,6 +148,21 @@ export class ClubGiftDeliveryService {
       const id = new Types.ObjectId();
       const businessDate = correction ? previous!.businessDate : input.businessDate;
       const submittedAt = new Date();
+      const affectedSuborders = new Set(lines.map(line => line.suborderId!));
+      if (correction) {
+        for (const line of previous!.lines) {
+          const earlierSuborderId = line.suborderId ?? subordersByShare.get((line.shareId ?? shareId).toHexString());
+          if (earlierSuborderId) affectedSuborders.delete(earlierSuborderId);
+        }
+      } else affectedSuborders.add(suborderId);
+      for (const id of affectedSuborders) {
+        const stoppedAt = giftSuborderStoppedAt(order, id);
+        if (!stoppedAt) continue;
+        if (input.kind === 'daily')
+          throw new ConflictException('该送心子订单已停送，请通过补报登记过去实绩');
+        const stoppedDate = new Date(Date.parse(stoppedAt) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        if (businessDate > stoppedDate) throw new ConflictException('只可登记送心子订单停送前的实际履约');
+      }
       if (order.giftTermination && input.kind === 'supplement') {
         const stoppedDate = new Date(Date.parse(order.giftTermination.stoppedAt) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
         if (businessDate > stoppedDate) throw new ConflictException('停送后只可补报停送前的实际履约');
@@ -216,7 +251,7 @@ export class ClubGiftDeliveryService {
       }
       const report: DailyReport = {
         ...scope, _id: id, priceUnit: 'gift_times', clubId,
-        shareId, accountId,
+        shareId, suborderId, accountId,
         accountName: previous?.accountName ?? account.name,
         accountLocalId: previous?.accountLocalId ?? account.localAccountId,
         personalAccountId: previous?.personalAccountId ?? account.personalAccountId,
@@ -228,10 +263,6 @@ export class ClubGiftDeliveryService {
         lines, receivedHearts: lines.some(line => line.receivedHearts === null) ? null : hearts,
       };
       if (prepare) return { report, previous: previous! };
-      // A rejected duplicate must never invalidate the quote along with a report that was not admitted.
-      if (priceAdjustment && !correction && await this.reports.exists({
-        orderId: order._id, userId, accountId, businessDate, version: 1,
-      })) throw new ConflictException('该送心号在这一天已有日报，请查看原记录或更正');
       if (!await this.store.stage(order, {
         ...(input.kind === 'daily' ? writableGiftDispatch : publishedGiftOrder),
         closedAt: null, clubId, 'giftDispatch.segments.shares.userId': userId,
@@ -240,7 +271,7 @@ export class ClubGiftDeliveryService {
         await wait(5 + Math.random() * 20);
         continue;
       }
-      const recorded = await this.store.replay(scope, requestHash, true);
+      const recorded = await replay();
       if (recorded) return recorded;
       throw new ConflictException(correction
         ? '已有新的日报版本，请刷新后核对'

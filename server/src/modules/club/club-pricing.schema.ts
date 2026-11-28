@@ -15,6 +15,15 @@ const wholeNumber = {
 
 @Schema({ _id: false })
 class GiftPriceSegment {
+  @Prop({ type: String, match: /^[a-f0-9]{24}$/ })
+  suborderId?: string;
+
+  @Prop({ type: String })
+  startDate?: string;
+
+  @Prop({ type: String })
+  endDate?: string;
+
   @Prop({ type: String, enum: PRICING_PERIODS, required: true })
   period: PricingPeriod;
 

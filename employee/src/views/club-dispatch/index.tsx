@@ -310,7 +310,7 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
       {order.dispatchStatus === "published" ? <OrderAdjustments key={`adjustments:${order.id}`} orderRoute={`${route}/${order.id}`}
         onChanged={refreshFulfillment} settlementClosed={settledOrderId === order.id} /> : null}
       <GiftDispatchPricing key={`pricing:${order.id}`} route={`${route}/${order.id}`} order={order} onFulfillmentChanged={refreshFulfillment}
-        settlementClosed={settledOrderId === order.id}
+        fulfillmentRevision={fulfillmentRevision} settlementClosed={settledOrderId === order.id}
         onPublished={() => {
           setLinkedOrder(previous => previous?.id === order.id ? { ...previous, dispatchStatus: "published" } : previous);
           setPage(previous => previous && {

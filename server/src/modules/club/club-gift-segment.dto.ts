@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsString, Matches, Max, Min, ValidateNested,
+  ArrayMaxSize, IsArray, IsBoolean, IsInt, IsMongoId, IsObject, IsString, Matches, Max, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { USER_ID_PATTERN } from '@sky-club/common';
 
@@ -27,10 +27,15 @@ class GiftDirectedDto extends GiftWindowDto {
 }
 
 export class GiftDispatchSegmentDto extends GiftWindowDto {
+  @ValidateIf(input => input.suborderId === undefined || input.segmentIndex !== undefined)
   @IsInt()
   @Min(0)
   @Max(Number.MAX_SAFE_INTEGER)
-  segmentIndex: number;
+  segmentIndex?: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 
   @IsBoolean()
   openToClaim: boolean;

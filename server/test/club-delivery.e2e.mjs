@@ -129,7 +129,10 @@ test('按次日报、补报与更正立即影响履约和本人待结依据，�
   assert.equal(original.receivedHearts, null);
   assert.equal(original.accountName, '号甲');
   assert.equal(original.recipientGameAccount, '老板 · 云海');
-  assert.deepEqual(original.lines, [{ shareId: firstShare, quoteSegment: 1, period: 'double', giftTimes: 4, receivedHearts: null }]);
+  assert.equal(original.suborderId, game.suborderId);
+  assert.deepEqual(original.lines, [{
+    shareId: firstShare, suborderId: game.suborderId, quoteSegment: 1, period: 'double', giftTimes: 4, receivedHearts: null,
+  }]);
   assert.ok(Number.isFinite(Date.parse(original.submittedAt)));
   await post(member, reportPath(secondShare, game.id), { ...start, requestId: randomUUID() }, 409);
   await post(member, reportPath(firstShare, game.id), { ...start, lines: [{ giftTimes: 2, receivedHearts: null }] }, 409);

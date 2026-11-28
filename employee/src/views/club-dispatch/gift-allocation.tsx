@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Spin, Typography } from "antd";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
-import { giftSegmentTimes } from "@sky-club/common";
+import { deliveryPeriodPreferenceLabel, giftSegmentTimes } from "@sky-club/common";
 import type { GiftAllocationTotals, GiftDayAllocation, GiftDispatchPreparation, GiftPriceSegment, GiftSegmentDispatchInput, GiftShare, GiftWindow } from "@sky-club/common";
 import { employeeRequest } from "#/service/request";
 
 type Candidate = GiftDispatchPreparation["candidates"][number];
 type InitialFields = { segments: GiftSegmentDispatchInput[] };
-type TransferInput = { requestId: string; shareId: string; userId: string; giftTimes?: number };
+type TransferInput = { requestId: string; shareId: string; suborderId?: string; userId: string; giftTimes?: number };
 
 function readTransfer(key: string): TransferInput | undefined {
   try {
@@ -55,8 +55,11 @@ function initialWindows(quotes: GiftPriceSegment[], indices: number[], windows?:
   }) };
 }
 
-function earliestPaidCompletion(quotes: GiftPriceSegment[], indices: number[], segments: GiftSegmentDispatchInput[]) {
+function earliestPaidCompletion(quotes: GiftPriceSegment[], indices: number[], segments: GiftSegmentDispatchInput[], defaultWindows?: ReadonlyMap<number, GiftWindow>) {
   let latest = "";
+  for (const [index, window] of defaultWindows ?? []) {
+    if (!indices.includes(index) && !quotes[index]?.promotionalGiftTimes && window.endDate > latest) latest = window.endDate;
+  }
   for (const [position, index] of indices.entries()) {
     const quote = quotes[index];
     if (quote.promotionalGiftTimes) continue;
@@ -100,7 +103,7 @@ function AllocationTotals({ totals }: { totals: GiftAllocationTotals }) {
     {totals.unallocatedGiftTimes > 0 ? ` · 当前不可领 ${totals.unallocatedGiftTimes} 次` : ""}</p>;
 }
 
-export function GiftDispatchForm({ quotes, indices, clubRoute, submitLabel, busy, onSubmit, windows }: {
+export function GiftDispatchForm({ quotes, indices, clubRoute, submitLabel, busy, onSubmit, windows, defaultWindows, suborderIds }: {
   quotes: GiftPriceSegment[];
   indices: number[];
   clubRoute: string;
@@ -108,12 +111,14 @@ export function GiftDispatchForm({ quotes, indices, clubRoute, submitLabel, busy
   busy: boolean;
   onSubmit: (segments: GiftSegmentDispatchInput[]) => void;
   windows?: ReadonlyMap<number, GiftWindow>;
+  defaultWindows?: ReadonlyMap<number, GiftWindow>;
+  suborderIds?: ReadonlyMap<number, string>;
 }) {
   const [form] = Form.useForm<InitialFields>();
-  const [initial] = useState(() => initialWindows(quotes, indices, windows));
+  const [initial] = useState(() => initialWindows(quotes, indices, new Map([...(defaultWindows ?? []), ...(windows ?? [])])));
   const segments = Form.useWatch("segments", form) ?? initial.segments;
-  const checkGiftOrder = windows === undefined && indices.some(index => quotes[index].promotionalGiftTimes);
-  const paidFinish = checkGiftOrder ? earliestPaidCompletion(quotes, indices, segments) : "";
+  const checkGiftOrder = indices.some(index => quotes[index].promotionalGiftTimes && !windows?.has(index));
+  const paidFinish = checkGiftOrder ? earliestPaidCompletion(quotes, indices, segments, defaultWindows) : "";
   const earlyGiftWindows = indices.map((index, position) => giftWindowTooEarly(quotes[index], segments[position], paidFinish));
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [candidateError, setCandidateError] = useState("");
@@ -129,12 +134,12 @@ export function GiftDispatchForm({ quotes, indices, clubRoute, submitLabel, busy
     return () => controller.abort();
   }, [clubRoute, attempt]);
 
-  return <Form<InitialFields> form={form} layout="vertical" initialValues={initial}
+  return <Form<InitialFields> form={form} layout="vertical" initialValues={initial} disabled={busy}
     onFinish={({ segments }) => {
-      const finish = checkGiftOrder ? earliestPaidCompletion(quotes, indices, segments) : "";
+      const finish = checkGiftOrder ? earliestPaidCompletion(quotes, indices, segments, defaultWindows) : "";
       if (indices.some((index, position) => giftWindowTooEarly(quotes[index], segments[position], finish))) return;
       onSubmit(segments.map((part, position) => ({
-        ...part, segmentIndex: indices[position], directed: (part.directed ?? []).map(item => ({
+        ...part, segmentIndex: indices[position], suborderId: suborderIds?.get(indices[position]), directed: (part.directed ?? []).map(item => ({
           userId: item.userId, dailyGiftTimes: item.dailyGiftTimes,
           startDate: item.startDate || part.startDate, endDate: item.endDate || part.endDate,
         })),
@@ -143,7 +148,7 @@ export function GiftDispatchForm({ quotes, indices, clubRoute, submitLabel, busy
     {candidateError && <Alert type="error" showIcon title={candidateError}
       action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />}
     {indices.map((index, position) => <Card key={index} size="small" style={{ marginBlock: 8 }}
-      title={`第 ${index + 1} 段 · ${quotes[index].promotionalGiftTimes
+      title={`子订单 ${index + 1} · ${deliveryPeriodPreferenceLabel[quotes[index].period]} · ${quotes[index].promotionalGiftTimes
         ? `促销赠送 ${quotes[index].promotionalGiftTimes}` : `付费 ${quotes[index].paidGiftTimes}`} 次 · ${quotes[index].dailyGiftTimes} 次/日`}>
       {quotes[index].promotionalGiftTimes ? <p>全单付费次数完成后执行此段。当天先送完付费次数时，可以当天执行赠送。</p> : null}
       {earlyGiftWindows[position] && <Alert type="error" showIcon
@@ -189,7 +194,8 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [transfer, setTransfer] = useState<GiftShare>();
+  const [transfer, setTransfer] = useState<{ share: GiftShare; suborderId?: string }>();
+  const [selectedIndex, setSelectedIndex] = useState<number>();
   const inFlight = useRef(false);
   const pending = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => {
@@ -210,8 +216,11 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
     const key = JSON.stringify([suffix, fields]);
     if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
     try {
-      await employeeRequest(path + suffix, "POST", { ...fields, requestId: pending.current.id });
+      const updated = await employeeRequest<GiftDispatchPreparation>(path + suffix, "POST", { ...fields, requestId: pending.current.id });
       pending.current = null;
+      if (getAppToken("employee") !== token) return;
+      setData(updated);
+      setSelectedIndex(undefined);
       setTransfer(undefined);
       setAttempt(value => value + 1);
       onChanged?.();
@@ -249,8 +258,9 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
     }
   }
 
-  const remaining = data?.segmentTotals.filter(segment => !segment.configured).map(segment => segment.segmentIndex);
   const labels = new Map(candidateOptions(data?.candidates ?? []).map(item => [item.value, item.label]));
+  const selected = data?.segmentTotals.find(segment => segment.segmentIndex === selectedIndex);
+  const stopped = selected?.acceptingClaims === false;
   return <section aria-label="按次派发与分工">
     <Typography.Title level={5}>按次派发与分工</Typography.Title>
     {savedTransfer && !transfer && <Alert type="warning" showIcon title="上一次改派尚未收到确认"
@@ -270,8 +280,9 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
         const segment = data.segments.find(item => item.segmentIndex === totals.segmentIndex);
         const shareCount = new Map<string, number>();
         for (const share of segment?.shares ?? []) shareCount.set(share.userId, (shareCount.get(share.userId) ?? 0) + 1);
-        return <Card key={totals.segmentIndex} size="small" style={{ marginBlock: 8 }} title={`第 ${totals.segmentIndex + 1} 段`}>
+        return <Card key={totals.suborderId ?? totals.segmentIndex} size="small" style={{ marginBlock: 8 }} title={`子订单 ${totals.segmentIndex + 1}`}>
           <AllocationTotals totals={totals} />
+          {totals.claimBlockReason && <p role="status">{totals.claimBlockReason}</p>}
           {segment ? <>
             <p>{segment.startDate} 至 {segment.endDate} · {segment.openToClaim ? "公开抢单" : "仅定向承接"}</p>
             <GiftSchedule schedule={segment.publicSchedule} />
@@ -293,30 +304,42 @@ export function PublishedGiftAllocation({ route, revision, onChanged }: { route:
                 <p>接单实收爱心 {share.actualReceivedHearts === undefined ? "未记录" : `${share.actualReceivedHearts} 颗`}</p>
                 <GiftSchedule schedule={share.schedule} />
                 {share.originalSchedule && <details><summary>原领取日程</summary><GiftSchedule schedule={share.originalSchedule} /></details>}
-                {data.acceptingClaims && outstanding > 0 &&
-                  <Button disabled={!!savedTransfer} onClick={() => { setError(""); setTransfer(share); }}>改派未送次数</Button>}
+                {data.acceptingClaims && totals.acceptingClaims !== false && outstanding > 0 &&
+                  <Button disabled={!!savedTransfer} onClick={() => { setError(""); setTransfer({ share, suborderId: totals.suborderId }); }}>改派未送次数</Button>}
               </Card>;
             })}
-          </> : <p>本段尚未配置派发。</p>}
+          </> : <>
+            <p>本子订单尚未派发。</p>
+            {data.acceptingClaims && totals.acceptingClaims !== false && <Button onClick={() => { setError(""); setSelectedIndex(totals.segmentIndex); }}>
+              派发子订单 {totals.segmentIndex + 1}
+            </Button>}
+          </>}
         </Card>;
       })}
     </>}
-    {!!remaining?.length && data?.acceptingClaims && <GiftDispatchForm key={remaining.join(",")} quotes={data.quotes} indices={remaining}
-      windows={new Map([
-        ...data.segments.map(segment => [segment.segmentIndex, segment] as const),
-        ...data.segmentTotals.flatMap(segment => segment.window ? [[segment.segmentIndex, segment.window] as const] : []),
-      ])}
-      clubRoute={route.split("/orders/")[0]} busy={busy} submitLabel="派发以上计价段"
-      onSubmit={segments => void save("", { segments })} />}
+    <Modal open={!!selected && !selected.configured && !stopped && data?.acceptingClaims} destroyOnHidden
+      title={selected ? `派发子订单 ${selected.segmentIndex + 1}` : "派发子订单"} footer={null} onCancel={() => !busy && setSelectedIndex(undefined)}>
+      {error && <Alert type="error" showIcon title={error} />}
+      {data && selected && <GiftDispatchForm key={selected.suborderId ?? selected.segmentIndex} quotes={data.quotes} indices={[selected.segmentIndex]}
+        windows={selected.window ? new Map([[selected.segmentIndex, selected.window]]) : undefined}
+        defaultWindows={new Map([
+          ...data.segmentTotals.flatMap(segment => segment.window && segment.acceptingClaims !== false ? [[segment.segmentIndex, segment.window] as const] : []),
+          ...data.segments.flatMap(segment => segment.acceptingClaims !== false ? [[segment.segmentIndex, segment] as const] : []),
+        ])}
+        suborderIds={selected.suborderId ? new Map([[selected.segmentIndex, selected.suborderId]]) : undefined}
+        clubRoute={route.split("/orders/")[0]} busy={busy} submitLabel="确认派发本子订单"
+        onSubmit={segments => void save("", { segments })} />}
+    </Modal>
     <Modal open={!!transfer} destroyOnHidden title="改派未送次数" footer={null} onCancel={() => !busy && setTransfer(undefined)}>
       {transfer && data && <Form layout="vertical" onFinish={({ userId, giftTimes }: { userId: string; giftTimes?: number }) =>
-        void sendTransfer(savedTransfer ?? { requestId: crypto.randomUUID(), shareId: transfer.id, userId, giftTimes: giftTimes ?? undefined })}>
+        void sendTransfer(savedTransfer ?? { requestId: crypto.randomUUID(), shareId: transfer.share.id,
+          suborderId: transfer.suborderId, userId, giftTimes: giftTimes ?? undefined })}>
         <p>接手团员确认后开始承接。已送次数及原承接人的记录保留。</p>
         <Form.Item name="userId" label="接手团员" rules={[{ required: true }]}>
-          <Select showSearch optionFilterProp="label" options={candidateOptions(data.candidates, transfer.userId)} />
+          <Select showSearch optionFilterProp="label" options={candidateOptions(data.candidates, transfer.share.userId)} />
         </Form.Item>
         <Form.Item name="giftTimes" label="改派次数（留空改派全部未送次数）">
-          <InputNumber min={1} max={transfer.netGiftTimes - (transfer.deliveredGiftTimes ?? 0)} precision={0} />
+          <InputNumber min={1} max={transfer.share.netGiftTimes - (transfer.share.deliveredGiftTimes ?? 0)} precision={0} />
         </Form.Item>
         {error && <Alert type="error" showIcon title={error} />}
         {savedTransfer ? <Button type="primary" loading={busy} onClick={() => void sendTransfer(savedTransfer)}>重试上次改派</Button>

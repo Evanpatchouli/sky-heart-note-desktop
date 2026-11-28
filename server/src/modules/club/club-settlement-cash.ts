@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
-import type { GiftSettlementAdjustment, GiftSettlementCalculation, GiftSettlementIssue, SettlementCashMovement, SettlementCashMovementKind } from '@sky-club/common';
+import type { GiftSettlementAdjustment, GiftSettlementCalculation, GiftSettlementIssue, GiftTermination, SettlementCashMovement, SettlementCashMovementKind } from '@sky-club/common';
 import type { ClubOrder } from './club-order.schema';
+import { giftPaidAmounts, giftPriceSegments } from './club-gift-price-basis';
 
 const cashCategories = {
   original_receipt: 'originalReceivedCents',
@@ -26,6 +27,9 @@ export function cashMovements(order: ClubOrder, adjustments: readonly GiftSettle
     for (const payment of contract.payments) add(payment.kind, payment.requestId, payment.amountCents, payment.occurredAt);
   }
   for (const payment of order.giftTermination?.refunds ?? []) add('refund', payment.requestId, payment.amountCents, payment.occurredAt);
+  for (const stop of order.giftSuborderTerminations ?? []) {
+    for (const payment of stop.refunds) add('refund', payment.requestId, payment.amountCents, payment.occurredAt);
+  }
   for (const adjustment of adjustments) {
     if (adjustment.kind !== 'customer_compensation' || adjustment.status !== 'approved') continue;
     for (const payment of adjustment.refunds)
@@ -40,6 +44,29 @@ export function cashMovements(order: ClubOrder, adjustments: readonly GiftSettle
     }
   }
   return [...movements.values()];
+}
+
+export function correctedTerminationRefunds(stop: GiftTermination, amounts: ReadonlyMap<string, number>): GiftTermination {
+  if (!amounts.size) return stop;
+  const refunds = stop.refunds.map(row => ({ ...row, amountCents: amounts.get(row.requestId) ?? row.amountCents }));
+  const refundedCents = safeMoney(refunds.reduce((sum, row) => sum + BigInt(row.amountCents), 0n));
+  return { ...stop, refunds, refundedCents, refundRemainingCents: Math.max(0, stop.refundDueCents - refundedCents),
+    excessRefundCents: Math.max(0, refundedCents - stop.refundDueCents),
+    netReceivedCents: safeMoney(BigInt(stop.netReceivedCents) + BigInt(stop.refundedCents) - BigInt(refundedCents)) };
+}
+
+// Each service refund must fit the order's recorded receipts after all previous service refunds.
+export function requireGiftRefundCash(order: ClubOrder, amountCents: number) {
+  let received = 0n;
+  let refunded = 0n;
+  for (const row of cashMovements(order)) {
+    if (row.kind === 'refund') refunded += BigInt(row.effectiveAmountCents);
+    else received += BigInt(row.effectiveAmountCents);
+  }
+  const contract = giftPriceSegments(order).reduce((sum, basis) =>
+    sum + BigInt(giftPaidAmounts(basis, 0, basis.segment.paidGiftTimes).serviceCents), 0n);
+  if (contract !== received) throw new ConflictException('锁定报价分摊与实收不符，请先核对退款依据');
+  if (BigInt(amountCents) > received - refunded) throw new ConflictException('实退金额不能超过本单尚未退还的实收款');
 }
 
 export function effectiveSettlementCash(order: ClubOrder, calculation: GiftSettlementCalculation): GiftSettlementCalculation {
@@ -69,24 +96,24 @@ export function effectiveSettlementCash(order: ClubOrder, calculation: GiftSettl
   }
   totals.differenceCents = totals.allocatedCents === null ? null : safeMoney(BigInt(cash.netReceivedCents) - BigInt(totals.allocatedCents));
   const compensationRefundRemainingCents = Math.max(0, (cash.compensationRefundDueCents ?? 0) - (cash.compensationRefundedCents ?? 0));
-  const serviceRefunded = (cash.refundedCents ?? 0) - (cash.compensationRefundedCents ?? 0);
-  const serviceDue = (cash.refundDueCents ?? 0) - (cash.compensationRefundDueCents ?? 0);
-  cash.refundRemainingCents = safeMoney(BigInt(Math.max(0, serviceDue - serviceRefunded)) + BigInt(compensationRefundRemainingCents));
-  cash.excessRefundCents = safeMoney(BigInt(Math.max(0, serviceRefunded - serviceDue)) +
-    BigInt(Math.max(0, (cash.compensationRefundedCents ?? 0) - (cash.compensationRefundDueCents ?? 0))));
+  const hasChildren = calculation.segments.some(segment => segment.termination);
+  let termination = calculation.termination ? correctedTerminationRefunds(calculation.termination, amounts) : null;
+  if (termination && !hasChildren) termination = {
+    ...termination, originalReceivedCents: cash.originalReceivedCents, continuationReceivedCents: cash.continuationReceivedCents,
+    supplementReceivedCents: cash.supplementReceivedCents, netReceivedCents: safeMoney(gross - BigInt(termination.refundedCents)),
+  };
+  const segments = calculation.segments.map(segment =>
+    segment.termination ? { ...segment, termination: correctedTerminationRefunds(segment.termination, amounts) } : segment);
+  const stops = segments.flatMap(segment => segment.termination ?? []);
+  if (termination) stops.push(termination);
+  cash.refundRemainingCents = safeMoney(stops.reduce((sum, stop) => sum + BigInt(stop.refundRemainingCents), BigInt(compensationRefundRemainingCents)));
+  cash.excessRefundCents = safeMoney(stops.reduce((sum, stop) => sum + BigInt(stop.excessRefundCents),
+    BigInt(Math.max(0, (cash.compensationRefundedCents ?? 0) - (cash.compensationRefundDueCents ?? 0)))));
   if (cash.compensationRefundRemainingCents !== undefined) cash.compensationRefundRemainingCents = compensationRefundRemainingCents;
-  const stop = calculation.termination;
-  const termination = stop ? {
-    ...stop, originalReceivedCents: cash.originalReceivedCents, continuationReceivedCents: cash.continuationReceivedCents,
-    supplementReceivedCents: cash.supplementReceivedCents, refundedCents: serviceRefunded,
-    refundRemainingCents: Math.max(0, serviceDue - serviceRefunded), excessRefundCents: Math.max(0, serviceRefunded - serviceDue),
-    netReceivedCents: safeMoney(gross - BigInt(serviceRefunded)),
-    refunds: stop.refunds.map(row => ({ ...row, amountCents: amounts.get(row.requestId) ?? row.amountCents })),
-  } : null;
   const issues: GiftSettlementIssue[] = calculation.issues.filter(value => value !== 'unreconciled' && value !== 'refund_pending');
   if (totals.differenceCents) issues.push('unreconciled');
   if (cash.refundRemainingCents || cash.excessRefundCents) issues.push('refund_pending');
-  return { ...calculation, cash, termination, totals, issues };
+  return { ...calculation, cash, termination, segments, totals, issues };
 }
 
 function safeMoney(amount: bigint) {

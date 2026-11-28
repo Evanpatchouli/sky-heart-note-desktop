@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
-import { formatCentsAsYuan, type ContinuationQuote, type ContinuationRequest, type CustomerGiftProgress, type GiftPeriodProgress, type PricingPeriod } from "@sky-club/common";
+import { formatCentsAsYuan, giftRemainingTimes, type ContinuationQuote, type ContinuationRequest, type CustomerGiftProgress, type GiftPeriodProgress, type GiftSuborder, type PricingPeriod } from "@sky-club/common";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
-import { clientRequest } from "./order-api";
+import { clientRequest, type Order } from "./order-api";
+import { OrderGiftTermination } from "./order-gift-termination";
 
 const periods = { normal: "普通期", double: "双倍期", unconfirmed: "实际时段待核对" };
 const fulfillment = { not_started: "尚未开始", in_progress: "履约中", completed: "约定次数已送完", stopped: "已停送" };
@@ -18,11 +19,12 @@ function PeriodProgress({ rows }: { rows: GiftPeriodProgress[] }) {
   </li>)}</ul> : null;
 }
 
-export function GiftOrderProgress({ progress }: { progress: CustomerGiftProgress }) {
+export function GiftOrderProgress({ progress, showSegments = true }: { progress: CustomerGiftProgress; showSegments?: boolean }) {
   const observed = progress.claimObservedReceivedHearts.map(giftCount);
+  const { active, stopped } = giftRemainingTimes(progress);
   return <section className="client-orders__progress" aria-label="赠送履约进度">
     <h3>赠送履约进度</h3>
-    <p>约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 剩余 {progress.remainingGiftTimes} 次</p>
+    <p>约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 待送 {active} 次{stopped ? ` · 已停送 ${stopped} 次` : ""}</p>
     {progress.promotionalGiftTimes ? <p>付费 {progress.deliveredPaidGiftTimes}/{progress.paidGiftTimes} 次 · 促销赠送 {progress.deliveredPromotionalGiftTimes}/{progress.promotionalGiftTimes} 次</p> : null}
     <progress aria-label="约定赠送完成进度" value={progress.deliveredGiftTimes} max={progress.agreedGiftTimes} />
     <p>{progress.closedAt && !["completed", "stopped"].includes(progress.fulfillmentStatus) ? "履约已结束" : fulfillment[progress.fulfillmentStatus]}
@@ -45,7 +47,7 @@ export function GiftOrderProgress({ progress }: { progress: CustomerGiftProgress
     </>}
     {progress.pendingPromotionalGiftTimes ? <p>促销赠送有 {progress.pendingPromotionalGiftTimes} 次待核对付费履约记录。</p>
       : progress.excessGiftTimes !== 0 ? <p>超出约定的实报次数 {progress.excessGiftTimes} 次待业务核对。</p> : null}
-    {progress.segments.length ? <ul>
+    {showSegments && progress.segments.length ? <ul>
       {progress.segments.map(segment => <li key={segment.segmentIndex}>
         第 {segment.segmentIndex + 1} 段 · {periods[segment.period]} · {segment.promotionalGiftTimes ? "促销赠送" : "约定"} {segment.agreedGiftTimes} 次 · {segment.dailyGiftTimes} 次/日
         {!segment.promotionalGiftTimes && ` · ¥${formatCentsAsYuan(segment.unitPriceCents)}/次`}
@@ -56,6 +58,52 @@ export function GiftOrderProgress({ progress }: { progress: CustomerGiftProgress
         <PeriodProgress rows={segment.periods} />
       </li>)}
     </ul> : null}
+  </section>;
+}
+
+export function GiftOrderSuborders({ suborders, progress, status, route, reload }: {
+  suborders: GiftSuborder[];
+  progress?: CustomerGiftProgress;
+  status: Order["dispatchStatus"];
+  route?: string;
+  reload?: () => void;
+}) {
+  const progressById = new Map(progress?.segments.flatMap(segment => segment.suborderId ? [[segment.suborderId, segment] as const] : []));
+  return <section aria-label="送心子订单">
+    <h3>送心子订单</h3>
+    {suborders.map(suborder => {
+      const segment = progressById.get(suborder.id) ?? progress?.segments.find(item => !item.suborderId && item.segmentIndex === suborder.segmentIndex);
+      const startDate = segment?.window?.startDate ?? suborder.startDate;
+      const endDate = segment?.window?.endDate ?? suborder.endDate;
+      const negotiatedDaily = segment?.dailyGiftTimes ?? suborder.dailyGiftTimes;
+      const unitPrice = segment?.unitPriceCents ?? suborder.unitPriceCents;
+      const promotion = suborder.kind === "promotion";
+      const promotionalGiftTimes = segment?.promotionalGiftTimes ?? suborder.promotionalGiftTimes;
+      return <details className="client-orders__card" key={suborder.id}>
+        <summary className="client-orders__summary">
+          <strong>子订单 {suborder.segmentIndex + 1}{suborder.period ? ` · ${periods[suborder.period]}` : ""}
+            {suborder.kind === "continuation" ? " · 续单" : suborder.kind === "adjustment" ? " · 改价续送" : ""}</strong>
+          <span>{promotion ? `促销赠送 ${promotionalGiftTimes ?? 0} 次` : `订购 ${suborder.paidGiftTimes} 次`}
+            {negotiatedDaily === undefined ? "" : ` · ${negotiatedDaily} 次/日`}
+            {segment?.fulfillmentStatus ? ` · ${fulfillment[segment.fulfillmentStatus]}`
+              : status === "cancelled" ? " · 已取消" : status === "published" ? " · 待派发" : ""}</span>
+          {segment && <span>已送 {segment.deliveredGiftTimes} 次 · {segment.fulfillmentStatus === "stopped" ? "停止" : "待送"} {segment.remainingGiftTimes} 次</span>}
+        </summary>
+        <div className="client-orders__detail">
+          {startDate && endDate ? <p>{segment?.fulfillmentStatus === "stopped" ? "原排期" : "执行"} {startDate} 至 {endDate}</p> : <p>执行日期待确认</p>}
+          {!promotion && unitPrice !== undefined && <p>
+            服务单价 ¥{formatCentsAsYuan(unitPrice)}/次 · 折前小计 ¥{formatCentsAsYuan(unitPrice * suborder.paidGiftTimes)}
+          </p>}
+          {segment && <>
+            <p>本子订单预计到账 {giftCount(segment.estimatedReceivedHearts)} · 日报到账 {giftCount(segment.actualReceivedHearts)}</p>
+            {segment.claimObservedReceivedHearts.length > 0 && <p>接单时观察 {segment.claimObservedReceivedHearts.map(giftCount).join("、")}</p>}
+            <PeriodProgress rows={segment.periods} />
+            {route && reload && <OrderGiftTermination route={`${route}/suborders/${encodeURIComponent(suborder.id)}`} suborder
+              value={segment.termination} canRequest={segment.canRequestTermination ?? false} reload={reload} />}
+          </>}
+        </div>
+      </details>;
+    })}
   </section>;
 }
 
@@ -77,20 +125,20 @@ export function ContinuationFacts({ requests = [], quotes = [], accept, busy }: 
 }) {
   const waiting = requests.filter(request => !quotes.some(quote => quote.customerRequestId === request.requestId));
   if (!waiting.length && !quotes.length) return null;
-  return <section aria-label="续段记录">
-    <h3>续段记录</h3>
+  return <section aria-label="续单记录">
+    <h3>续单记录</h3>
     <ul>
       {waiting.map(item => <li key={item.requestId}>
         {periods[item.period]} · {item.paidGiftTimes} 次 · {item.dailyGiftTimes} 次/日 · {item.startDate} 至 {item.endDate} · 待派单人报价
       </li>)}
       {quotes.map(item => <li key={item.requestId}>
-        {item.segmentIndex === undefined ? "" : `第 ${item.segmentIndex + 1} 段 · `}
+        {item.segmentIndex === undefined ? "" : `子订单 ${item.segmentIndex + 1} · `}
         {periods[item.segment.period]} · {item.segment.paidGiftTimes} 次 · {item.segment.dailyGiftTimes} 次/日
         {" · "}¥{formatCentsAsYuan(item.segment.unitPriceCents)}/次 · 报价 ¥{formatCentsAsYuan(item.amountCents)}
         {item.window ? <><br />执行 {item.window.startDate} 至 {item.window.endDate}</> : null}
         <br />{quoteState(item)}
         {accept && item.window && !item.acceptance && !item.receipt ? <>
-          {" "}<button type="button" disabled={busy} onClick={() => accept(item.requestId)}>确认续段报价</button>
+          {" "}<button type="button" disabled={busy} onClick={() => accept(item.requestId)}>确认续单报价</button>
         </> : null}
       </li>)}
     </ul>
@@ -151,20 +199,20 @@ export function CustomerContinuation({ route, requests, quotes, canRequest, relo
     });
   }
 
-  return <section aria-label="原单追加计价段">
+  return <section aria-label="追加送心子订单">
     <ContinuationFacts requests={requests} quotes={quotes} busy={busy} accept={canRequest
       ? quoteId => void submit(`/continuation-quotes/${quoteId}/acceptance`, {})
       : undefined} />
     {canRequest && <button type="button" disabled={busy} aria-expanded={open}
-      onClick={() => setOpen(value => !value)}>{open ? "收起续段申请" : "在原单追加计价段"}</button>}
+      onClick={() => setOpen(value => !value)}>{open ? "收起续单申请" : "追加送心子订单"}</button>}
     {canRequest && open ? <form onSubmit={request}>
-      <p>提交后由本单派单人报价。确认报价并登记实收后，新段才开始派发。</p>
+      <p>派单人会为这张子单单独报价。你确认后，派单人登记收款并派发。</p>
       <p><label>交付时段 <select name="period"><option value="normal">普通期</option><option value="double">双倍期</option></select></label></p>
       <p><label>新增赠送次数 <input required name="paidGiftTimes" type="number" min={1} step={1} /></label></p>
       <p><label>每日赠送次数 <input required name="dailyGiftTimes" type="number" min={1} step={1} /></label></p>
       <p><label>执行起始日 <input required name="startDate" type="date" /></label></p>
       <p><label>执行截止日 <input required name="endDate" type="date" /></label></p>
-      <button type="submit" disabled={busy}>提交续段需求</button>
+      <button type="submit" disabled={busy}>提交续单申请</button>
     </form> : null}
     {error ? <p role="alert">{error}</p> : null}
   </section>;

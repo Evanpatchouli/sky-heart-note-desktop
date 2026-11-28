@@ -54,7 +54,7 @@ export const settlementOrders = {
 
 export function isGiftOrder(order: ClubOrder) {
   return order.dispatchPricing?.priceUnit === 'gift_times' ||
-    !!order.giftTermination && order.receipt?.quote.priceUnit === 'gift_times';
+    !!(order.giftTermination || order.giftSuborderTerminations?.length) && order.receipt?.quote.priceUnit === 'gift_times';
 }
 
 @Injectable()

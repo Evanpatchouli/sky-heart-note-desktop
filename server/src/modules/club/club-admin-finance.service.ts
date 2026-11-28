@@ -208,7 +208,7 @@ export class ClubAdminFinanceService {
     const totals = { received: 0n, net: 0n, readyOrders: 0, readyNet: 0n };
     const cash = this.hearts.find({ clubId: CLUB_ID, $nor: [incompleteCustomerLink], 'receipt.receivedAmountCents': { $gte: 0 } })
       .select({
-        receipt: 1, continuationQuotes: 1, giftPriceAdjustments: 1, giftTermination: 1, settlementCorrections: 1,
+        receipt: 1, continuationQuotes: 1, giftPriceAdjustments: 1, giftTermination: 1, giftSuborderTerminations: 1, settlementCorrections: 1,
         'heartDelivery.requestedHearts': 1, 'dispatchPricing.segments': 1, 'pricing.segments': 1, 'pricing.discountedHeartsAmountCents': 1,
         priceAdjustment: 1, priceAdjustmentHistory: 1, termination: 1, customerUserId: 1, customerLinkStatus: 1,
       })

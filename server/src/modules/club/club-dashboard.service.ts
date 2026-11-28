@@ -31,7 +31,7 @@ function isReadyCandidate(order: ClubOrder) {
   if (order.closedAt) return false;
   return order.dispatchStatus === 'published' && order.dispatchPricing?.priceUnit === 'gift_times' ||
     (order.dispatchStatus === 'draft' || order.dispatchStatus === 'pending') &&
-    order.receipt?.quote?.priceUnit === 'gift_times' && !!order.giftTermination?.id;
+    order.receipt?.quote?.priceUnit === 'gift_times' && !!(order.giftTermination?.id || order.giftSuborderTerminations?.length);
 }
 
 function groupByOrder<T extends { orderId?: Types.ObjectId }>(documents: readonly T[]) {
@@ -475,7 +475,10 @@ export class ClubDashboardService {
 
   private filterScope(metric: DashboardMetric): QueryFilter<ClubOrder> {
     if (metric === 'ready_to_close') return readyScope;
-    if (metric === 'pending_dispatch') return { dispatchStatus: { $in: ['draft', 'pending'] }, dispatcherUserId: { $type: 'string' } };
+    if (metric === 'pending_dispatch') return { dispatcherUserId: { $type: 'string' }, $or: [
+      { dispatchStatus: { $in: ['draft', 'pending'] } },
+      { dispatchStatus: 'published', 'dispatchPricing.priceUnit': 'gift_times' },
+    ] };
     if (metric === 'claimable') return { dispatchStatus: 'published', 'giftDispatch.segments.0': { $exists: true } };
     return {};
   }
@@ -595,7 +598,7 @@ export class ClubDashboardService {
       const orderAdjustments = adjustmentsByOrder.get(id) ?? [];
       const gift = isDashboardGiftOrder(order);
       const readyCandidate = ready && !incompleteReceipt && isReadyCandidate(order);
-      const needsCash = !!order.giftTermination || order.giftPriceAdjustmentState === 'stopped' ||
+      const needsCash = !!(order.giftTermination || order.giftSuborderTerminations?.length) || order.giftPriceAdjustmentState === 'stopped' ||
         orderAdjustments.some(item => item.kind === 'customer_compensation' && item.status === 'approved');
       const giftReports = readyCandidate ? orderReports.filter(report => report.priceUnit === 'gift_times' ||
         shareIds.has(report.shareId.toHexString()) || report.lines?.some(line => line.shareId && shareIds.has(line.shareId.toHexString())),

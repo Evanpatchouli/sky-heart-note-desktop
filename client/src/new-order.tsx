@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { DELIVERY_PERIOD_PREFERENCES, USER_ID_PATTERN, deliveryPeriodPreferenceLabel, estimateReceivedHearts, platformPromotionDescription, type DeliveryPeriodPreference, type PlatformPromotionSource } from "@sky-club/common";
+import { DELIVERY_PERIOD_PREFERENCES, USER_ID_PATTERN, deliveryPeriodPreferenceLabel, estimateReceivedHearts, platformPromotionDescription, type DeliveryPeriodPreference, type GiftSuborderRequest, type PlatformPromotionSource } from "@sky-club/common";
+import { GiftSuborderEditor, giftSuborderDrafts, summarizeGiftSuborders, type GiftSuborderDraft } from "@sky-club/common/gift-suborders";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import {
   clientRequest, clientOrdersPath, detailHref, dispatcherName, dispatchLabel, orderDispatcher,
@@ -18,11 +19,12 @@ type OrderInput = {
   doubleGiftTimes?: number;
   dispatcherUserId?: string;
   platformCouponId?: string;
+  suborders?: GiftSuborderRequest[];
 };
-type Draft = { recipient: string; giftTimes: string; estimate: string; period: DeliveryPeriodPreference | ""; doubleTimes: string; dispatcher: string; coupon: string };
+type Draft = { recipient: string; giftTimes: string; estimate: string; period: DeliveryPeriodPreference | ""; doubleTimes: string; dispatcher: string; coupon: string; suborders: GiftSuborderDraft[] };
 
 function readDraft(userId: string, draftKey: string): Draft {
-  const empty: Draft = { recipient: "", giftTimes: "", estimate: "", period: "", doubleTimes: "", dispatcher: "", coupon: "" };
+  const empty: Draft = { recipient: "", giftTimes: "", estimate: "", period: "", doubleTimes: "", dispatcher: "", coupon: "", suborders: [] };
   try {
     const value = JSON.parse(readClientContext(userId, draftKey) ?? "null") as Partial<Draft> | null;
     if (!value) return empty;
@@ -34,6 +36,9 @@ function readDraft(userId: string, draftKey: string): Draft {
       doubleTimes: typeof value.doubleTimes === "string" ? value.doubleTimes : "",
       dispatcher: value.dispatcher && USER_ID_PATTERN.test(value.dispatcher) ? value.dispatcher : "",
       coupon: typeof value.coupon === "string" ? value.coupon : "",
+      suborders: Array.isArray(value.suborders) ? value.suborders.filter(row => row &&
+        (row.period === "normal" || row.period === "double") &&
+        [row.id, row.paidGiftTimes, row.dailyGiftTimes, row.startDate, row.endDate].every(field => typeof field === "string")) : [],
     };
   } catch { return empty; }
 }
@@ -84,6 +89,7 @@ export function NewOrder() {
   const [doubleTimes, setDoubleTimes] = useState(pending ? String(pending.doubleGiftTimes ?? "") : draft.doubleTimes);
   const [dispatcher, setDispatcher] = useState(pending ? pending.dispatcherUserId ?? "" : draft.dispatcher);
   const [coupon, setCoupon] = useState(pending ? pending.platformCouponId ?? "" : draft.coupon);
+  const [suborders, setSuborders] = useState(() => pending?.suborders ? giftSuborderDrafts(pending.suborders) : draft.suborders);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<OrderSummary>();
@@ -94,19 +100,25 @@ export function NewOrder() {
   const unavailableChoice = !!dispatcher && !candidates.some(person => person.userId === dispatcher);
   const unavailableCoupon = !!coupon && !coupons.some(item => item.couponId === coupon);
   const canSubmit = !busy && !loggingOut && (!!pending || (!options.loading && !options.error && !unavailableChoice && !unavailableCoupon));
-  const doubleGiftTimes = period === "split" && doubleTimes ? Number(doubleTimes) : undefined;
-  const suggestedEstimate = estimateReceivedHearts(Number(giftTimes), period || undefined, doubleGiftTimes);
+  const customSuborders = suborders.length > 0;
+  const suborderSummary = summarizeGiftSuborders(suborders);
+  const doubleGiftTimes = !customSuborders && period === "split" && doubleTimes ? Number(doubleTimes) : undefined;
+  const suggestedEstimate = customSuborders ? suborderSummary?.estimatedHearts : estimateReceivedHearts(Number(giftTimes), period || undefined, doubleGiftTimes);
 
   useEffect(() => {
-    if (!created) rememberClientContext(id, draftKey, JSON.stringify({ recipient, giftTimes, estimate, period, doubleTimes, dispatcher, coupon }));
-  }, [id, draftKey, recipient, giftTimes, estimate, period, doubleTimes, dispatcher, coupon, created]);
+    if (!created) rememberClientContext(id, draftKey, JSON.stringify({ recipient, giftTimes, estimate, period, doubleTimes, dispatcher, coupon, suborders }));
+  }, [id, draftKey, recipient, giftTimes, estimate, period, doubleTimes, dispatcher, coupon, suborders, created]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || !canSubmit || getAppToken("client") !== token) return;
     const recipientGameAccount = recipient.trim();
-    const requestedGiftTimes = Number(giftTimes);
+    const requestedGiftTimes = customSuborders ? suborderSummary?.giftTimes ?? 0 : Number(giftTimes);
     const estimatedReceivedHearts = estimate ? Number(estimate) : undefined;
+    if (!pending && customSuborders && !suborderSummary) {
+      setError("请核对子订单的订购次数、日量和起止日期。");
+      return;
+    }
     if (!pending && (!recipientGameAccount || !Number.isSafeInteger(requestedGiftTimes) || requestedGiftTimes < 1 ||
         (estimatedReceivedHearts !== undefined && (!Number.isSafeInteger(estimatedReceivedHearts) || estimatedReceivedHearts < 1)))) {
       setError("请填写收心游戏账号，赠送次数和预计实收颗数须为正整数。");
@@ -123,7 +135,7 @@ export function NewOrder() {
       recipientGameAccount,
       requestedGiftTimes,
       ...(estimatedReceivedHearts === undefined ? {} : { estimatedReceivedHearts }),
-      ...(period ? { deliveryPeriodPreference: period } : {}),
+      ...(suborderSummary ? { suborders: suborderSummary.suborders } : period ? { deliveryPeriodPreference: period } : {}),
       ...(doubleGiftTimes === undefined ? {} : { doubleGiftTimes }),
       ...(dispatcher ? { dispatcherUserId: dispatcher } : {}),
       ...(coupon ? { platformCouponId: coupon } : {}),
@@ -194,6 +206,7 @@ export function NewOrder() {
             required maxLength={120} autoComplete="off" />
         </div>
         {pending?.requestedHearts !== undefined ? <p>上次提交的订购数量 · {pending.requestedHearts} 颗</p> : <>
+        {!customSuborders && <>
         <div className="client-orders__field">
           <label htmlFor="requested-gift-times">订购赠送次数</label>
           <input id="requested-gift-times" name="requestedGiftTimes" type="number" inputMode="numeric" value={giftTimes} onChange={event => setGiftTimes(event.target.value)}
@@ -211,6 +224,8 @@ export function NewOrder() {
           <input id="double-gift-times" name="doubleGiftTimes" type="number" inputMode="numeric" value={doubleTimes}
             onChange={event => setDoubleTimes(event.target.value)} min={1} max={Number.MAX_SAFE_INTEGER} step={1} />
         </div> : null}
+        </>}
+        <GiftSuborderEditor drafts={suborders} onChange={setSuborders} disabled={!!pending || loggingOut} />
         <div className="client-orders__field">
           <label htmlFor="estimated-hearts">建单预计实收爱心颗数（选填）</label>
           <input id="estimated-hearts" name="estimatedReceivedHearts" type="number" inputMode="numeric" value={estimate} onChange={event => setEstimate(event.target.value)}

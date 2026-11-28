@@ -54,6 +54,10 @@ export class PersonalScheduleDto {
 
 export class FulfillmentQuery {
   @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
   @Matches(BUSINESS_DATE_PATTERN)
   @IsISO8601({ strict: true })
   through?: string;

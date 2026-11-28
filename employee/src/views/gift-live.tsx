@@ -8,7 +8,7 @@ import { employeeRequest } from "#/service/request";
 type Message = { id: string; messageId: string; kind: "text" | "image"; content: string; userId: string; nickname: string; time: number };
 type Chat = { messages: Message[]; unread: Record<string, number> };
 type Candidate = { userId: string; nickname: string | null; selected: boolean; dailyGiftTimes: number; awardedDaily?: number; awardedTotal?: number };
-type Selection = { revision: number; segments: { index: number; locked: boolean; confirmed: boolean; closed: boolean; capacity: number; applicants: Candidate[] }[] };
+type Selection = { revision: number; segments: { index: number; suborderId?: string; claimBlockReason?: string; locked: boolean; confirmed: boolean; closed: boolean; capacity: number; applicants: Candidate[] }[] };
 
 const emptyChat = (): Chat => ({ messages: [], unread: {} });
 let chatDatabase: Promise<IDBDatabase> | undefined;
@@ -149,8 +149,8 @@ type Live = ReturnType<typeof useGiftLive>;
 
 function GiftTerms({ segments, numbered }: { segments: GiftClaimOrder["segments"]; numbered: boolean }) {
   return <div className="gift-live-terms" aria-label="送心约定">
-    {segments.map(item => <div className="gift-live-terms__segment" key={item.segmentIndex}>
-      {numbered && <div className="gift-live-terms__section">第 {item.segmentIndex + 1} 段
+    {segments.map(item => <div className="gift-live-terms__segment" key={item.suborderId ?? item.segmentIndex}>
+      {numbered && <div className="gift-live-terms__section">子订单 {item.segmentIndex + 1}
         {item.agreedGiftTimes === undefined ? "" : ` · 共 ${item.agreedGiftTimes} 次`}</div>}
       <dl className="gift-live-terms__facts">
         <div><dt>日出要求</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
@@ -165,7 +165,7 @@ function GiftTerms({ segments, numbered }: { segments: GiftClaimOrder["segments"
 
 export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, children }: {
   order: GiftClaimOrder; live: Live; userId: string; desktop: boolean;
-  onLegacyClaim: (index: number, daily: number) => void; children: React.ReactNode;
+  onLegacyClaim: (segment: GiftClaimOrder["segments"][number], daily: number) => void; children: React.ReactNode;
 }) {
   const [detailSnapshot, setDetailSnapshot] = useState<{ revision: number; data?: GiftClaimOrder }>();
   const detail = detailSnapshot?.data;
@@ -193,10 +193,11 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
   }, [id, revision]);
 
   const publicParts = (detail ?? order).segments.filter(segment => segment.openToClaim);
-  const index = publicParts.some(segment => segment.segmentIndex === part) ? part! : publicParts[0]?.segmentIndex;
+  const index = publicParts.some(segment => segment.segmentIndex === part) ? part!
+    : (publicParts.find(segment => segment.acceptingClaims !== false && segment.publicRemainingGiftTimes > 0) ?? publicParts[0])?.segmentIndex;
   const segment = publicParts.find(item => item.segmentIndex === index);
   const hasAssignment = segment?.shares.some(share => share.netGiftTimes > 0);
-  const state = selection?.segments.find(item => item.index === index);
+  const state = selection?.segments.find(item => segment?.suborderId && item.suborderId ? item.suborderId === segment.suborderId : item.index === index);
   const remaining = state ? state.capacity - state.applicants.reduce((total, applicant) => total + (applicant.awardedTotal ?? 0), 0) : 0;
   const mine = state?.applicants.find(applicant => applicant.userId === userId);
   const isManual = order.manualSelection === true;
@@ -205,7 +206,7 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
   const confirmed = !!(state?.confirmed || summarizedSegment?.confirmed || segment?.confirmed);
   const currentDetail = detailSnapshot?.revision === revision ? detail : undefined;
   const currentSegment = currentDetail ? segment : summarizedSegment ?? segment;
-  const readOnly = confirmed || (currentDetail ?? order).acceptingClaims === false || currentSegment?.publicRemainingGiftTimes === 0;
+  const readOnly = confirmed || (currentDetail ?? order).acceptingClaims === false || currentSegment?.acceptingClaims === false || currentSegment?.publicRemainingGiftTimes === 0;
   const selectionSocket = readOnly || !detail ? undefined : socket;
   const selectionRevision = readOnly ? 0 : revision;
   const canLoadSelection = readOnly || detailSnapshot?.revision === revision;
@@ -225,12 +226,13 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
 
   async function act(command: object) {
     if (pending || readOnly || state?.locked || index === undefined) return;
-    const fingerprint = JSON.stringify([index, command]);
+    const selector = segment?.suborderId ? { suborderId: segment.suborderId } : { index };
+    const fingerprint = JSON.stringify([selector, command]);
     if (operation.current?.fingerprint !== fingerprint) operation.current = { fingerprint, requestId: crypto.randomUUID() };
     setPending(true);
     setError("");
     try {
-      const data = await ask<Selection>(socket, "gift:select", { id, index, ...command, requestId: operation.current.requestId });
+      const data = await ask<Selection>(socket, "gift:select", { id, ...selector, ...command, requestId: operation.current.requestId });
       setSelection(current => !current || data.revision >= current.revision ? data : current);
       operation.current = undefined;
     } catch (cause) {
@@ -258,7 +260,7 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
           </h2>
           {confirmed && <Tag color="blue">{state?.confirmed && mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
           {desktop && <Button className="gift-live-summary__details" data-multiple={compactTerms || undefined}
-            type="link" size="small" onClick={() => setTermsOpen(true)}>{compactTerms ? "查看全部分段" : "查看订单约定"}</Button>}
+            type="link" size="small" onClick={() => setTermsOpen(true)}>{compactTerms ? "查看全部子订单" : "查看订单约定"}</Button>}
         </div>
         <dl className="gift-live-summary__people">
           <div><dt>派单人</dt><dd>{detail?.dispatcherNickname || order.dispatcherUserId}</dd></div>
@@ -276,12 +278,16 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
             <Tag color="gold" tabIndex={0}>{specialRequirements}</Tag>
           </Tooltip> : <Tag color="gold">{specialRequirements}</Tag>}</dd>
         </dl>}
+        {publicParts.length > 1 && <p><label>公开抢单的子订单 <select value={index} onChange={event => setPart(Number(event.target.value))}>
+          {publicParts.map(item => <option key={item.suborderId ?? item.segmentIndex} value={item.segmentIndex}>子订单 {item.segmentIndex + 1}</option>)}
+        </select></label></p>}
+        {currentSegment?.claimBlockReason && <p role="status">{currentSegment.claimBlockReason}</p>}
         {segment && !readOnly && segment.publicRemainingGiftTimes > 0 && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
             event.preventDefault();
             if (!Number.isSafeInteger(amount) || !amount || amount <= (isManual ? 0 : segment.myPublicRequestedDailyGiftTimes ?? 0)) return;
             if (isManual) void act({ action: "apply", dailyGiftTimes: amount, actualReceivedHearts: received[segment.segmentIndex] ?? undefined });
-            else onLegacyClaim(segment.segmentIndex, amount);
+            else onLegacyClaim(segment, amount);
           }}>
             {mine ? <Tag color="blue">已报日 {mine.dailyGiftTimes}，等待派单确认</Tag> : <>
               <InputNumber aria-label={isManual && hasAssignment ? "每日可额外送的次数" : "每日可送次数"}
@@ -300,13 +306,11 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
     </section>
     <aside className="gift-live-candidates" aria-label="接单候选人">
       <h3>接单候选人</h3>
-      {publicParts.length > 1 && <label>计价段 <select value={index} onChange={event => setPart(Number(event.target.value))}>
-        {publicParts.map(item => <option key={item.segmentIndex} value={item.segmentIndex}>第 {item.segmentIndex + 1} 段</option>)}
-      </select></label>}
+      {publicParts.length > 1 && index !== undefined && <p>子订单 {index + 1}</p>}
       {selectionError ? <Alert type="warning" title={selectionError}
         action={<Button size="small" onClick={() => setSelectionAttempt(value => value + 1)}>重试</Button>} />
       : isManual && state && (!confirmed || state.confirmed) ? <>
-        {state.locked && <p>{confirmed ? "分配已确认" : state.closed ? "接单已关闭" : "没有待分配的公开份额"}</p>}
+        {state.locked && <p>{confirmed ? "分配已确认" : state.claimBlockReason ?? (state.closed ? "接单已关闭" : "没有待分配的公开份额")}</p>}
         {state.applicants.length ? <ol role="list">{state.applicants.map((applicant, position) => {
           const unavailable = readOnly || state.locked || (!applicant.selected && remaining === 0);
           const content = <>

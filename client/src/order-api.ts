@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ContinuationQuote, ContinuationRequest, CustomerGiftProgress, CustomerQuote, CustomerReceipt, DeliveryPeriodPreference, OrderFulfillment, OrderTermination, PaymentStatus, PendingQuoteActivity, PriceAdjustment, PriceSegment } from "@sky-club/common";
+import type { ContinuationQuote, ContinuationRequest, CustomerGiftProgress, CustomerQuote, CustomerReceipt, DeliveryPeriodPreference, GiftSuborder, OrderFulfillment, OrderTermination, PaymentStatus, PendingQuoteActivity, PriceAdjustment, PriceSegment } from "@sky-club/common";
 import type { CustomerGiftSettlement } from "@sky-club/common";
 import { authRequest, getAppToken, invalidateSession, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 
@@ -41,6 +41,7 @@ export type Order = OrderSummary & {
   priceAdjustmentHistory?: PriceAdjustment[];
   termination?: OrderTermination;
   settlement?: CustomerGiftSettlement;
+  suborders?: GiftSuborder[];
 };
 
 export const clientOrdersPath = "/client/orders";

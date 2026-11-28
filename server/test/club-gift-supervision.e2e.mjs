@@ -289,7 +289,8 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   await cp(order.customerPath, outsider, undefined, 'GET', 404);
   await cp(continuationOrder.customerPath, outsider, undefined, 'GET', 404);
   await ep(order.path + '/fulfillment', member, undefined, 'GET', 404);
-  const share1 = (await claim(order, { dailyGiftTimes: 1, actualReceivedHearts: 0 })).shareId;
+  const { shareId: share1, suborderId } = await claim(order, { dailyGiftTimes: 1, actualReceivedHearts: 0 });
+  assert.match(suborderId, /^[a-f0-9]{24}$/);
   const share2 = (await claim(order, { dailyGiftTimes: 2 })).shareId;
   const continuationOriginal = (await claim(continuationOrder, { dailyGiftTimes: 2 })).shareId;
   await ep('/employee/songxinhao', member, { name: '仅承接人可见的执行号' });
@@ -327,7 +328,8 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
     periods: [{ period: 'double', observedGiftTimes: 2, deliveredGiftTimes: 2, estimatedDeliveredHearts: 4,
       actualReceivedHearts: null, knownReceivedHearts: 0, knownReceivedLines: 1, unknownReceivedLines: 1, heartAmountCents: 100 }],
     segments: [{
-      segmentIndex: 0, period: 'double', paidGiftTimes: 8, dailyGiftTimes: 2, unitPriceCents: 50, agreedGiftTimes: 8,
+      segmentIndex: 0, suborderId, fulfillmentStatus: 'in_progress', canRequestTermination: true,
+      period: 'double', paidGiftTimes: 8, dailyGiftTimes: 2, unitPriceCents: 50, agreedGiftTimes: 8,
       deliveredGiftTimes: 2, remainingGiftTimes: 6, actualReceivedHearts: null, estimatedReceivedHearts: 16,
       knownReceivedHearts: 0, knownReceivedLines: 1, unknownReceivedLines: 1, claimObservedReceivedHearts: [0], unknownClaimObservations: 1,
       observedGiftTimes: 2, excessGiftTimes: 0, estimatedDeliveredHearts: 4, heartAmountCents: 100,
@@ -468,20 +470,26 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   const receipt = { requestId: randomUUID(), receivedAmountCents: 325, receivedAt: '2026-11-22T09:00:00Z' };
   await ep(path + quotePath + '/receipt', operator, { ...receipt, receivedAmountCents: 324 }, 'POST', 409);
   const paid = () => ep(path + quotePath + '/receipt', operator, receipt);
-  assert.deepEqual(await Promise.all([paid(), paid()]), [
-    { receivedAmountCents: 325, receivedAt: '2026-11-22T09:00:00.000Z', segmentIndex: 1 },
-    { receivedAmountCents: 325, receivedAt: '2026-11-22T09:00:00.000Z', segmentIndex: 1 },
-  ]);
+  const [paidContinuation, replayedContinuation] = await Promise.all([paid(), paid()]);
+  const continuationSuborderId = paidContinuation.suborderId;
+  assert.match(continuationSuborderId, /^[a-f0-9]{24}$/);
+  assert.notEqual(continuationSuborderId, completed.segments[0].suborderId);
+  assert.deepEqual(paidContinuation, {
+    receivedAmountCents: 325, receivedAt: '2026-11-22T09:00:00.000Z', segmentIndex: 1, suborderId: continuationSuborderId,
+  });
+  assert.deepEqual(replayedContinuation, paidContinuation);
   const extended = await read(continuationOrder);
   assert.equal(extended.quote.totalAmountCents, 100);
   assert.equal(extended.continuationQuotes[0].receipt.receivedAmountCents, 325);
   assert.deepEqual(extended.deliveryProgress.segments.map(segment => segment.unitPriceCents), [50, 65]);
+  assert.equal(extended.deliveryProgress.segments[1].suborderId, continuationSuborderId);
   assert.equal(extended.deliveryProgress.agreedGiftTimes, 7);
   assert.equal(extended.deliveryProgress.remainingGiftTimes, 5);
   const segment = { segmentIndex: 1, startDate: date[2], endDate: date[3], openToClaim: true, directed: [] };
   await ep(path + '/gift-dispatch', operator, { requestId: randomUUID(), segments: [{ ...segment, startDate: date[1] }] }, 'POST', 400);
   await ep(path + '/gift-dispatch', operator, { requestId: randomUUID(), segments: [segment] });
   const second = await claim(continuationOrder, { segmentIndex: 1, dailyGiftTimes: 3 });
+  assert.equal(second.suborderId, continuationSuborderId);
   const secondAccount = await link(continuationOrder, second.shareId);
   await report(continuationOrder, second.shareId, secondAccount.id, date[2], [{ period: 'double', giftTimes: 3, receivedHearts: 5 }]);
   assert.equal((await giftProgress(continuationOrder)).remainingGiftTimes, 2);

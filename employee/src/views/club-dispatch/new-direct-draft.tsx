@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Form, Input, InputNumber, Modal, Radio, Select } from "antd";
-import { DELIVERY_PERIOD_PREFERENCES, USER_ID_PATTERN, deliveryPeriodPreferenceLabel, estimateReceivedHearts, type DeliveryPeriodPreference } from "@sky-club/common";
+import { DELIVERY_PERIOD_PREFERENCES, USER_ID_PATTERN, deliveryPeriodPreferenceLabel, estimateReceivedHearts, type DeliveryPeriodPreference, type GiftSuborderRequest } from "@sky-club/common";
+import { GiftSuborderEditor, giftSuborderDrafts, summarizeGiftSuborders, type GiftSuborderDraft } from "@sky-club/common/gift-suborders";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { employeeRequest } from "#/service/request";
 
@@ -23,6 +24,7 @@ type DraftRequest = {
   estimatedReceivedHearts?: number;
   deliveryPeriodPreference?: DeliveryPeriodPreference;
   doubleGiftTimes?: number;
+  suborders?: GiftSuborderRequest[];
 } & ({ existingCustomerUserId: string; newCustomerNickname?: never } | { newCustomerNickname: string; existingCustomerUserId?: never });
 type SavedOrder = { id: string; source: string; customerUserId: string; customerLinkStatus: string };
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -64,12 +66,15 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
   const { id: userId, token } = useAuthSession();
   const storageKey = `sky-club.employee.direct-draft.v1:${userId}`;
   const [pending, setPending] = useState(() => readPending(storageKey));
+  const [suborders, setSuborders] = useState<GiftSuborderDraft[]>(() => pending?.suborders ? giftSuborderDrafts(pending.suborders) : []);
   const [form] = Form.useForm<DraftFields>();
   const newCustomer = Form.useWatch("customerMode", form) === "new";
   const giftTimes = Form.useWatch("requestedGiftTimes", form);
   const period = Form.useWatch("deliveryPeriodPreference", form);
   const doubleGiftTimes = Form.useWatch("doubleGiftTimes", form);
-  const suggestedEstimate = estimateReceivedHearts(giftTimes, period, doubleGiftTimes ?? undefined);
+  const customSuborders = suborders.length > 0;
+  const suborderSummary = summarizeGiftSuborders(suborders);
+  const suggestedEstimate = customSuborders ? suborderSummary?.estimatedHearts : estimateReceivedHearts(giftTimes, period, doubleGiftTimes ?? undefined);
   const [search, setSearch] = useState("");
   const [lookup, setLookup] = useState<{ query: string; candidates: CustomerCandidate[]; error?: string }>();
   const [error, setError] = useState("");
@@ -104,7 +109,11 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
 
   function save(values: DraftFields) {
     if (pending || inFlight.current) return;
-    const doubleGiftTimes = values.deliveryPeriodPreference === "split" ? values.doubleGiftTimes ?? undefined : undefined;
+    if (customSuborders && !suborderSummary) {
+      setError("请核对子订单的订购次数、日量和起止日期。");
+      return;
+    }
+    const doubleGiftTimes = !customSuborders && values.deliveryPeriodPreference === "split" ? values.doubleGiftTimes ?? undefined : undefined;
     if (doubleGiftTimes !== undefined && doubleGiftTimes >= values.requestedGiftTimes) {
       setError("双倍期赠送次数须少于订购总次数。");
       return;
@@ -112,10 +121,11 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
     const fields = {
       requestId: crypto.randomUUID(),
       recipientGameAccount: values.recipientGameAccount.trim(),
-      requestedGiftTimes: values.requestedGiftTimes,
+      requestedGiftTimes: suborderSummary?.giftTimes ?? values.requestedGiftTimes,
       estimatedReceivedHearts: values.estimatedReceivedHearts ?? undefined,
-      deliveryPeriodPreference: values.deliveryPeriodPreference,
+      deliveryPeriodPreference: customSuborders ? undefined : values.deliveryPeriodPreference,
       doubleGiftTimes,
+      suborders: suborderSummary?.suborders,
     };
     if (values.customerMode === "new" && values.newCustomerNickname?.trim()) {
       void submit({ ...fields, newCustomerNickname: values.newCustomerNickname.trim() });
@@ -189,6 +199,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
         </Form.Item>}
       <Form.Item label="接收爱心的游戏账号" name="recipientGameAccount" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       {pending?.requestedHearts !== undefined ? <p>上次提交的订购颗数 · {pending.requestedHearts} 颗</p> : <>
+        {!customSuborders && <>
         <Form.Item label="订购赠送次数" name="requestedGiftTimes" rules={[{ required: true, type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER }]}><InputNumber min={1} /></Form.Item>
         <Form.Item label="预计交付时段（选填）" name="deliveryPeriodPreference">
           <Select allowClear placeholder="待确认" options={DELIVERY_PERIOD_PREFERENCES.map(value => ({
@@ -199,6 +210,8 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
           rules={[{ type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER }]}>
           <InputNumber min={1} />
         </Form.Item> : null}
+        </>}
+        <GiftSuborderEditor drafts={suborders} onChange={setSuborders} disabled={!!pending || submitting} />
         <Form.Item label="建单预计实收爱心颗数（选填）" name="estimatedReceivedHearts"
           extra={suggestedEstimate === undefined ? "按赠送次数计价。时段或分段次数待确认时，可以留空。" : `留空时按预计时段记录 ${suggestedEstimate} 颗。按赠送次数计价。`}
           rules={[{ type: "integer", min: 1, max: Number.MAX_SAFE_INTEGER }]}>

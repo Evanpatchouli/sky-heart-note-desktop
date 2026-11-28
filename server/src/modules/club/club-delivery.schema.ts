@@ -18,6 +18,9 @@ export class DailyReportLine {
   @Prop({ type: Types.ObjectId })
   shareId?: Types.ObjectId;
 
+  @Prop({ type: String })
+  suborderId?: string;
+
   @Prop({ type: String, enum: OBSERVED_PERIODS, required: true })
   period: ObservedPeriod;
 
@@ -52,6 +55,9 @@ export class DailyReport {
 
   @Prop({ type: Types.ObjectId, required: true })
   shareId: Types.ObjectId;
+
+  @Prop({ type: String })
+  suborderId?: string;
 
   @Prop({ type: Types.ObjectId, required: true })
   accountId: Types.ObjectId;

@@ -30,3 +30,11 @@ curl -fsS http://localhost:8793/api/site
 执行候选确认迁移 `v5` 前，先停下仍按旧规则写入的 API 实例。启用 `MIGRATE_ON_START` 时由新版 API 启动执行，也可使用 `pnpm --dir server migrate`。
 
 回滚时使用上一可用版本和原部署配置运行 `DEPLOY_SKIP_PULL=1 ./deploy-all.sh`，再核对版本、数据卷和登录。独立 API Compose 使用同版本的 `server/redeploy.sh`，切回旧容器前先释放端口。涉及数据迁移时先确认旧版本能否读取迁移后数据。需要恢复时使用已核对的部署前备份，并保留迁移后的副本供比对。
+
+### 送心总订单迁移
+
+先备份当前 MongoDB，记录按次总订单数、日报数与已结单数，再停止旧版 API 写入。保留 MongoDB 与团员 SQLite 数据卷，部署同一提交的 API、管理端、团员端及客户端。开启 `MIGRATE_ON_START=true` 的 API 会执行 `v6`；独立运行迁移时可用 `pnpm --dir server migrate`。
+
+`v6` 在原总单内写入单段子单及其固定编号，并给已有派发、承接和日报补关联。单段样本对应一张子单，组合样本逐项还原。迁移先写日报关联，最后写入该总单的子单清单，中断后可重新执行。旧按颗记录和已冻结的结账凭据可按原编号读取。
+
+在 MongoDB 中核对 `migrations` 的 `v6` 状态为 `success`，按次总单均有 `giftSuborders.0`，迁移前后的订单、日报和已结单数相符。本地月度样本另按[逐单审计](local-test-data.md)核对已收已退、实绩、冻结凭据与账簿。回滚涉及新增子单、部分停送或退款时，保全新数据后按部署前备份恢复配套的数据库与应用版本。

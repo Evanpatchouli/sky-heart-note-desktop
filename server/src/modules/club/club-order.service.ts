@@ -10,7 +10,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { calculateGiftQuote, comparePersonalAssignments, estimateReceivedHearts, giftFulfillmentSegments, personalAssignmentStatus } from '@sky-club/common';
+import { calculateGiftQuote, comparePersonalAssignments, estimateReceivedHearts, personalAssignmentStatus } from '@sky-club/common';
 import type {
   CommissionRule,
   CustomerQuote,
@@ -18,10 +18,12 @@ import type {
   DeliveryPeriodShift,
   DispatchFulfillment,
   GiftDispatchSupervision,
+  GiftSuborderRequest,
   OrderPricing,
   PaymentStatus,
 } from '@sky-club/common';
 import { randomInt } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Model, QueryFilter, Types, isObjectIdOrHexString } from 'mongoose';
 import type { SessionUser } from '../../auth/app-access';
 import { isDuplicateKey } from '../user-module/user-id';
@@ -40,7 +42,9 @@ import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
 import { continuationView } from './club-continuation.service';
 import { ClubGiftSupervision, canContinueGiftOrder, giftExceptionScope } from './club-gift-supervision';
-import { giftDispatchFingerprint, giftShareView } from './club-gift-allocation';
+import { activeGiftSegments, giftDispatchFingerprint, giftShareView, requireGiftWindowCapacity, resolveGiftDispatchSegments } from './club-gift-allocation';
+import { giftSuborderId, giftSubordersFor, giftSuborderWindowUpdates, rebuildGiftSuborders, requestedGiftSuborders, suborderIdAt, suborderTerms } from './club-gift-suborders';
+import { allGiftSubordersStopped } from './club-gift-termination';
 import { ClubDispatchPushService } from './club-dispatch-push.service';
 import { ClubDeliveryService } from './club-delivery.service';
 import { compareDeliveryPrice, summarizeDeliveryPeriods, type DeliveryPeriodRow } from './club-delivery-review';
@@ -95,6 +99,50 @@ type Submission =
   | { source: 'direct_dispatch'; input: CreateDirectOrderDto }
   | { source: 'client_order'; input: CreateClientOrderDto };
 
+function validateSuborderWindow(term: Pick<GiftSuborderRequest, 'paidGiftTimes' | 'dailyGiftTimes' | 'startDate' | 'endDate'>) {
+  if ((term.startDate === undefined) !== (term.endDate === undefined))
+    throw new BadRequestException('子单的起止日期须一并填写');
+  if (term.dailyGiftTimes > term.paidGiftTimes) throw new BadRequestException('子单日量不能超过本单约定次数');
+  if (term.startDate && term.endDate)
+    requireGiftWindowCapacity({ startDate: term.startDate, endDate: term.endDate }, term.paidGiftTimes, term.dailyGiftTimes);
+}
+
+function orderRequestTerms(input: Submission['input']) {
+  if (!input.suborders) return {
+    requestedGiftTimes: input.requestedGiftTimes, deliveryPeriodPreference: input.deliveryPeriodPreference,
+    doubleGiftTimes: input.doubleGiftTimes,
+  };
+  input.suborders.forEach(validateSuborderWindow);
+  const requestedGiftTimes = input.suborders.reduce((sum, child) => sum + child.paidGiftTimes, 0);
+  const double = input.suborders.reduce((sum, child) => sum + (child.period === 'double' ? child.paidGiftTimes : 0), 0);
+  const deliveryPeriodPreference: NonNullable<ClubOrder['heartDelivery']['deliveryPeriodPreference']> =
+    double === 0 ? 'normal' : double === requestedGiftTimes ? 'double' : 'split';
+  const doubleGiftTimes = deliveryPeriodPreference === 'split' ? double : undefined;
+  if (!Number.isSafeInteger(requestedGiftTimes) ||
+      (input.requestedGiftTimes !== undefined && input.requestedGiftTimes !== requestedGiftTimes) ||
+      (input.deliveryPeriodPreference !== undefined && input.deliveryPeriodPreference !== deliveryPeriodPreference) ||
+      (input.doubleGiftTimes !== undefined && input.doubleGiftTimes !== doubleGiftTimes))
+    throw new BadRequestException('总次数和期别须与所填送心子单的合计一致');
+  return { requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes,
+    requestedSuborders: input.suborders.map(suborderTerms) };
+}
+
+function suborderPlan(order: ClubOrder) {
+  return order.heartDelivery.requestedGiftTimes === undefined ? {} : {
+    suborders: giftSubordersFor(order), suborderPlanConfirmed: !!order.heartDelivery.requestedSuborders,
+  };
+}
+
+// Filter in Mongo before pagination so a partly dispatched parent appears once in the work queue.
+const pendingChildDispatch = { $expr: { $anyElementTrue: [{ $map: {
+  input: { $ifNull: ['$giftSuborders', []] }, as: 'child',
+  in: { $and: [
+    { $or: [{ $gt: ['$$child.paidGiftTimes', 0] }, { $gt: ['$$child.promotionalGiftTimes', 0] }] },
+    { $not: [{ $in: ['$$child.id', { $ifNull: ['$giftDispatch.segments.suborderId', []] }] }] },
+    { $not: [{ $in: ['$$child.id', { $ifNull: ['$giftSuborderTerminations.suborderId', []] }] }] },
+  ] },
+} }] } };
+
 function orderSummary(order: ClubOrder) {
   const { deliveryPeriodPreference } = order.heartDelivery;
   const stoppedAt = deliveryStoppedAt(order);
@@ -145,6 +193,7 @@ function customerOrderView(
   return {
     ...orderSummary(order),
     dispatcherNickname,
+    ...suborderPlan(order),
     deliveryProgress: giftProgress ?? customerFulfillmentView(order, totals),
     closedAt: order.closedAt ?? null,
     quote,
@@ -194,6 +243,9 @@ function dispatchPreparation(
   const pendingActivity = pendingQuoteActivity(order.pricing);
   return {
     pricing: order.pricing ?? null,
+    ...suborderPlan(order),
+    requestedSuborders: order.heartDelivery.requestedSuborders,
+    stoppedSuborderIds: (order.giftSuborderTerminations ?? []).map(stop => stop.suborderId),
     rule,
     dispatchPricing: order.dispatchPricing ?? null,
     ...continuationView(order),
@@ -206,7 +258,7 @@ function dispatchPreparation(
     ...(order.requestedPromotionCouponId ? { requestedPromotionCouponId: order.requestedPromotionCouponId } : {}),
     paymentStatus: paymentStatus(order.receipt),
     ...(pendingActivity ? { pendingActivity } : {}),
-    giftDeliveryStopped: !!order.giftTermination,
+    giftDeliveryStopped: !!order.giftTermination || allGiftSubordersStopped(order),
     commissionReview: order.commissionReview ?? null,
     ...(order.allocation
       ? { allocation: dispatchAllocationView(order, names) }
@@ -262,6 +314,9 @@ function adminOrderView(order: ClubOrder) {
   return {
     ...orderSummary(order),
     ...orderOwnership(order),
+    ...(order.heartDelivery.requestedGiftTimes === undefined ? {} : {
+      suborders: giftSubordersFor(order).map(({ unitPriceCents: _price, ...child }) => child),
+    }),
     ...(order.pendingAssignmentDecision
       ? { assignmentDecision: assignmentResult(order, order.pendingAssignmentDecision) }
       : {}),
@@ -282,7 +337,7 @@ function employeeView(
   const mine = order.shares.filter((share) => share.userId === userId);
   return {
     ...orderSummary(order),
-    ...(dispatches ? orderOwnership(order) : {}),
+    ...(dispatches ? { ...orderOwnership(order), ...suborderPlan(order) } : {}),
     ...(dispatches && order.giftPriceAdjustmentState ? { giftPriceAdjustmentState: order.giftPriceAdjustmentState } : {}),
     ...(dispatches && order.priceAdjustment ? { priceAdjustmentState: order.priceAdjustment.state } : {}),
     ...(dispatches && order.priceAdjustmentReviews?.length ? { hasPriceReview: true } : {}),
@@ -309,7 +364,7 @@ function employeeView(
     ...(order.giftDispatch ? {
       giftShares: order.giftDispatch.segments.flatMap(({ segmentIndex, shares }) => shares
         .filter(share => dispatches || share.userId === userId)
-        .map(share => ({ segmentIndex, ...giftShareView(share) }))),
+        .map(share => ({ segmentIndex, ...giftShareView(share), suborderId: suborderIdAt(order, segmentIndex) }))),
     } : {}),
     shares: order.shares
       .filter((share) => dispatches || share.userId === userId)
@@ -414,6 +469,7 @@ export class ClubOrderService implements OnModuleInit {
     );
     return {
       ...orderSummary(order),
+      ...suborderPlan(order),
       dispatcherNickname: order.dispatcherUserId ? names.get(order.dispatcherUserId) ?? null : null,
     };
   }
@@ -571,7 +627,12 @@ export class ClubOrderService implements OnModuleInit {
           ? personalAssignmentScope(clubId, userId)
           : this.employeeScope(clubId, userId);
     const dispatchFilter: QueryFilter<ClubOrder> = query.responsibility !== 'dispatcher' ? {} : query.dispatchFilter === 'pending'
-      ? { dispatchStatus: { $in: PRE_DISPATCH_STATUSES }, giftTermination: null, termination: null }
+      ? { giftTermination: null, termination: null, closedAt: null, dispatchWithdrawnAt: null,
+        giftPriceAdjustmentState: { $in: [null, 'continuing', 'superseded'] },
+        $or: [
+          { dispatchStatus: { $in: PRE_DISPATCH_STATUSES }, 'giftSuborderTerminations.0': { $exists: false } },
+          { dispatchStatus: { $in: [...PRE_DISPATCH_STATUSES, 'published'] }, ...pendingChildDispatch },
+        ] }
       : query.dispatchFilter === 'change'
         ? { $or: [{ 'giftPriceAdjustments.0': { $exists: true } }, { priceAdjustment: { $exists: true } },
           { 'priceAdjustmentHistory.0': { $exists: true } }, { 'priceAdjustmentReviews.0': { $exists: true } }] }
@@ -759,11 +820,13 @@ export class ClubOrderService implements OnModuleInit {
     userId: string,
     orderId: string,
     through?: string,
+    suborderId?: string,
   ) {
     await this.directory.requireMember(clubId, userId);
     const order = await this.get(orderId, { clubId, dispatcherUserId: userId });
     if (order.heartDelivery.requestedGiftTimes !== undefined)
-      return { ...await this.giftSupervision.dispatch(order, through), ...continuationView(order) };
+      return { ...await this.giftSupervision.dispatch(order, through, suborderId), ...continuationView(order) };
+    if (suborderId !== undefined) throw new BadRequestException('该订单使用历史按颗履约');
     const [rows, reports, names] = await Promise.all([
       this.delivery.periodRows(order, through, true),
       this.delivery.agreedDayReports([order], through),
@@ -1000,7 +1063,30 @@ export class ClubOrderService implements OnModuleInit {
     if (order.receipt) throw new ConflictException('已登记实收，原报价已保留');
 
     const rule = await this.requireCurrentRule(clubId, input.ruleVersion);
-    const giftSegments = input.giftSegments.map(({ promotionalGiftTimes: _gift, ...segment }) => segment);
+    const originalPlan = order.heartDelivery.requestedSuborders;
+    const children = giftSubordersFor(order);
+    const knownChildren = new Map(children.filter(child => child.kind === 'paid').map(child => [child.id, child]));
+    const quotedIds = new Set<string>();
+    const usesIds = input.giftSegments.some(segment => segment.suborderId !== undefined);
+    if (originalPlan && input.giftSegments.length !== originalPlan.length)
+      throw new BadRequestException('报价须逐一覆盖老板下单时约定的子单');
+    const giftSegments = input.giftSegments.map(({ promotionalGiftTimes: _gift, suborderId, ...segment }, index) => {
+      const request = originalPlan?.[index];
+      const suppliedId = suborderId?.toLowerCase();
+      if (suppliedId && (!knownChildren.has(suppliedId) || quotedIds.has(suppliedId) || (request && children[index].id !== suppliedId)))
+        throw new BadRequestException('报价与原送心子单不对应');
+      if (request && (segment.period !== request.period || segment.paidGiftTimes !== request.paidGiftTimes ||
+          segment.dailyGiftTimes !== request.dailyGiftTimes ||
+          (request.startDate && segment.startDate !== undefined && segment.startDate !== request.startDate) ||
+          (request.endDate && segment.endDate !== undefined && segment.endDate !== request.endDate)))
+        throw new BadRequestException('报价须沿用该子单约定的期别、次数、日量与日期');
+      if (request?.startDate) Object.assign(segment, { startDate: request.startDate, endDate: request.endDate });
+      validateSuborderWindow(segment);
+      const id = suppliedId ?? (request ? children[index].id : usesIds
+        ? giftSuborderId(orderId.toLowerCase(), 'paid', `quote-${input.expectedRevision + 1}-${index}`) : undefined);
+      if (id) quotedIds.add(id);
+      return id ? { ...segment, suborderId: id } : segment;
+    });
     const giftTimesBySegment = input.giftSegments.map(segment => segment.promotionalGiftTimes ?? 0);
     const amounts = calculateGiftQuote(giftSegments);
     const requested = order.heartDelivery.requestedGiftTimes;
@@ -1042,7 +1128,7 @@ export class ClubOrderService implements OnModuleInit {
         'pricing.revision': input.expectedRevision || { $exists: false },
         receipt: { $exists: false },
       },
-      { $set: { pricing } },
+      { $set: { pricing, giftSuborders: rebuildGiftSuborders({ ...order, pricing }) } },
       { runValidators: true },
     );
     if (!matchedCount)
@@ -1183,7 +1269,7 @@ export class ClubOrderService implements OnModuleInit {
     if (order.dispatchStatus === 'published') {
       return this.replayDispatch(order, input);
     }
-    if (order.giftTermination) throw new ConflictException('本单已停送，不能发布');
+    if (order.giftTermination || allGiftSubordersStopped(order)) throw new ConflictException('本单已停送，不能发布');
     if (pendingQuoteActivity(order.pricing)) {
       throw new ConflictException('买赠与折扣叠加规则待核对，目前无法派发');
     }
@@ -1218,7 +1304,7 @@ export class ClubOrderService implements OnModuleInit {
     const allocation = giftOrder ? undefined : makeAllocation(order, input);
     const { promotions } = order.receipt.quote;
     const giftDispatch = input.giftDispatchSegments
-      ? await this.giftDispatch.prepareInitial(clubId, input.giftDispatchSegments, giftFulfillmentSegments(order.receipt.quote.giftSegments ?? [], promotions))
+      ? await this.giftDispatch.prepareInitial(clubId, input.giftDispatchSegments, activeGiftSegments(order), order)
       : undefined;
     const recipientUserIds = (await this.directory.eligibleRecipients(clubId)).sort();
     const eligibleIds = new Set(recipientUserIds);
@@ -1262,6 +1348,7 @@ export class ClubOrderService implements OnModuleInit {
           _id: order._id,
           dispatchStatus: { $in: PRE_DISPATCH_STATUSES },
           giftTermination: null,
+          fulfillmentRevision: order.fulfillmentRevision ?? { $in: [null, 0] },
           'pricing.revision': pricingRevision,
           'receipt.quote.revision': pricingRevision,
           'receipt.receivedAmountCents': order.receipt.quote.totalAmountCents,
@@ -1280,8 +1367,9 @@ export class ClubOrderService implements OnModuleInit {
             publication,
             ...(allocation ? { allocation } : { giftPublicationRequestId: input.requestId }),
             ...(giftDispatch ? {
+              ...giftSuborderWindowUpdates(order, giftDispatch.segments),
               giftDispatch: { ...giftDispatch, manualSelection: input.manualSelection === true, specialRequirements: input.specialRequirements?.trim() || undefined },
-              giftPublicationScheduleFingerprint: giftDispatchFingerprint(input.giftDispatchSegments!),
+              giftPublicationScheduleFingerprint: giftDispatchFingerprint(resolveGiftDispatchSegments(order, input.giftDispatchSegments!)),
             } : {}),
           },
           $unset: { pricing: '' },
@@ -1331,7 +1419,7 @@ export class ClubOrderService implements OnModuleInit {
         input.publicHearts !== undefined || input.directed !== undefined ||
         (order.giftDispatch?.manualSelection === true) !== (input.manualSelection === true) ||
         (order.giftDispatch?.specialRequirements ?? '') !== (input.specialRequirements?.trim() ?? '') ||
-        order.giftPublicationScheduleFingerprint !== (input.giftDispatchSegments && giftDispatchFingerprint(input.giftDispatchSegments))
+        order.giftPublicationScheduleFingerprint !== (input.giftDispatchSegments && giftDispatchFingerprint(resolveGiftDispatchSegments(order, input.giftDispatchSegments)))
       ) throw new ConflictException('订单已派发，提交标识或派发内容不同');
       return this.dispatchReceipt(order);
     }
@@ -1488,10 +1576,11 @@ export class ClubOrderService implements OnModuleInit {
     };
     const existing = await this.orders.findOne(key).lean();
     if (existing) return this.checkReplay(existing, submission);
-    if (input.requestedHearts !== undefined || input.requestedGiftTimes === undefined) {
+    const requested = orderRequestTerms(input);
+    if (input.requestedHearts !== undefined || requested.requestedGiftTimes === undefined) {
       throw new BadRequestException('新订单须按赠送次数提交');
     }
-    const { requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes } = input;
+    const { requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes } = requested;
     if (doubleGiftTimes !== undefined &&
         (deliveryPeriodPreference !== 'split' || doubleGiftTimes >= requestedGiftTimes)) {
       throw new BadRequestException('分段时的双倍期赠送次数须少于总次数');
@@ -1547,23 +1636,23 @@ export class ClubOrderService implements OnModuleInit {
             customerUserId: userId,
             customerLinkStatus: 'verified',
           };
+    const orderId = new Types.ObjectId();
+    const heartDelivery = {
+      ...requested, estimatedReceivedHearts,
+      ...(input.estimatedReceivedHearts === undefined && estimatedReceivedHearts !== undefined ? { estimatedReceivedHeartsDerived: true } : {}),
+    };
     try {
-      return await this.orders.create({
+      const saved = await this.orders.create({
+        _id: orderId,
         ...key,
         ...ownership,
         dispatcherUserId,
         businessType: 'heart_delivery',
         recipientGameAccount: input.recipientGameAccount,
-        heartDelivery: {
-          requestedGiftTimes,
-          estimatedReceivedHearts,
-          ...(input.estimatedReceivedHearts === undefined && estimatedReceivedHearts !== undefined
-            ? { estimatedReceivedHeartsDerived: true }
-            : {}),
-          deliveryPeriodPreference,
-          doubleGiftTimes,
-        },
+        heartDelivery,
+        giftSuborders: requestedGiftSuborders(orderId.toHexString(), heartDelivery),
       });
+      return saved.toObject();
     } catch (error) {
       if (!isDuplicateKey(error, 'requestId')) throw error;
       const saved = await this.orders.findOne(key).lean();
@@ -1588,6 +1677,7 @@ export class ClubOrderService implements OnModuleInit {
   private checkReplay(order: ClubOrder, submission: Submission) {
     const { input } = submission;
     const { heartDelivery } = order;
+    const requested = orderRequestTerms(input);
     const originalEstimate = heartDelivery.estimatedReceivedHeartsDerived ? undefined : heartDelivery.estimatedReceivedHearts;
     const chosenDispatcher = order.requestedDispatcherUserId ??
       (order.dispatcherAssignment === 'customer_selected'
@@ -1603,9 +1693,10 @@ export class ClubOrderService implements OnModuleInit {
       !matchesSourceFields ||
       order.recipientGameAccount !== input.recipientGameAccount ||
       heartDelivery.requestedHearts !== input.requestedHearts ||
-      heartDelivery.requestedGiftTimes !== input.requestedGiftTimes ||
-      heartDelivery.deliveryPeriodPreference !== input.deliveryPeriodPreference ||
-      heartDelivery.doubleGiftTimes !== input.doubleGiftTimes ||
+      heartDelivery.requestedGiftTimes !== requested.requestedGiftTimes ||
+      heartDelivery.deliveryPeriodPreference !== requested.deliveryPeriodPreference ||
+      heartDelivery.doubleGiftTimes !== requested.doubleGiftTimes ||
+      !isDeepStrictEqual(heartDelivery.requestedSuborders, requested.requestedSuborders) ||
       originalEstimate !== input.estimatedReceivedHearts
     ) {
       throw new ConflictException('相同提交标识已用于创建内容不同的订单');

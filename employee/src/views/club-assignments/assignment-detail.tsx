@@ -28,7 +28,7 @@ export default function AssignmentDetail(props: Props) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
-  const [diary, setDiary] = useState(false);
+  const [diary, setDiary] = useState<{ suborderId?: string }>();
   const [savedSchedule, setSavedSchedule] = useState(false);
 
   useEffect(() => {
@@ -65,20 +65,24 @@ export default function AssignmentDetail(props: Props) {
       {savedSchedule ? <Alert type="success" showIcon role="status" title="本人排期已保存" /> : null}
       <Flex gap="small" align="center" wrap><StatusLabel order={order} /><PersonalProgress order={order} /></Flex>
       {isGiftAssignment(order) && "segments" in order ? <>
-        <Button onClick={() => setDiary(true)}>我的日报</Button>
+        <Button onClick={() => setDiary({})}>我的日报</Button>
         <GiftSettlementCard key={route} route={route} revision={attempt} role="member" />
-        {order.segments.map(segment => <Card key={segment.segmentIndex} size="small" title={`第 ${segment.segmentIndex + 1} 段 · 本人份额`}>
+        {order.segments.map(segment => <Card key={segment.suborderId} size="small" title={`子订单 ${segment.segmentIndex + 1} · 本人份额`}
+          extra={<Button type="link" onClick={() => setDiary({ suborderId: segment.suborderId })}>查看日报</Button>}>
           <Flex vertical gap="middle">
+            <code className="club-order-number">{segment.suborderId}</code>
+            {!segment.canSubmitDaily && <Typography.Text type="secondary">当前暂停新增履约</Typography.Text>}
             {segment.shares.map(share => <section key={share.id} className="assignment-share">
               <Typography.Text strong>{share.kind === "directed" ? "定向承接" : "公开承接"} · {share.netGiftTimes} 次{share.transferredGiftTimes ? ` · 已改派 ${share.transferredGiftTimes} 次` : ""}</Typography.Text>
               <div className="club-order-number">份额 {share.id}</div>
               <GiftSchedule schedule={share.schedule} />
               <GiftExecutionAccounts orderRoute={route} share={share}
-                readOnly={!order.giftProgress.canSubmitDaily || !share.schedule.length} onSaved={reload} />
+                readOnly={!segment.canSubmitDaily || !share.schedule.length} onSaved={reload} />
             </section>)}
           </Flex>
         </Card>)}
-        {diary && <GiftDeliveryDiary personal order={order} orderRoute={route} onClose={() => setDiary(false)} onSaved={reload} />}
+        {diary && <GiftDeliveryDiary personal order={order} orderRoute={route} suborderId={diary.suborderId}
+          onClose={() => setDiary(undefined)} onSaved={reload} />}
       </> : <HistoricalShares order={order} />}
     </Flex>}
     {order && editing && <PersonalScheduleDialog route={route} orderName={order.recipientGameAccount} schedule={order.personalSchedule}

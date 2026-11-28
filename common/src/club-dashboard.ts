@@ -1,5 +1,6 @@
 import type { CommissionBasis, DeliveryPeriodPreference, PricingPeriod } from './club-pricing';
 import type { GiftDayAllocation, GiftWindow } from './club-gift-dispatch';
+import type { GiftSuborder } from './club-gift-suborders';
 import type { ServiceBusinessType } from './club-service-order';
 import type { SettlementBusiness } from './club-settlement';
 
@@ -70,6 +71,7 @@ export type DashboardOrderQuery = OrderFilters & {
 };
 
 export interface DashboardOrderDetail extends DashboardOrderRow {
+  suborders?: (GiftSuborder & { stoppedAt?: string })[];
   dispatchSegments: {
     segmentIndex: number;
     window?: GiftWindow;
@@ -111,6 +113,7 @@ export interface DashboardOrderDetail extends DashboardOrderRow {
     netReceivedCents: number | null;
     changes: {
       id: string;
+      suborderId?: string;
       amount: number | null;
       reason: string | null;
       originalPeriod?: PricingPeriod;
@@ -119,6 +122,8 @@ export interface DashboardOrderDetail extends DashboardOrderRow {
       targetUnitPriceCents?: number;
       supplementDueCents?: number | null;
       refundBasisCents?: number | null;
+      refundedCents?: number;
+      refundRemainingCents?: number;
     }[];
     hasSettlement: boolean;
   };

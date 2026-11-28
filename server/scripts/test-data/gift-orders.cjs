@@ -6,6 +6,7 @@ const { createHash } = require('node:crypto');
 const { getModelToken } = require('@nestjs/mongoose');
 const { Types } = require('mongoose');
 const { calculateGiftQuote } = require('@sky-club/common');
+const { monthCalculationAtVersion } = require('./month-calculation.cjs');
 const { withEmployeeDb } = require('../../dist/src/modules/employee/database');
 const { ClubDirectoryService } = require('../../dist/src/modules/club/club-directory.service');
 const {
@@ -13,6 +14,7 @@ const {
   publicGiftDays,
 } = require('../../dist/src/modules/club/club-gift-allocation');
 const { giftDayFacts } = require('../../dist/src/modules/club/club-gift-delivery');
+const { giftSuborderId, rebuildGiftSuborders } = require('../../dist/src/modules/club/club-gift-suborders');
 const { calculateGiftSettlement, GIFT_SETTLEMENT_CALCULATION_VERSION } = require('../../dist/src/modules/club/club-gift-settlement');
 const { settlementPostings } = require('../../dist/src/modules/club/club-settlement-close');
 const { ClubSettlementEvidenceService } = require('../../dist/src/modules/club/club-settlement-evidence.service');
@@ -120,7 +122,11 @@ function makeDocuments(plan, rule, through, accounts) {
   const requestedGiftTimes = daily * length;
   const dispatchFeeCents = 3 + choose(key, 'dispatch-fee', 5);
   const unitPriceCents = Math.max(40, rule.clubFeeCents + dispatchFeeCents + 10) + 5 * choose(key, 'price', 7);
-  const giftSegments = [{ period, paidGiftTimes: requestedGiftTimes, dailyGiftTimes: daily, unitPriceCents }];
+  const startDate = businessDate(plan.start);
+  const endDate = businessDate(plan.last);
+  const suborderId = giftSuborderId(id.toHexString(), 'paid', 0);
+  const terms = { period, paidGiftTimes: requestedGiftTimes, dailyGiftTimes: daily, startDate, endDate };
+  const giftSegments = [{ ...terms, unitPriceCents, suborderId }];
   const pricing = { basis: 'gift_times', priceUnit: 'gift_times', revision: 1, dispatchFeeCents, segments: [], giftSegments };
   const amount = calculateGiftQuote(giftSegments).amountCents;
   const direct = source === 'direct_dispatch';
@@ -131,10 +137,11 @@ function makeDocuments(plan, rule, through, accounts) {
     dispatcherUserId: dispatcher, dispatchStatus: direct ? 'draft' : 'pending',
     ...(direct ? { dispatcherAssignment: 'creator', selectedCustomerUserId: customer.id } :
       { dispatcherAssignment: 'customer_selected', requestedDispatcherUserId: dispatcher }),
-    heartDelivery: { requestedGiftTimes, deliveryPeriodPreference: period, agreedDeadline: businessDate(plan.last),
+    heartDelivery: { requestedGiftTimes, requestedSuborders: [terms], deliveryPeriodPreference: period, agreedDeadline: endDate,
       estimatedReceivedHearts: requestedGiftTimes, estimatedReceivedHeartsDerived: true },
     shares: [], pricing: { ...pricing, ruleVersion: rule.version },
   };
+  order.giftSuborders = rebuildGiftSuborders(order);
   const reports = [];
   if (stage === 'pending' && choose(key, 'awaiting-receipt', 2) === 0) return { order, reports };
   order.receipt = { requestId: requestId(key, 'receipt'), receivedByUserId: dispatcher, recordedByUserId: dispatcher,
@@ -151,11 +158,9 @@ function makeDocuments(plan, rule, through, accounts) {
   // This is a historical fixture. Its publication can be referenced without queueing a device or inbox broadcast.
   order.publication = { id: objectId(key, 'publication', order.publishedAt), clubId, orderId: id,
     publishedAt: order.publishedAt, nextAttemptAt: order.publishedAt, pending: false, recipientUserIds: [] };
-  const startDate = businessDate(plan.start);
-  const endDate = businessDate(plan.last);
   const directed = plan.directed ? plan.workers.map(({ member, quantity }) =>
     ({ userId: member.id, dailyGiftTimes: quantity, startDate, endDate })) : [];
-  const schedule = [{ segmentIndex: 0, startDate, endDate, openToClaim: !plan.directed, directed }];
+  const schedule = [{ segmentIndex: 0, suborderId, startDate, endDate, openToClaim: !plan.directed, directed }];
   order.giftPublicationScheduleFingerprint = giftDispatchFingerprint(schedule);
   const state = order.giftDispatch = { ...emptyGiftDispatch(), segments: buildGiftSegments(schedule, giftSegments) };
   const segment = state.segments[0];
@@ -189,9 +194,9 @@ function makeDocuments(plan, rule, through, accounts) {
       ])).digest('hex');
       reports.push({ _id: reportId, originalId: reportId, version: 1, kind: 'daily', priceUnit: 'gift_times', clubId,
         orderId: id, userId: member.id, requestId: requestId(key, 'report-' + member.id + dateLabel), requestHash,
-        shareId, accountId, accountName: personal.name, accountLocalId: personal.localId, personalAccountId: personal.id,
+        shareId, suborderId, accountId, accountName: personal.name, accountLocalId: personal.localId, personalAccountId: personal.id,
         memberNickname: member.nickname, recipientGameAccount: order.recipientGameAccount, businessDate: dateLabel,
-        submittedAt, lines: [{ shareId, period, quoteSegment: 1, giftTimes: quantity, receivedHearts: quantity }], receivedHearts: quantity });
+        submittedAt, lines: [{ shareId, suborderId, period, quoteSegment: 1, giftTimes: quantity, receivedHearts: quantity }], receivedHearts: quantity });
     }
   }
   order.fulfillmentRevision = 2 * plan.workers.length + reports.length;
@@ -223,6 +228,17 @@ async function persistReports(models, order, reports) {
   }
   const actual = await models.reports.find({ orderId: order._id }).sort({ _id: 1 }).lean();
   reports.sort((a, b) => a._id.toHexString().localeCompare(b._id.toHexString()));
+  // An earlier interrupted batch may have staged v6 reports before their parent became visible.
+  assert.equal(actual.length, reports.length, '历史日报数量与该批次不一致 ' + order._id);
+  for (const [index, previous] of actual.entries()) {
+    if (previous.suborderId !== undefined) continue;
+    const { suborderId, lines, ...fields } = reports[index];
+    const oldLines = lines.map(({ suborderId: _child, ...line }) => line);
+    assert.deepEqual(previous, { ...fields, lines: oldLines }, '暂存的旧日报与该批次不一致 ' + order._id);
+    await models.reports.collection.updateOne({ _id: previous._id, orderId: order._id, suborderId: { $exists: false }, lines: previous.lines },
+      { $set: { suborderId, lines } }, durable);
+    actual[index] = await models.reports.findById(previous._id).lean();
+  }
   assert.deepEqual(actual, reports, '历史日报与该批次不一致 ' + order._id);
   return actual;
 }
@@ -232,6 +248,13 @@ async function freezeCalculation(models, evidence, order, calculation) {
   assert.equal(calculation.totals.differenceCents, 0);
   assert.deepEqual(calculation.issues, []);
   const version = GIFT_SETTLEMENT_CALCULATION_VERSION;
+  const legacy = await models.calculations.findOne({ clubId, orderId: order._id, version: 6 }).lean();
+  if (legacy) {
+    const verified = await evidence.read(clubId, order._id, legacy._id);
+    assert.deepEqual(verified.calculation, monthCalculationAtVersion(calculation, 6), '暂存的 v6 计算单与账务复算不符 ' + order._id);
+    assert.equal(+legacy.calculatedAt, +order.updatedAt + 5 * minute);
+    return { id: legacy._id, version: legacy.version, calculatedAt: legacy.calculatedAt };
+  }
   // Same wire format as ClubSettlementEvidenceService.save. Supplying calculatedAt
   // here keeps the header immutable and historically dated from its first write.
   const bytes = Buffer.from(JSON.stringify(calculation));

@@ -4,7 +4,9 @@ import type { GiftExecutionAccount } from '@sky-club/common';
 import { isObjectIdOrHexString, Model, QueryFilter, Types } from 'mongoose';
 import { EmployeeService } from '../employee/employee.service';
 import { ClubDirectoryService } from './club-directory.service';
-import type { GiftDispatchState, StoredGiftExecutionAccount, StoredGiftShare } from './club-gift-allocation';
+import { giftSubordersByShare, type GiftDispatchState, type StoredGiftExecutionAccount, type StoredGiftShare } from './club-gift-allocation';
+import { giftSuborderWindowUpdates, resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
+import { giftSuborderStoppedAt } from './club-gift-termination';
 import { ClubOrder } from './club-order.schema';
 
 export const publishedGiftOrder = {
@@ -45,28 +47,37 @@ export function canProposeGiftPrice(order: ClubOrder) {
     acceptsGiftExecution({ ...order, giftPriceAdjustmentState: undefined }));
 }
 
+export function acceptsGiftSuborderExecution(order: ClubOrder, suborderId: string) {
+  return acceptsGiftExecution(order) && !giftSuborderStoppedAt(order, suborderId);
+}
+
 export async function saveGiftDispatch(
   orders: Model<ClubOrder>, order: ClubOrder, scope: QueryFilter<ClubOrder>, state: GiftDispatchState,
+  configured?: GiftDispatchState['segments'],
 ) {
   const { modifiedCount } = await orders.updateOne({
     ...scope, _id: order._id, pendingDailyReport: null,
     fulfillmentRevision: order.fulfillmentRevision ?? { $in: [null, 0] },
-  }, { $set: { giftDispatch: state }, $inc: { fulfillmentRevision: 1 } }, { writeConcern: { w: 'majority', j: true } });
+  }, { $set: { giftDispatch: state, ...(configured && giftSuborderWindowUpdates(order, configured)) },
+    $inc: { fulfillmentRevision: 1 } }, { writeConcern: { w: 'majority', j: true } });
   return modifiedCount === 1;
 }
 
 function accountView({
   customerUserId: _customerUserId, customerNickname: _customerNickname, linkedAt, ...account
-}: StoredGiftExecutionAccount): GiftExecutionAccount {
-  return { ...account, linkedAt: linkedAt.toISOString() };
+}: StoredGiftExecutionAccount, subordersByShare: ReadonlyMap<string, string>, suborderId?: string): GiftExecutionAccount {
+  const suborderIds = [...new Set(account.shareIds.flatMap(id => subordersByShare.get(id) ?? []))];
+  return { ...account, linkedAt: linkedAt.toISOString(), suborderIds, ...(suborderId ? { suborderId } : {}) };
 }
 
 export function giftExecutionAccounts(order: ClubOrder, userId: string) {
-  return (order.giftDispatch?.executionAccounts ?? []).filter(account => account.userId === userId).map(accountView);
+  const subordersByShare = giftSubordersByShare(order);
+  return (order.giftDispatch?.executionAccounts ?? []).filter(account => account.userId === userId)
+    .map(account => accountView(account, subordersByShare));
 }
 
-function requireWritableShare(order: ClubOrder, share: StoredGiftShare) {
-  if (!acceptsGiftExecution(order) || !share.days.some(day => day.dailyGiftTimes > 0)) {
+function requireWritableShare(order: ClubOrder, share: StoredGiftShare, suborderId: string) {
+  if (!acceptsGiftSuborderExecution(order, suborderId) || !share.days.some(day => day.dailyGiftTimes > 0)) {
     throw new ConflictException('本单或该份额已停止执行');
   }
   if (order.pendingDailyReport) throw new ServiceUnavailableException('履约正在更新，请重试本次操作');
@@ -82,21 +93,24 @@ export class ClubGiftExecutionService {
     private readonly employee: EmployeeService,
   ) {}
 
-  async linkAccount(clubId: string, userId: string, orderId: string, shareId: string, personalAccountId: string) {
+  async linkAccount(clubId: string, userId: string, orderId: string, shareId: string, personalAccountId: string, requestedSuborderId?: string) {
     await this.directory.requireMember(clubId, userId);
     for (let attempt = 0; attempt < 16; attempt++) {
-      const { order, state, share } = await this.getShare(clubId, userId, orderId, shareId);
+      const { order, state, share, segmentIndex } = await this.getShare(clubId, userId, orderId, shareId);
+      const index = resolveSuborderIndex(order, { segmentIndex, suborderId: requestedSuborderId });
+      const suborderId = suborderIdAt(order, index);
+      const subordersByShare = giftSubordersByShare(order);
       const accounts = state.executionAccounts ??= [];
       const prior = accounts.find(account => account.userId === userId &&
         account.personalAccountId === personalAccountId && account.recipientGameAccount === order.recipientGameAccount);
-      if (prior?.shareIds.includes(share.id)) return accountView(prior);
-      requireWritableShare(order, share);
+      if (prior?.shareIds.includes(share.id)) return accountView(prior, subordersByShare, suborderId);
+      requireWritableShare(order, share, suborderId);
 
       const personal = this.employee.findLinkableGameAccount(userId, personalAccountId);
       if (!personal) throw new NotFoundException('该个人送心号已不可用，请刷新后选择');
       if (prior) {
         prior.shareIds.push(share.id);
-        if (await saveGiftDispatch(this.orders, order, writableGiftDispatch, state)) return accountView(prior);
+        if (await saveGiftDispatch(this.orders, order, writableGiftDispatch, state)) return accountView(prior, subordersByShare, suborderId);
         continue;
       }
 
@@ -116,7 +130,7 @@ export class ClubGiftExecutionService {
         recipientGameAccount: order.recipientGameAccount,
       };
       accounts.push(account);
-      if (await saveGiftDispatch(this.orders, order, writableGiftDispatch, state)) return accountView(account);
+      if (await saveGiftDispatch(this.orders, order, writableGiftDispatch, state)) return accountView(account, subordersByShare, suborderId);
     }
     throw retry();
   }
@@ -130,9 +144,10 @@ export class ClubGiftExecutionService {
       'giftDispatch.segments.shares': { $elemMatch: { id: shareId.toLowerCase(), userId } },
     }).lean();
     const state = order?.giftDispatch;
-    const share = state?.segments.flatMap(segment => segment.shares)
-      .find(item => item.id === shareId.toLowerCase() && item.userId === userId);
-    if (!order || !state || !share) throw new NotFoundException('该承接份额不存在');
-    return { order, state, share };
+    const matching = (item: StoredGiftShare) => item.id === shareId.toLowerCase() && item.userId === userId;
+    const segment = state?.segments.find(item => item.shares.some(matching));
+    const share = segment?.shares.find(matching);
+    if (!order || !state || !segment || !share) throw new NotFoundException('该承接份额不存在');
+    return { order, state, share, segmentIndex: segment.segmentIndex };
   }
 }

@@ -2,7 +2,9 @@ import type { GiftShare } from '@sky-club/common';
 import type { QueryFilter } from 'mongoose';
 import { activeGiftSegments, giftShareView } from './club-gift-allocation';
 import { eligiblePromotionalFacts, giftProgress, type GiftDayFact } from './club-gift-delivery';
-import { giftExecutionAccounts, giftHistoryScopes } from './club-gift-execution.service';
+import { acceptsGiftSuborderExecution, giftExecutionAccounts, giftHistoryScopes } from './club-gift-execution.service';
+import { suborderIdAt } from './club-gift-suborders';
+import { giftSuborderStoppedAt } from './club-gift-termination';
 import type { ClubOrder } from './club-order.schema';
 
 export function personalAssignmentScope(clubId: string, userId: string): QueryFilter<ClubOrder> {
@@ -32,7 +34,8 @@ export function giftAssignment(
   // Promotion eligibility uses all paid performance. Only the caller's result is returned.
   const progress = giftProgress(order, userId, eligiblePromotionalFacts(order, facts));
   const pending = order.pendingDailyReport?.userId === userId;
-  const stopped = order.giftPriceAdjustmentState === 'stopped' || !!(order as ClubOrder & { giftTermination?: unknown }).giftTermination;
+  const stopped = order.giftPriceAdjustmentState === 'stopped' || !!order.giftTermination ||
+    (progress.shares.length > 0 && progress.shares.every(share => giftSuborderStoppedAt(order, share.suborderId)));
   return {
     id: order._id.toHexString(),
     priceUnit: 'gift_times' as const,
@@ -72,12 +75,14 @@ export function giftAssignmentDetail(
   return {
     ...summary,
     segments: (order.giftDispatch?.segments ?? []).flatMap(segment => {
+      const suborderId = suborderIdAt(order, segment.segmentIndex);
       const shares = segment.shares.filter(share => share.userId === userId).map(share => ({
-        ...giftShareView(share, segment.offers),
+        ...giftShareView(share, segment.offers), suborderId,
         executionGameAccounts: accountsByShare.get(share.id) ?? [],
       }));
       return shares.length ? [{
-        segmentIndex: segment.segmentIndex,
+        segmentIndex: segment.segmentIndex, suborderId,
+        canSubmitDaily: acceptsGiftSuborderExecution(order, suborderId),
         startDate: segment.startDate,
         endDate: segment.endDate,
         quotePeriod: quotes[segment.segmentIndex]?.period,

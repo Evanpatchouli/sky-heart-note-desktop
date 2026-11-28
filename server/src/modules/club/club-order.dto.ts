@@ -1,5 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsISO8601,
   IsIn,
   IsInt,
   IsMongoId,
@@ -10,16 +14,21 @@ import {
   Max,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import {
   COMMISSION_BASES,
   DELIVERY_PERIOD_PREFERENCES,
+  BUSINESS_DATE_PATTERN,
+  MAX_GIFT_SUBORDERS_PER_ORDER,
+  PRICING_PERIODS,
   USER_ID_PATTERN,
   personalAssignmentSortKeys,
   personalAssignmentStatuses,
   serviceBusinessLabels,
   type CommissionBasis,
   type DeliveryPeriodPreference,
+  type PricingPeriod,
   type ServiceBusinessType,
   type PersonalAssignmentSortKey,
 } from '@sky-club/common';
@@ -39,13 +48,46 @@ export class AssignDispatcherDto extends OrderRequestDto {
   dispatcherUserId: string;
 }
 
+class RequestedGiftSuborderDto {
+  @IsIn(PRICING_PERIODS)
+  period: PricingPeriod;
+
+  @IsInt()
+  @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
+  paidGiftTimes: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
+  dailyGiftTimes: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(BUSINESS_DATE_PATTERN)
+  @IsISO8601({ strict: true })
+  startDate?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(BUSINESS_DATE_PATTERN)
+  @IsISO8601({ strict: true })
+  endDate?: string;
+}
+
 class CreateOrderDto extends OrderRequestDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_GIFT_SUBORDERS_PER_ORDER)
+  @ValidateNested({ each: true })
+  @Type(() => RequestedGiftSuborderDto)
+  suborders?: RequestedGiftSuborderDto[];
+
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @Length(1, 120)
   recipientGameAccount: string;
 
-  @ValidateIf((order, value) => value !== undefined || order.requestedHearts === undefined)
+  @ValidateIf((order, value) => value !== undefined || (order.requestedHearts === undefined && order.suborders === undefined))
   @IsInt()
   @Min(1)
   @Max(Number.MAX_SAFE_INTEGER)

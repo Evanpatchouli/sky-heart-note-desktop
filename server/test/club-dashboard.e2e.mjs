@@ -56,7 +56,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   const metricRows = async (metric, actor) => (await list({ metric }, actor)).items;
   const ids = rows => rows.map(row => row.orderId).sort();
   async function detailRow(id, actor = operations) {
-    const { dispatchSegments, members, reportedGiftTimes, pricing, finance, ...row } = await detail(id, actor);
+    const { dispatchSegments, suborders, members, reportedGiftTimes, pricing, finance, ...row } = await detail(id, actor);
     return row;
   }
 
@@ -138,6 +138,7 @@ test('运营总览按权限、来源和业务状态汇总，并与订单及资�
   await list({ ...pendingDirect, dispatcherUserId: 'AB' }, operations, 400);
   assert.deepEqual(ids(await metricRows('attention', operations)), [unassigned.id, normal.id, refused.id].sort());
   const identity = await detail(normal.id, operations);
+  assert.deepEqual(identity.suborders, normal.suborders);
   assert.equal(identity.status, 'draft');
   assert.deepEqual((await supervision({ status: 'draft' })).items, [{ ...await detailRow(normal.id), businessType: 'heart_delivery' }]);
   assert.deepEqual(ids((await supervision({ status: 'pending_dispatch' })).items), [refused.id]);

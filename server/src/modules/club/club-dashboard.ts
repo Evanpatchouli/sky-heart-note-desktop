@@ -4,6 +4,8 @@ import type { DailyReport } from './club-delivery.schema';
 import { activeGiftSegments, giftSegmentView } from './club-gift-allocation';
 import { addCounts, deliveredGiftTimesBySegment, emptyCounts, factCounts, type GiftDayFact } from './club-gift-delivery';
 import { acceptsGiftExecution } from './club-gift-execution.service';
+import { allGiftSubordersStopped, giftSuborderStoppedAt } from './club-gift-termination';
+import { suborderIdAt } from './club-gift-suborders';
 import { deliveryTarget } from './club-order-pricing';
 import type { ClubOrder } from './club-order.schema';
 import { terminationView } from './club-termination';
@@ -48,10 +50,13 @@ export function dashboardOrder(order: ClubOrder, facts: GiftDayFact[], legacyRep
   const active = gift ? activeGiftSegments(order) : [];
   const pricing = order.receipt?.quote ?? order.pricing;
   const quotes = gift && !active.length ? giftFulfillmentSegments(pricing?.giftSegments ?? [], pricing?.promotions) : active;
+  const configured = new Set((order.giftDispatch?.segments ?? []).map(segment => segment.segmentIndex));
+  const hasUnpublishedGiftSuborder = gift && order.dispatchStatus === 'published' && active.some((child, index) =>
+    giftSegmentTimes(child) > 0 && !configured.has(index) && !giftSuborderStoppedAt(order, suborderIdAt(order, index)));
   const claimableGiftTimes = gift && order.dispatchStatus === 'published' && accepting
     ? (order.giftDispatch?.segments ?? []).reduce((sum, segment) => {
       const quote = quotes[segment.segmentIndex];
-      if (!quote) return sum;
+      if (!quote || giftSuborderStoppedAt(order, suborderIdAt(order, segment.segmentIndex))) return sum;
       const directed = segment.offers.reduce((total, offer) => total + (offer.accepted ? 0 : offer.giftTimes), 0);
       return sum + giftSegmentView(segment, quote).publicRemainingGiftTimes + directed;
     }, 0) : 0;
@@ -73,7 +78,8 @@ export function dashboardOrder(order: ClubOrder, facts: GiftDayFact[], legacyRep
     claimableGiftTimes: dashboardNumber(claimableGiftTimes),
     deliveredGiftTimes: deliveredGiftTimes === null ? null : dashboardNumber(deliveredGiftTimes),
     knownReceivedHearts: dashboardNumber(counts.hearts), knownReceivedLines: counts.known, unknownReceivedLines: counts.unknown,
-    pendingDispatch: !!order.dispatcherUserId && (order.dispatchStatus === 'draft' || order.dispatchStatus === 'pending') && accepting,
+    pendingDispatch: !!order.dispatcherUserId && accepting && !allGiftSubordersStopped(order) &&
+      (order.dispatchStatus === 'draft' || order.dispatchStatus === 'pending' || hasUnpublishedGiftSuborder),
     actionLabel: actions.length ? actions.map(action => dashboardOrderStatuses[action]).join('、') : null,
   };
 }
@@ -133,8 +139,9 @@ function orderStatus(
   if (actions.length) return actions[0];
   if (order.closedAt) return 'closed';
   const legacyStop = terminationView(order);
-  const giftStopped = order.giftTermination || order.giftPriceAdjustmentState === 'stopped';
+  const giftStopped = order.giftTermination || order.giftPriceAdjustmentState === 'stopped' || allGiftSubordersStopped(order);
   const recordedGiftRefund = order.giftTermination?.refunds.length ||
+    (giftStopped && order.giftSuborderTerminations?.some(stop => stop.refunds.length > 0)) ||
     (giftStopped && order.giftPriceAdjustments?.at(-1)?.payments.some(payment => payment.kind === 'refund'));
   if (giftStopped || legacyStop || order.priceAdjustment?.state === 'refunded') {
     return recordedGiftRefund || legacyStop?.refundedCents || order.priceAdjustment?.state === 'refunded' ? 'refunded' : 'stopped';

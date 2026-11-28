@@ -2,6 +2,8 @@ import { giftFulfillmentSegments, type CommissionRule, type DashboardOrderDetail
 import { dashboardNumber, giftReceived, legacyReportCounts } from './club-dashboard';
 import type { DailyReport } from './club-delivery.schema';
 import { activeGiftSegments, giftMemberAllocations } from './club-gift-allocation';
+import { giftSubordersFor } from './club-gift-suborders';
+import { giftSuborderStoppedAt } from './club-gift-termination';
 import { addCounts, eligiblePromotionalFacts, emptyCounts, giftFactsByShare, giftSharePerformance, type GiftDayFact } from './club-gift-delivery';
 import { calculateCustomerQuote } from './club-order-pricing';
 import type { ClubOrder } from './club-order.schema';
@@ -46,6 +48,15 @@ function dashboardFinance(order: ClubOrder, row: DashboardOrderRow, calculation:
       id: order.giftTermination.id, amount: calculation.termination.stoppedGiftTimes, reason: order.giftTermination.reason ?? null,
       refundBasisCents: calculation.termination.refundDueCents,
     });
+    for (const segment of calculation?.segments ?? []) {
+      const stop = segment.termination;
+      if (!stop || !segment.suborderId) continue;
+      changes.push({
+        id: stop.id, suborderId: segment.suborderId, amount: stop.stoppedGiftTimes,
+        reason: stop.change?.reason ?? stop.reason ?? null, refundBasisCents: stop.refundDueCents,
+        refundedCents: stop.refundedCents, refundRemainingCents: stop.refundRemainingCents,
+      });
+    }
     for (const adjustment of calculation?.adjustments ?? []) {
       if (adjustment.kind === 'customer_compensation' && adjustment.status === 'approved') changes.push({
         id: adjustment.id, amount: null, reason: adjustment.reason, refundBasisCents: adjustment.amountCents,
@@ -57,7 +68,7 @@ function dashboardFinance(order: ClubOrder, row: DashboardOrderRow, calculation:
       refundDueCents: cash ? cash.refundDueCents : 0, refundedCents: cash ? cash.refundedCents : 0,
       refundRemainingCents: cash ? cash.refundRemainingCents : 0, netReceivedCents: cash?.netReceivedCents ?? null, changes,
       hasSettlement: order.dispatchStatus === 'published' && order.dispatchPricing?.priceUnit === 'gift_times' ||
-        ['draft', 'pending'].includes(order.dispatchStatus) && !!order.giftTermination && order.receipt?.quote.priceUnit === 'gift_times',
+        ['draft', 'pending'].includes(order.dispatchStatus) && !!(order.giftTermination || order.giftSuborderTerminations?.length) && order.receipt?.quote.priceUnit === 'gift_times',
     };
   }
 
@@ -156,8 +167,15 @@ export function dashboardOrderDetail(
     period: segment.period, paid: segment.hearts, promotional: segment.giftHearts ?? 0,
     ...(finance ? { unitPriceCents: segment.unitPriceCents } : {}),
   }));
+  const suborders = gift ? giftSubordersFor(order).map(suborder => {
+    const { unitPriceCents, ...contract } = suborder;
+    const stoppedAt = giftSuborderStoppedAt(order, suborder.id);
+    return { ...contract, ...(finance && unitPriceCents !== undefined ? { unitPriceCents } : {}),
+      ...(stoppedAt ? { stoppedAt } : {}) };
+  }) : undefined;
   return {
     ...row, dispatchSegments, members: memberProgress(order, activeQuotes, facts, reports),
+    ...(suborders?.length ? { suborders } : {}),
     reportedGiftTimes: gift ? dashboardNumber(giftReceived(facts).times) : null,
     pricing: {
       stage: locked ? 'published' : quoted ? 'quote' : 'unquoted', revision: quote?.revision ?? null,

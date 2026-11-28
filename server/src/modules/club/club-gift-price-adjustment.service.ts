@@ -9,9 +9,11 @@ import { moveRepricedGifts } from './club-gift-allocation';
 import { emptyCounts, addCounts, deliveredGiftTimesBySegment, factCounts, giftDayFacts, receivedHearts, type GiftDayFact } from './club-gift-delivery';
 import { canProposeGiftPrice } from './club-gift-execution.service';
 import { giftPriceAmendmentView, giftPriceSegments, giftUnfulfilledAmount, type StoredGiftPriceAdjustment } from './club-gift-price-basis';
-import { couponCanBeReturned } from './club-gift-termination';
-import type { DecideGiftPriceAdjustmentDto, GiftPriceAdjustmentActionDto, ProposeGiftPriceAdjustmentDto, RecordGiftPricePaymentDto } from './club-gift-price-adjustment.dto';
+import { couponCanBeReturned, giftSuborderStoppedAt } from './club-gift-termination';
+import { giftSuborderId, rebuildGiftSuborders, resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
+import type { DecideGiftPriceAdjustmentDto, GiftPriceAdjustmentActionDto, GiftPriceShiftDto, ProposeGiftPriceAdjustmentDto, RecordGiftPricePaymentDto } from './club-gift-price-adjustment.dto';
 import { ClubOrder } from './club-order.schema';
+import { requireGiftRefundCash } from './club-settlement-cash';
 
 const durable = { writeConcern: { w: 'majority', j: true } } as const;
 
@@ -23,8 +25,10 @@ function actionInput({ adjustmentId, expectedRevision, requestId }: GiftPriceAdj
   return { adjustmentId: adjustmentId.toLowerCase(), expectedRevision, requestId };
 }
 
-function shiftInput({ quoteSegment, giftTimes, targetPeriod, targetUnitPriceCents }: GiftPriceShift): GiftPriceShift {
-  return { quoteSegment, giftTimes, targetPeriod, targetUnitPriceCents };
+function shiftInput(order: ClubOrder, input: GiftPriceShiftDto): GiftPriceShift {
+  const { suborderId, quoteSegment, giftTimes, targetPeriod, targetUnitPriceCents } = input;
+  const index = resolveSuborderIndex(order, { suborderId, segmentIndex: quoteSegment === undefined ? undefined : quoteSegment - 1 });
+  return { quoteSegment: index + 1, giftTimes, targetPeriod, targetUnitPriceCents };
 }
 
 function pastTime(occurredAt: string) {
@@ -45,6 +49,8 @@ function calculatePreview(order: ClubOrder, shift: GiftPriceShift, facts: GiftDa
   const basis = giftPriceSegments(order);
   const source = basis[shift.quoteSegment - 1]?.segment;
   if (!source?.paidGiftTimes) throw new BadRequestException('请选择仍有付费次数的计价段');
+  if (giftSuborderStoppedAt(order, suborderIdAt(order, shift.quoteSegment - 1)))
+    throw new ConflictException('已停送的子单不能改价');
   const total = emptyCounts();
   for (const fact of facts) addCounts(total, factCounts(fact));
   const deliveredBySegment = deliveredGiftTimesBySegment(order, facts);
@@ -76,7 +82,7 @@ function calculatePreview(order: ClubOrder, shift: GiftPriceShift, facts: GiftDa
     refundIfDeclinedCents: refund,
   };
   return {
-    ...values,
+    ...values, suborderId: suborderIdAt(order, shift.quoteSegment - 1),
     adjustmentReview: unavailable ? { unavailable } : { version: digest([
       order._id, order.customerUserId, order.fulfillmentRevision ?? 0, order.continuationRevision ?? 0, values,
     ]) },
@@ -107,10 +113,10 @@ export class ClubGiftPriceAdjustmentService {
     return giftDayFacts(this.orders.db.collection('club_daily_reports'), order);
   }
 
-  async preview(clubId: string, userId: string, orderId: string, input: GiftPriceShift) {
+  async preview(clubId: string, userId: string, orderId: string, input: GiftPriceShiftDto) {
     await this.directory.requireMember(clubId, userId);
     const order = await this.find({ clubId, dispatcherUserId: userId }, orderId);
-    return calculatePreview(order, shiftInput(input), await this.facts(order));
+    return calculatePreview(order, shiftInput(order, input), await this.facts(order));
   }
 
   private async refundDue(order: ClubOrder) {
@@ -122,7 +128,8 @@ export class ClubGiftPriceAdjustmentService {
   }
 
   private async replay(order: ClubOrder, id: string, hash: string) {
-    if (order.giftTermination?.requests.some(request => request.id === id))
+    if (order.giftTermination?.requests.some(request => request.id === id) ||
+        order.giftSuborderTerminations?.some(stop => stop.requests.some(request => request.id === id)))
       throw new ConflictException('同一请求标识已用于本单的停送或退款登记');
     const history = order.giftPriceAdjustments ?? [];
     const index = history.findIndex(adjustment => adjustment.requests.some(request => request.id === id));
@@ -136,6 +143,8 @@ export class ClubGiftPriceAdjustmentService {
   private async write(order: ClubOrder, scope: QueryFilter<ClubOrder>,
     history: StoredGiftPriceAdjustment[], requestId: string, hash: string, giftDispatch = order.giftDispatch) {
     const state = history.at(-1)!.state;
+    const nextOrder = { ...order, giftPriceAdjustments: history, giftPriceAdjustmentState: state, giftDispatch };
+    const giftSuborders = rebuildGiftSuborders(nextOrder);
     const stoppedAt = state === 'stopped' && order.giftPriceAdjustmentState !== 'stopped' &&
       order.activePromotionCouponId && couponCanBeReturned(order, await this.facts(order)) ? history.at(-1)!.decision!.recordedAt : undefined;
     const { modifiedCount } = await this.orders.updateOne({
@@ -145,12 +154,12 @@ export class ClubGiftPriceAdjustmentService {
       fulfillmentRevision: order.fulfillmentRevision ?? { $in: [null, 0] },
       continuationRevision: order.continuationRevision ?? { $in: [null, 0] },
     }, {
-      $set: { giftPriceAdjustments: history, giftPriceAdjustmentState: state, giftDispatch,
+      $set: { giftPriceAdjustments: history, giftPriceAdjustmentState: state, giftDispatch, giftSuborders,
         ...(stoppedAt ? { promotionCouponReturnedAt: stoppedAt } : {}) },
       ...(stoppedAt ? { $unset: { activePromotionCouponId: 1 } } : {}),
       $inc: { fulfillmentRevision: 1 },
     }, durable);
-    if (modifiedCount) return (await this.view({ ...order, giftPriceAdjustments: history, giftPriceAdjustmentState: state })).priceAdjustment!;
+    if (modifiedCount) return (await this.view({ ...nextOrder, giftSuborders })).priceAdjustment!;
     const latest = await this.find(scope, order._id.toHexString());
     const replay = await this.replay(latest, requestId, hash);
     if (replay) return replay;
@@ -162,7 +171,7 @@ export class ClubGiftPriceAdjustmentService {
     const scope = { clubId, dispatcherUserId: userId };
     const order = await this.find(scope, orderId);
     const { reason, requestId, expectedVersion } = input;
-    const shift = shiftInput(input);
+    const shift = shiftInput(order, input);
     const hash = digest(['propose', userId, reason, expectedVersion, shift]);
     const prior = await this.replay(order, requestId, hash);
     if (prior) return prior;
@@ -237,8 +246,15 @@ export class ClubGiftPriceAdjustmentService {
             byDate.set(fact._id.businessDate, Number(factCounts(fact).times));
             byShare.set(id, byDate);
           }
-          moveRepricedGifts(order.giftDispatch!, sourceIndex, basis[sourceIndex].segment, basis.length, shift.giftTimes, byShare);
+          if (giftSuborderStoppedAt(order, suborderIdAt(order, sourceIndex)))
+            throw new ConflictException('已停送的子单不能补价续送');
+          const destinationId = giftSuborderId(order._id.toHexString(), 'adjustment', change.requestId);
+          if (order.giftDispatch) {
+            moveRepricedGifts(order.giftDispatch, sourceIndex, basis[sourceIndex].segment, basis.length, shift.giftTimes, byShare,
+              destinationId);
+          }
           change.newQuoteSegment = basis.length + 1;
+          change.newSuborderId = destinationId;
           change.state = 'continuing';
         } else {
           if (change.state !== 'stopped') throw new ConflictException('此改价未进入拒补停送');
@@ -246,6 +262,7 @@ export class ClubGiftPriceAdjustmentService {
           const refunded = change.payments.reduce((sum, item) => sum + item.amountCents, 0);
           if (amountCents > refundDueAtRecordingCents - refunded)
             throw new ConflictException('实退金额不能超过该笔拒补订单的待退余额');
+          requireGiftRefundCash(order, amountCents);
         }
         const payment: GiftPricePayment = {
           kind, amountCents, reason: reason ?? change.reason, occurredAt: occurred,

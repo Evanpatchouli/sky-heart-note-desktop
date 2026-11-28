@@ -1,4 +1,5 @@
 import type { GiftPriceSegment } from './club-pricing';
+import type { GiftSuborder } from './club-gift-suborders';
 
 export interface GiftWindow {
   startDate: string;
@@ -11,7 +12,8 @@ export interface GiftDirectedAssignment extends GiftWindow {
 }
 
 export interface GiftSegmentDispatchInput extends GiftWindow {
-  segmentIndex: number;
+  segmentIndex?: number;
+  suborderId?: string;
   openToClaim: boolean;
   directed: GiftDirectedAssignment[];
 }
@@ -21,6 +23,7 @@ export interface GiftDayAllocation extends GiftWindow {
 }
 
 export interface GiftOffer extends GiftDirectedAssignment {
+  suborderId?: string;
   schedule: GiftDayAllocation[];
   id: string;
   giftTimes: number;
@@ -38,9 +41,12 @@ export interface GiftExecutionAccount {
   recipientGameAccount: string;
   linkedAt: string;
   shareIds: string[];
+  suborderId?: string;
+  suborderIds?: string[];
 }
 
 export interface GiftShare extends GiftDirectedAssignment {
+  suborderId?: string;
   schedule: GiftDayAllocation[];
   id: string;
   kind: 'public' | 'directed';
@@ -54,6 +60,7 @@ export interface GiftShare extends GiftDirectedAssignment {
 }
 
 export interface GiftClaimResult {
+  suborderId?: string;
   shareId?: string;
   requestedDailyGiftTimes: number;
   additionalRequestedDailyGiftTimes?: number;
@@ -70,6 +77,9 @@ export interface GiftDispatchSegment extends GiftWindow {
   wageCents?: number;
   confirmed?: boolean;
   segmentIndex: number;
+  suborderId?: string;
+  acceptingClaims?: boolean;
+  claimBlockReason?: string;
   quotePeriod?: GiftPriceSegment['period'];
   promotionalGiftTimes?: number;
   openToClaim: boolean;
@@ -93,12 +103,20 @@ export interface GiftAllocationTotals {
 
 export interface GiftDispatchPreparation {
   quotes: GiftPriceSegment[];
+  suborders: GiftSuborder[];
   segments: (GiftDispatchSegment & {
     memberAllocations: { userId: string; giftTimes: number; schedule: GiftDayAllocation[] }[];
   })[];
   acceptingClaims: boolean;
   totals: GiftAllocationTotals;
-  segmentTotals: (GiftAllocationTotals & { segmentIndex: number; configured: boolean; window?: GiftWindow })[];
+  segmentTotals: (GiftAllocationTotals & {
+    segmentIndex: number;
+    suborderId: string;
+    configured: boolean;
+    acceptingClaims: boolean;
+    claimBlockReason?: string;
+    window?: GiftWindow;
+  })[];
   candidates: { userId: string; nickname: string | null }[];
 }
 

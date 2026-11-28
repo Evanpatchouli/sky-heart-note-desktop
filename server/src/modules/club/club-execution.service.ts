@@ -50,11 +50,13 @@ export class ClubExecutionService {
     orderId: string,
     shareId: string,
     personalAccountId: string,
+    suborderId?: string,
   ) {
     await this.directory.requireMember(clubId, userId);
     if (await this.isGiftTimesOrder(clubId, orderId)) {
-      return this.giftExecution.linkAccount(clubId, userId, orderId, shareId, personalAccountId);
+      return this.giftExecution.linkAccount(clubId, userId, orderId, shareId, personalAccountId, suborderId);
     }
+    if (suborderId !== undefined) throw new BadRequestException('该订单使用历史按颗承接份额');
     const { order, share } = await this.getShare(
       clubId,
       userId,

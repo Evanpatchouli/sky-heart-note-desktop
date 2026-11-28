@@ -1,4 +1,4 @@
-import { Descriptions, Flex, Grid, Typography } from "antd";
+import { Descriptions, Flex, Grid, Tag, Typography } from "antd";
 import { FilterableTable } from "@/components/FilterableTable";
 import { commissionBasisLabel, deliveryPeriodPreferenceLabel, type DashboardOrderDetail, type GiftDayAllocation, type GiftWindow } from "@sky-club/common";
 import { orderMoney, orderPerson, orderProgress, orderStatus, received, sourceLabels } from "./dashboard-shared";
@@ -20,6 +20,10 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
   const assigned = row.members.reduce((total, member) => total + member.assigned, 0);
   const scheduledMembers = row.members.filter(member => member.schedules?.length);
   const { pricing, finance } = row;
+  const suborders = row.suborders ?? [];
+  const suborderByIndex = new Map(suborders.map(suborder => [suborder.segmentIndex, suborder]));
+  const suborderById = new Map(suborders.map(suborder => [suborder.id, suborder]));
+  const dispatchByIndex = new Map(row.dispatchSegments.map(segment => [segment.segmentIndex, segment]));
   const pricingTitle = pricing.stage === "published" ? "派发时规则" : pricing.stage === "quote" ? "待派发报价" : "尚未报价";
   const commissionUnit = pricing.basis === "received_hearts" ? "到账颗" : "次";
 
@@ -28,15 +32,15 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
       <Flex wrap align="center" gap={8}><Typography.Title level={4} style={{ margin: 0 }}>{row.recipientGameAccount}</Typography.Title>{orderStatus(row)}</Flex>
       <Typography.Text type="secondary" copyable style={{ overflowWrap: "anywhere" }}>{row.orderId}</Typography.Text>
     </Flex>
-    <Descriptions title="派发信息" bordered size="small" column={columns} items={[
+    <Descriptions title={row.priceUnit === "gift_times" ? "总订单派发信息" : "派发信息"} bordered size="small" column={columns} items={[
       { key: "source", label: "订单来源", children: sourceLabels[row.source] },
       { key: "customer", label: "老板", children: orderPerson(row.customerName, row.customerUserId, "未登记") },
       { key: "account", label: "收心游戏号", children: row.recipientGameAccount },
       { key: "dispatcher", label: "派单人", children: orderPerson(row.dispatcherNickname, row.dispatcherUserId, "待分配") },
       { key: "target", label: "派发安排", span: columns, children: row.dispatchSegments.length ?
-        <Flex vertical gap="small">{row.dispatchSegments.map(segment => <div key={segment.segmentIndex}>
+        <Flex vertical gap="small">{row.dispatchSegments.map(segment => <div key={suborderByIndex.get(segment.segmentIndex)?.id ?? segment.segmentIndex}>
           {segment.window ? <>
-            <Typography.Text strong>第 {segment.segmentIndex + 1} 段{segment.period && ` · ${deliveryPeriodPreferenceLabel[segment.period]}`}</Typography.Text>
+            <Typography.Text strong>子订单 {segment.segmentIndex + 1}{segment.period && ` · ${deliveryPeriodPreferenceLabel[segment.period]}`}</Typography.Text>
             <div>{dateRange(segment.window)}{segment.dailyGiftTimes !== undefined && ` · 约定每日 ${segment.dailyGiftTimes} 次`}</div>
           </> : null}
           {segment.public && <div>公开抢单</div>}
@@ -47,6 +51,19 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
           {!segment.public && !segment.directed.length ? "暂无派发对象" : null}
         </div>)}</Flex> : row.dispatchStatus === "published" ? "暂无可核对的派发对象" : "待派发" },
     ]} />
+    {suborders.length > 0 && <Descriptions title="送心子订单" bordered size="small" column={1}
+      items={suborders.map(suborder => {
+        const dispatch = dispatchByIndex.get(suborder.segmentIndex);
+        const window = dispatch?.window ?? (suborder.startDate && suborder.endDate ? { startDate: suborder.startDate, endDate: suborder.endDate } : undefined);
+        return { key: suborder.id, label: `子订单 ${suborder.segmentIndex + 1}`, children: <Flex vertical gap={4}>
+          <div>{suborder.period ? `${deliveryPeriodPreferenceLabel[suborder.period]} · ` : ""}
+            {suborder.kind === "promotion" ? `促销赠送 ${suborder.promotionalGiftTimes ?? 0} 次` : `付费 ${suborder.paidGiftTimes} 次`}
+            {suborder.dailyGiftTimes === undefined ? "" : ` · 每日 ${suborder.dailyGiftTimes} 次`}
+            {finance && suborder.unitPriceCents !== undefined && suborder.kind !== "promotion" ? ` · ${orderMoney(suborder.unitPriceCents)}/次` : ""}</div>
+          <div>{window ? dateRange(window) : "待排期"} <Tag>{suborder.stoppedAt ? "已停送" : dispatch ? "已派发" : row.status === "cancelled" ? "已取消" : "待派发"}</Tag></div>
+          <Typography.Text type="secondary" copyable style={{ overflowWrap: "anywhere" }}>{suborder.id}</Typography.Text>
+        </Flex> };
+      })} />}
     <div>
       <Typography.Title level={5}>承接与交付</Typography.Title>
       <Typography.Paragraph>{orderProgress(row).label} · 已承接 {assigned} {unit}
@@ -74,11 +91,11 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
         ]} />
     </div>
     {scheduledMembers.length > 0 ?
-      <Descriptions title="团员分段排期" bordered size="small" column={1} items={
+      <Descriptions title="团员子订单排期" bordered size="small" column={1} items={
         scheduledMembers.map(member => ({
           key: member.userId, label: orderPerson(member.nickname, member.userId, "未登记"),
           children: <Flex vertical gap="small">{member.schedules.map(segment => <div key={segment.segmentIndex}>
-            <Typography.Text strong>第 {segment.segmentIndex + 1} 段</Typography.Text>
+            <Typography.Text strong>子订单 {segment.segmentIndex + 1}</Typography.Text>
             <DailySchedule days={segment.days} />
           </div>)}</Flex>,
         }))
@@ -114,6 +131,8 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
       ]} />
       {finance.changes.map(change => <Descriptions title="改价与退款依据" key={change.id} bordered size="small" column={columns} items={[
         { key: "reason", label: "原因", span: columns, children: change.reason ?? "暂无记录" },
+        ...(change.suborderId ? [{ key: "suborder", label: "所属子订单", children:
+          suborderById.has(change.suborderId) ? `子订单 ${suborderById.get(change.suborderId)!.segmentIndex + 1}` : change.suborderId }] : []),
         ...(change.amount === null ? [] : [{ key: "quantity", label: "涉及份额", children: `${change.amount} ${unit}` }]),
         ...(change.targetPeriod ? [{ key: "period", label: "时段变更", children: `${change.originalPeriod ? `${deliveryPeriodPreferenceLabel[change.originalPeriod]} → ` : ""}${deliveryPeriodPreferenceLabel[change.targetPeriod]}` }] : []),
         ...(change.targetUnitPriceCents !== undefined ? [
@@ -121,6 +140,8 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
         ] : []),
         ...(change.supplementDueCents === undefined ? [] : [{ key: "supplement", label: "提报差额", children: orderMoney(change.supplementDueCents) }]),
         ...(change.refundBasisCents === undefined ? [] : [{ key: "refund", label: "退款依据金额", children: orderMoney(change.refundBasisCents) }]),
+        ...(change.refundedCents === undefined ? [] : [{ key: "refunded", label: "子订单实退", children: orderMoney(change.refundedCents) }]),
+        ...(change.refundRemainingCents === undefined ? [] : [{ key: "refundRemaining", label: "子订单待退", children: orderMoney(change.refundRemainingCents) }]),
       ]} />)}
     </> : null}
   </Flex>;

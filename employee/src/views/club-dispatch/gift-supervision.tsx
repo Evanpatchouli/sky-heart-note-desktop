@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Card, Flex, Input, Spin, Typography } from "antd";
-import { formatCentsAsYuan, type GiftDispatchSupervision, type GiftSupervisionDay } from "@sky-club/common";
+import { formatCentsAsYuan, giftRemainingTimes, type GiftDispatchSupervision, type GiftSupervisionDay } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
 import { GiftPeriodFacts, giftHearts as hearts, giftMoney, giftPeriodLabels as periodLabels } from "#/components/GiftPeriodFacts";
 import { employeeRequest } from "#/service/request";
@@ -56,10 +56,13 @@ export function GiftSupervisionCard({ route, through, orderLabel, revision, onRe
     {error ? <Alert type="error" showIcon title={error} /> : !data ? <Spin aria-label="加载履约监督" />
       : data.priceUnit === "gift_times" ? <>
         {!through && <>
-          <GiftTerminationPanel route={route} progress={data} reload={onRefresh} />
+          {(data.termination || !data.segments.some(segment => segment.suborderId)) &&
+            <GiftTerminationPanel route={route} value={data.termination} canRequest={data.canRequestTermination} closedAt={data.closedAt} reload={onRefresh} />}
           <GiftPriceAdjustmentPanel route={route} progress={data} reload={onRefresh} />
         </>}
-        <GiftSupervisionFacts progress={data} through={through} orderLabel={orderLabel} />
+        <GiftSupervisionFacts progress={data} through={through} orderLabel={orderLabel} renderActions={through ? undefined : segment =>
+          segment.suborderId ? <GiftTerminationPanel route={`${route}/suborders/${encodeURIComponent(segment.suborderId)}`} suborder
+            value={segment.termination} canRequest={segment.canRequestTermination} closedAt={data.closedAt} reload={onRefresh} /> : null} />
       </>
         : <><p>历史按颗 · 实际到账 {data.observedHearts} 颗 · 已履约 {data.creditedHearts} 颗 · 剩余 {data.remainingHearts} 颗
           {" · "}{data.closedAt ? "已确认结单" : "尚未结单"}</p>
@@ -75,9 +78,12 @@ function GiftDays({ days }: { days: GiftSupervisionDay[] }) {
   </li>)}</ul> : null;
 }
 
-export function GiftSupervisionFacts({ progress, compact = false, through, orderLabel }: {
+export function GiftSupervisionFacts({ progress, compact = false, through, orderLabel, renderActions }: {
   progress: GiftDispatchSupervision; compact?: boolean; through?: string; orderLabel?: string;
+  renderActions?: (segment: GiftDispatchSupervision["segments"][number]) => ReactNode;
 }) {
+  const { active, stopped } = giftRemainingTimes(progress);
+  const counts = `约定 ${progress.agreedGiftTimes} 次 · 已送 ${progress.deliveredGiftTimes} 次 · 待送 ${active} 次${stopped ? ` · 已停送 ${stopped} 次` : ""}`;
   const members = new Map<string, { nickname: string | null; agreed: number; delivered: number }>();
   for (const segment of progress.segments) for (const member of segment.members) {
     const current = members.get(member.userId) ?? { nickname: member.nickname, agreed: 0, delivered: 0 };
@@ -88,11 +94,11 @@ export function GiftSupervisionFacts({ progress, compact = false, through, order
   const progressText = [
     ...(orderLabel ? [orderLabel] : []),
     `送心进度（${through ? `截至 ${through}` : "当前"}）`,
-    `约定 ${progress.agreedGiftTimes} 次 · 已送 ${progress.deliveredGiftTimes} 次 · 剩余 ${progress.remainingGiftTimes} 次`,
+    counts,
     ...[...members].map(([userId, member]) => `${member.nickname ? `${member.nickname}（${userId}）` : userId} ${member.delivered} / ${member.agreed}`),
   ].join("\n");
   return <>
-    <p>约定 {progress.agreedGiftTimes} 次 · 已送 {progress.deliveredGiftTimes} 次 · 剩余 {progress.remainingGiftTimes} 次 · 日报到账 {hearts(progress.actualReceivedHearts)}</p>
+    <p>{counts} · 日报到账 {hearts(progress.actualReceivedHearts)}</p>
     {progress.promotionalGiftTimes ? <p>付费 {progress.deliveredPaidGiftTimes}/{progress.paidGiftTimes} 次 · 促销赠送 {progress.deliveredPromotionalGiftTimes}/{progress.promotionalGiftTimes} 次</p> : null}
     {progress.pendingPromotionalGiftTimes ? <p>促销赠送有 {progress.pendingPromotionalGiftTimes} 次待核对付费履约记录。</p> : null}
     {!compact && <>
@@ -109,12 +115,13 @@ export function GiftSupervisionFacts({ progress, compact = false, through, order
       </li>)}</ul>
       <Typography.Text copyable={{ text: progressText, tooltips: ["复制进度", "已复制"] }}>复制进度</Typography.Text>
     </section>}
-    {progress.segments.map(segment => <section key={segment.segmentIndex}>
-      <Typography.Title level={5}>第 {segment.segmentIndex + 1} 段 · {segment.promotionalGiftTimes ? "促销赠送" : "付费"} · {periodLabels[segment.period]}</Typography.Title>
+    {progress.segments.map(segment => <section key={segment.suborderId ?? segment.segmentIndex}>
+      <Typography.Title level={5}>子订单 {segment.segmentIndex + 1} · {segment.promotionalGiftTimes ? "促销赠送" : "付费"} · {periodLabels[segment.period]}</Typography.Title>
       <p>约定 {segment.agreedGiftTimes} 次 · {segment.dailyGiftTimes} 次/日 · ¥{formatCentsAsYuan(segment.unitPriceCents)}/次
         {" · "}已领 {segment.claimedGiftTimes} 次 · 未承接 {segment.unclaimedGiftTimes} 次</p>
-      <p>{segment.window ? `执行 ${segment.window.startDate} 至 ${segment.window.endDate}` : "执行窗口待配置"}
-        {" · "}已送 {segment.deliveredGiftTimes} 次 · 剩余 {segment.remainingGiftTimes} 次</p>
+      <p>{segment.window ? `${segment.fulfillmentStatus === "stopped" ? "原排期" : "执行"} ${segment.window.startDate} 至 ${segment.window.endDate}` : "执行窗口待配置"}
+        {" · "}已送 {segment.deliveredGiftTimes} 次 · {segment.fulfillmentStatus === "stopped" ? "停止" : "待送"} {segment.remainingGiftTimes} 次
+        {segment.fulfillmentStatus && ` · ${fulfillment[segment.fulfillmentStatus]}`}</p>
       {!compact && <>
         <p>本段预计到账 {hearts(segment.estimatedReceivedHearts)} · 日报到账 {hearts(segment.actualReceivedHearts)}
           {" · "}已送折前价款 {giftMoney(segment.heartAmountCents)}</p>
@@ -143,6 +150,7 @@ export function GiftSupervisionFacts({ progress, compact = false, through, order
           <GiftDays days={share.days} />
         </details>)}
       </details>)}
+      {renderActions?.(segment)}
     </section>)}
   </>;
 }

@@ -57,11 +57,15 @@ test('批量待确认记录可在同一标签页恢复并校验内容', t => {
     getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key),
   } });
   t.after(() => before ? Object.defineProperty(globalThis, 'sessionStorage', before) : delete globalThis.sessionStorage);
-  const entries = [entry('1'), entry('2')];
+  const entries = [entry('1'), { ...entry('2'), suborderId: '000000000000000000000010' }];
   writeGiftDailyBatch('order-a', entries);
   assert.deepEqual(readGiftDailyBatch('order-a'), entries);
   assert.deepEqual(readGiftDailyBatch('order-b'), []);
   writeGiftDailyBatch('order-a', []);
+  store.set('order-a', JSON.stringify(entries));
+  assert.deepEqual(readGiftDailyBatch('order-a'), entries);
+  store.set('order-a', JSON.stringify([entries[0], { ...entries[1], suborderId: 'invalid' }]));
+  assert.deepEqual(readGiftDailyBatch('order-a'), []);
   store.set('order-a', JSON.stringify([entries[0], { ...entries[1], businessDate: '2026-02-30' }]));
   assert.deepEqual(readGiftDailyBatch('order-a'), []);
 });

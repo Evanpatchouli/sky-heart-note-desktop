@@ -4,6 +4,7 @@ import { v1 } from '../src/migrator/v1';
 import { v3 } from '../src/migrator/v3';
 import { v4 } from '../src/migrator/v4';
 import { v5 } from '../src/migrator/v5';
+import { v6 } from '../src/migrator/v6';
 
 // 解析命令行参数
 const args = process.argv.slice(2);
@@ -34,6 +35,7 @@ async function runMigration() {
 
     manager.register({ version: 'v4', name: '更新团员角色名称', up: v4 });
     manager.register({ version: 'v5', name: '为已派发按次单启用候选确认', up: v5 });
+    manager.register({ version: 'v6', name: '迁移送心总订单和单段子订单', up: v6 });
 
     // 运行迁移
     await manager.run({ force });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import mongoose from 'mongoose';
 import { startSystem, captchaCode } from './start-system.mjs';
 
 const gift = (paidGiftTimes, unitPriceCents = 50, period = 'normal', promotionalGiftTimes = 0) =>
@@ -63,7 +64,7 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
   const available = async id => ((await c('/client/club/order-options')).coupons ?? []).some(item => item.couponId === id);
   const publishRequest = () => ({ requestId: randomUUID(), ruleVersion: 1, pricingRevision: 1, commissionReviewRevision: 0 });
   async function booked({ label = '测试订单', segments = [gift(100)], personalDiscountCents, platformCouponId, publish = true,
-    offline = false, received } = {}) {
+    offline = false, received, windows, collectedAt = receivedAt, legacyAgreedCents } = {}) {
     const order = await e('/employee/club/orders', {
       requestId: randomUUID(), recipientGameAccount: label, requestedGiftTimes: segments.reduce((n, part) => n + part.paidGiftTimes, 0),
       ...(offline ? {} : { existingCustomerUserId: owner.id }),
@@ -75,13 +76,17 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
       ...(personalDiscountCents === undefined ? {} : { personalDiscountCents }),
       ...(platformCouponId ? { platformCouponId } : {}),
     }, 'PATCH');
+    if (legacyAgreedCents !== undefined) {
+      await db.collection('club_orders').updateOne({ _id: new mongoose.Types.ObjectId(order.id) },
+        { $set: { 'pricing.discountedHeartsAmountCents': legacyAgreedCents } });
+    }
     await e(path + '/receipts', { requestId: randomUUID(), pricingRevision: 1,
-      receivedAmountCents: received ?? quote.totalAmountCents, receivedAt });
+      receivedAmountCents: received ?? legacyAgreedCents ?? quote.totalAmountCents, receivedAt: collectedAt });
     if (publish) {
       const all = [...segments, ...segments.filter(part => part.promotionalGiftTimes)];
       await e(path + '/publish', { ...publishRequest(),
         giftDispatchSegments: all.map((_, segmentIndex) => ({
-          segmentIndex, startDate: days[segmentIndex], endDate: days[segmentIndex], openToClaim: true, directed: [],
+          segmentIndex, startDate: days[segmentIndex], endDate: days[segmentIndex], ...windows?.[segmentIndex], openToClaim: true, directed: [],
         })),
       });
     }
@@ -89,14 +94,14 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
   }
   const claim = (order, segmentIndex, dailyGiftTimes, status, requestId = randomUUID()) =>
     e('/employee/club/gift-claims/' + order.id, { requestId, segmentIndex, kind: 'public', dailyGiftTimes }, 'POST', status);
-  async function report(order, times, { segmentIndex = 0, capacity = 100, receivedHearts = times } = {}) {
+  async function report(order, times, { segmentIndex = 0, capacity = 100, receivedHearts = times, businessDate = days[segmentIndex] } = {}) {
     const claimId = randomUUID();
     const receipt = await claim(order, segmentIndex, capacity, undefined, claimId);
     const { shareId } = receipt;
     const accountPath = `${order.path}/shares/${shareId}/execution-accounts`;
     const linked = await e(accountPath, { personalAccountId: account.id });
     const path = `${accountPath}/${linked.id}/daily-reports`;
-    const body = { requestId: randomUUID(), kind: 'daily', businessDate: days[segmentIndex], lines: [{ giftTimes: times, receivedHearts }] };
+    const body = { requestId: randomUUID(), kind: 'daily', businessDate, lines: [{ giftTimes: times, receivedHearts }] };
     return { path, body, claimId, receipt, report: await e(path, body) };
   }
   const correct = (order, original, giftTimes, receivedHearts = giftTimes) =>
@@ -112,6 +117,163 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
   const refundInput = (view, amountCents, occurredAt = '2026-11-22T09:00:00.000Z') =>
     ({ ...stopInput(), terminationId: view.id, expectedRevision: view.revision, amountCents, occurredAt });
   const refund = (order, input, status, server) => e(order.path + '/termination/refunds', input, 'POST', status, server);
+
+  await t.test('历史普通议价按折后实收退费，零元成交也保留已履约让利', async () => {
+    const order = await booked({ segments: [gift(10)], legacyAgreedCents: 400 });
+    const customer = await c(order.client);
+    assert.equal(customer.quote.originalHeartsAmountCents, 500);
+    assert.equal(customer.quote.promotions, undefined);
+    const compensation = await e(order.path + '/financial-adjustments', { requestId: randomUUID(),
+      kind: 'customer_compensation', amountCents: 50, reason: '团费承担额外补偿' });
+    await seedClub('position', otherEmployee.id, 'deputy');
+    await call('employee', '/employee/club/financial-adjustments/' + compensation.id + '/decision', otherEmployee,
+      { expectedRevision: 1, decision: 'approved' }, 'PATCH');
+    await e(order.path + '/financial-adjustments/' + compensation.id + '/refunds', {
+      requestId: randomUUID(), expectedRevision: 2, amountCents: 50, occurredAt: days[1] + 'T10:00:00Z' });
+    const sub = '/suborders/' + customer.deliveryProgress.segments[0].suborderId + '/termination';
+    const agreed = await e(order.path + sub, { requestId: randomUUID(), expectedRevision: 0,
+      reason: '按原价单核账', customerRequestReference: '原始议价单' });
+    assert.deepEqual([agreed.originalReceivedCents, agreed.refundDueCents], [400, 400]);
+    await e(order.path + sub + '/refunds', refundInput(agreed, 401), 'POST', 409);
+    await e(order.path + sub + '/refunds', refundInput(agreed, 400));
+    const { cash } = (await c(order.client)).settlement;
+    assert.deepEqual([cash.compensationRefundedCents, cash.refundedCents, cash.netReceivedCents], [50, 450, -50]);
+
+    const zero = await booked({ segments: [gift(10)], legacyAgreedCents: 0 });
+    await report(zero, 2, { capacity: 10 });
+    const halted = await stop(zero);
+    assert.deepEqual([halted.originalReceivedCents, halted.fulfilledServiceCents, halted.fulfilledPersonalDiscountCents,
+      halted.refundDueCents], [0, 0, 100, 0]);
+    const frozen = await call('admin', '/admin/club/orders/' + zero.id + '/settlement', manager);
+    assert.deepEqual([frozen.status, frozen.totals.personalDiscountCents, frozen.totals.dispatchNetCents, frozen.totals.rewardCents,
+      frozen.cash.netReceivedCents, frozen.totals.differenceCents], ['ready_to_close', 100, -90, 80, 0, 0]);
+  });
+
+  await t.test('历史议价尾差随改价子单转移，续单独立按新收款退款', async () => {
+    const order = await booked({ segments: [gift(10)], legacyAgreedCents: 397 });
+    await report(order, 2, { capacity: 10 });
+    const continuation = randomUUID();
+    const quotePath = '/continuation-quotes/' + continuation;
+    await e(order.path + '/continuation-quotes', { requestId: continuation, segment: gift(2, 90),
+      window: { startDate: days[1], endDate: days[1] } });
+    await c(order.client + quotePath + '/acceptance', { requestId: randomUUID() });
+    await e(order.path + quotePath + '/receipt', { requestId: randomUUID(), receivedAmountCents: 180, receivedAt });
+    const shift = { quoteSegment: 1, giftTimes: 3, targetPeriod: 'double', targetUnitPriceCents: 60 };
+    const preview = await e(order.path + '/fulfillment/price-preview', shift);
+    assert.equal(preview.refundIfDeclinedCents, 497);
+    const offer = await e(order.path + '/price-adjustment', { ...shift, requestId: randomUUID(),
+      expectedVersion: preview.adjustmentReview.version, reason: '三次补价换期' });
+    const accepted = await c(order.client + '/price-adjustment/decision', { requestId: randomUUID(),
+      adjustmentId: offer.id, expectedRevision: offer.revision, decision: 'accept' });
+    await e(order.path + '/price-adjustment/payments', { requestId: randomUUID(), adjustmentId: offer.id,
+      expectedRevision: accepted.revision, kind: 'supplement', amountCents: 30, occurredAt: days[1] + 'T10:00:00Z' });
+    const parts = (await c(order.client)).deliveryProgress.segments;
+    const path = order.path + '/suborders/' + parts[2].suborderId + '/termination';
+    const moved = await e(path, { requestId: randomUUID(), expectedRevision: 0,
+      reason: '暂停改价的三次', customerRequestReference: '客户已确认' });
+    assert.deepEqual([moved.originalReceivedCents, moved.supplementReceivedCents, moved.refundDueCents], [117, 30, 147]);
+    await e(path + '/refunds', refundInput(moved, 147));
+    const remaining = await stop(order);
+    assert.deepEqual([remaining.fulfilledServiceCents, remaining.continuationReceivedCents, remaining.refundDueCents], [80, 180, 380]);
+    const confirmed = await change(order, remaining.revision);
+    await refund(order, refundInput(confirmed, 380));
+    const settled = await call('admin', '/admin/club/orders/' + order.id + '/settlement', manager);
+    assert.deepEqual([settled.status, settled.cash.originalReceivedCents, settled.cash.continuationReceivedCents,
+      settled.cash.supplementReceivedCents, settled.cash.refundedCents, settled.cash.netReceivedCents,
+      settled.totals.personalDiscountCents, settled.totals.differenceCents], ['ready_to_close', 397, 180, 30, 527, 80, 20, 0]);
+  });
+
+  await t.test('两子单按锁价分摊，停送其一保留另一项实绩，整单只结算入账一次', async () => {
+    const order = await booked({
+      segments: [{ ...gift(7), dailyGiftTimes: 1 }, { ...gift(7, 50, 'double', 1), dailyGiftTimes: 1 }],
+      personalDiscountCents: 14, collectedAt: '2026-10-31T00:00:00Z', windows: [
+        { startDate: '2026-11-01', endDate: '2026-11-07' }, { startDate: '2026-11-08', endDate: '2026-11-14' },
+        { startDate: '2026-11-15', endDate: '2026-11-15' },
+      ],
+    });
+    const getSettlement = () => call('admin', '/admin/club/orders/' + order.id + '/settlement', manager);
+    const week = await report(order, 1, { capacity: 1, businessDate: '2026-11-01' });
+    for (let day = 2; day <= 7; day++) {
+      await e(week.path, { ...week.body, requestId: randomUUID(), businessDate: '2026-11-0' + day });
+    }
+    const next = await report(order, 1, { segmentIndex: 1, capacity: 1, businessDate: '2026-11-08' });
+    await e(next.path, { ...next.body, requestId: randomUUID(), businessDate: '2026-11-09' });
+    const [first, second, promotion] = (await c(order.client)).deliveryProgress.segments;
+    const tail = '/suborders/' + second.suborderId + '/termination';
+    const input = stopInput();
+    await c(order.client + tail, input, 404, stranger);
+    const stopped = await c(order.client + tail, input);
+    assert.deepEqual(await c(order.client + tail, input), stopped);
+    await c(order.client + '/suborders/' + first.suborderId + '/termination', input, 409);
+    assert.deepEqual([stopped.deliveredGiftTimes, stopped.stoppedPaidGiftTimes, stopped.originalReceivedCents, stopped.refundDueCents],
+      [2, 5, 343, 245]);
+    const verified = await e(order.path + tail, { requestId: randomUUID(), expectedRevision: stopped.revision, reason: '核对第二子单两次实绩' });
+    await e(order.path + tail + '/refunds', refundInput(verified, 246), 'POST', 409);
+    const refundBody = refundInput(verified, 245);
+    const recorded = await e(order.path + tail + '/refunds', refundBody);
+    assert.deepEqual(await e(order.path + tail + '/refunds', refundBody), recorded);
+    const ready = await getSettlement();
+    assert.deepEqual(ready.segments.map(row => [row.suborderId, row.deliveredGiftTimes, row.termination?.stoppedGiftTimes]),
+      [[first.suborderId, 7, undefined], [second.suborderId, 2, 5], [promotion.suborderId, 0, 1]]);
+    assert.deepEqual([ready.status, ready.deliveredGiftTimes, ready.cash.refundedCents, ready.cash.netReceivedCents,
+      ready.totals.allocatedCents, ready.totals.differenceCents], ['ready_to_close', 9, 245, 441, 441, 0]);
+    const close = { requestId: randomUUID(), calculationId: ready.finalCalculation.id };
+    const confirmation = await e(order.path + '/settlement/close', close);
+    assert.deepEqual(await e(order.path + '/settlement/close', close), confirmation);
+    const closed = await getSettlement();
+    assert.equal(closed.status, 'closed');
+    assert.equal(new Set(closed.postings.map(row => row.eventId)).size, closed.postings.length);
+    assert.ok(closed.postings.every(row => row.orderId === order.id));
+    assert.equal(closed.postings.reduce((sum, row) => sum + row.amountCents, 0), 441);
+    const { movements } = await e(order.path + '/settlement/cash-correction-requests');
+    assert.deepEqual(movements.filter(row => row.kind === 'refund').map(row => [row.requestId, row.effectiveAmountCents]),
+      [[refundBody.requestId, 245]]);
+    const correction = await e(order.path + '/settlement/cash-correction-requests', {
+      requestId: randomUUID(), movementRequestId: refundBody.requestId, movementKind: 'refund', expectedRevision: 1,
+      correctedAmountCents: 240, evidence: '核对第二子单实际银行退款流水', reason: '第二子单原实退多记五分',
+    });
+    await seedClub('position', otherEmployee.id, 'deputy');
+    await call('employee', order.path + '/settlement/corrections/' + correction.requestId + '/decision', otherEmployee,
+      { expectedRevision: 1, decision: 'approved' }, 'PATCH');
+    const corrected = await c(order.client);
+    assert.deepEqual([corrected.deliveryProgress.segments[1].termination.refundedCents,
+      corrected.settlement.cash.refundRemainingCents, corrected.settlement.cash.netReceivedCents], [240, 5, 446]);
+  });
+
+  await t.test('先停子单再停整单，各自退款范围互斥并允许分别补录退款', async () => {
+    const order = await booked({ segments: [gift(2), gift(3, 60, 'double')] });
+    const [, second] = (await c(order.client)).deliveryProgress.segments;
+    const tail = '/suborders/' + second.suborderId + '/termination';
+    const child = await c(order.client + tail, stopInput());
+    assert.equal(child.refundDueCents, 180);
+    const rest = await stop(order);
+    assert.deepEqual([rest.stoppedPaidGiftTimes, rest.refundDueCents], [2, 100]);
+    await c(order.client + tail, stopInput(), 409);
+    const restChanged = await change(order, rest.revision);
+    await refund(order, refundInput(restChanged, 101), 409);
+    await refund(order, refundInput(restChanged, 100));
+    const childView = (await c(order.client)).deliveryProgress.segments[1].termination;
+    const checked = await e(order.path + tail, { requestId: randomUUID(), expectedRevision: childView.revision, reason: '核对子单款项' });
+    await e(order.path + tail + '/refunds', refundInput(checked, 180));
+    const settled = await call('admin', '/admin/club/orders/' + order.id + '/settlement', manager);
+    assert.deepEqual([settled.status, settled.cash.refundDueCents, settled.cash.refundedCents, settled.cash.netReceivedCents],
+      ['ready_to_close', 280, 280, 0]);
+  });
+
+  await t.test('未派发已核款订单逐项停送，只有最后一个子单停送且零实绩才退券', async () => {
+    const couponId = await coupon();
+    const order = await booked({ segments: [gift(50), gift(50, 50, 'double')], platformCouponId: couponId, publish: false });
+    const { segments } = (await c(order.client)).deliveryProgress;
+    const subpath = segment => '/suborders/' + segment.suborderId + '/termination';
+    const first = await c(order.client + subpath(segments[0]), stopInput());
+    assert.equal(first.refundDueCents, 2250);
+    assert.equal(await available(couponId), false);
+    const last = await c(order.client + subpath(segments[1]), stopInput());
+    assert.equal(last.couponStatus, 'returned');
+    assert.equal(await available(couponId), true);
+    const finance = await call('admin', '/admin/club/orders/' + order.id + '/settlement', manager);
+    assert.deepEqual([finance.cash.originalReceivedCents, finance.cash.refundDueCents, finance.cash.refundedCents], [4500, 4500, 0]);
+  });
 
   await t.test('老板与派单人独立办理，保留原日报、核对现金、并发及重试只记一次', async () => {
     const order = await booked();
@@ -238,6 +400,100 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
     const underpaid = await booked({ received: 100, publish: false });
     assert.equal((await c(underpaid.client)).deliveryProgress.canRequestTermination, false);
     await stop(underpaid, stopInput(), 409);
+  });
+
+  await t.test('停送返券后补录正数实绩须原子收回券，已他单用券时不写入补报或更正', async () => {
+    const orders = db.collection('club_orders');
+    const reports = db.collection('club_daily_reports');
+    const objectId = order => new mongoose.Types.ObjectId(order.id);
+    const couponState = order => orders.findOne({ _id: objectId(order) }, { projection: {
+      activePromotionCouponId: 1, promotionCouponReturnedAt: 1, fulfillmentRevision: 1, pendingDailyReport: 1,
+      giftPriceAdjustmentState: 1,
+    } });
+    const facts = order => reports.find({ orderId: objectId(order) }).sort({ _id: 1 }).toArray();
+    const correction = (order, original) => ({
+      path: `${order.path}/daily-reports/${original.report.originalId}/corrections`,
+      body: { requestId: randomUUID(), expectedVersion: 1, reason: '复核停送前的实际记录', lines: [{ giftTimes: 1 }] },
+    });
+    const supplement = (original, businessDate) => ({
+      path: original.path,
+      body: { ...original.body, requestId: randomUUID(), businessDate, kind: 'supplement', reason: '补录停送前赠送', lines: [{ giftTimes: 1 }] },
+    });
+    async function assertRejected(order, request) {
+      const state = await couponState(order);
+      assert.ok(state.promotionCouponReturnedAt);
+      assert.equal(state.activePromotionCouponId, undefined);
+      const before = await facts(order);
+      await e(request.path, request.body, 'POST', 409);
+      assert.deepEqual(await couponState(order), state);
+      assert.deepEqual(await facts(order), before);
+    }
+
+    const combinedCoupon = await coupon();
+    const combined = await booked({ segments: [gift(50), gift(50, 50, 'double')], platformCouponId: combinedCoupon });
+    const original = await report(combined, 0, { capacity: 50 });
+    const children = (await c(combined.client)).deliveryProgress.segments;
+    for (const child of children) await c(`${combined.client}/suborders/${child.suborderId}/termination`, stopInput());
+    assert.equal(await available(combinedCoupon), true);
+
+    const extra = supplement(original, days[2]);
+    const [recorded, replayed] = await Promise.all([
+      e(extra.path, extra.body), e(extra.path, extra.body, 'POST', 201, peer),
+    ]);
+    assert.deepEqual(replayed, recorded);
+    assert.equal((await facts(combined)).filter(row => row.requestId === extra.body.requestId).length, 1);
+    let state = await couponState(combined);
+    assert.equal(state.activePromotionCouponId, combinedCoupon);
+    assert.equal(state.promotionCouponReturnedAt, undefined);
+    assert.equal(state.pendingDailyReport, undefined);
+    assert.equal(await available(combinedCoupon), false);
+    await correct(combined, { report: recorded }, 0);
+    assert.equal(await available(combinedCoupon), true);
+    await assertRejected(combined, supplement(original, original.body.businessDate));
+    assert.equal(await available(combinedCoupon), true);
+
+    const competing = await booked({ platformCouponId: combinedCoupon, publish: false });
+    const amend = correction(combined, original);
+    await assertRejected(combined, amend);
+    assert.equal((await couponState(competing)).activePromotionCouponId, combinedCoupon);
+    await stop(competing);
+    const recovered = await e(amend.path, amend.body);
+    assert.equal(recovered.version, 2);
+    assert.deepEqual(await e(amend.path, amend.body), recovered);
+    state = await couponState(combined);
+    assert.equal(state.activePromotionCouponId, combinedCoupon);
+    assert.equal(state.promotionCouponReturnedAt, undefined);
+    assert.equal(state.pendingDailyReport, undefined);
+
+    for (const kind of ['whole_order', 'declined_adjustment']) {
+      const couponId = await coupon();
+      const order = await booked({ platformCouponId: couponId });
+      const zero = await report(order, 0);
+      if (kind === 'whole_order') {
+        await stop(order);
+      } else {
+        const shift = { quoteSegment: 1, giftTimes: 10, targetPeriod: 'double', targetUnitPriceCents: 60 };
+        const preview = await e(order.path + '/fulfillment/price-preview', shift);
+        const proposal = await e(order.path + '/price-adjustment', {
+          ...shift, requestId: randomUUID(), expectedVersion: preview.adjustmentReview.version, reason: '核对新的送心报价',
+        });
+        await c(order.client + '/price-adjustment/decision', {
+          requestId: randomUUID(), adjustmentId: proposal.id, expectedRevision: proposal.revision, decision: 'decline',
+        });
+      }
+      assert.equal(await available(couponId), true);
+      const other = await booked({ platformCouponId: couponId, publish: false });
+      const request = kind === 'whole_order' ? correction(order, zero) : supplement(zero, days[1]);
+      await assertRejected(order, request);
+      await stop(other);
+      const restored = await e(request.path, request.body);
+      assert.equal(restored.giftTimes, 1);
+      assert.deepEqual(await e(request.path, request.body), restored);
+      const restoredState = await couponState(order);
+      assert.equal(restoredState.activePromotionCouponId, couponId);
+      assert.equal(restoredState.promotionCouponReturnedAt, undefined);
+      assert.equal(await available(couponId), false);
+    }
   });
 
   await t.test('缺老板绑定时可线下登记，已结单不能改原现金记录', async () => {

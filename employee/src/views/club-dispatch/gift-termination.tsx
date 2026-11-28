@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Flex, Input } from "antd";
-import { formatCentsAsYuan, parseYuanAsCents, type GiftDispatchSupervision, type GiftTermination } from "@sky-club/common";
+import { formatCentsAsYuan, parseYuanAsCents, type GiftTermination } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { employeeRequest } from "#/service/request";
 
@@ -30,28 +30,37 @@ function TerminationFacts({ value }: { value: GiftTermination }) {
   </>;
 }
 
-export function GiftTerminationPanel({ route, progress, reload }: {
-  route: string; progress: GiftDispatchSupervision; reload: () => void;
+export function GiftTerminationPanel({ route, value, canRequest, closedAt, reload, suborder = false }: {
+  route: string; value?: GiftTermination; canRequest?: boolean; closedAt: string | null; reload: () => void; suborder?: boolean;
 }) {
-  const { token } = useAuthSession();
+  const { id, token } = useAuthSession();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const pending = useRef<{ key: string; id: string }>(undefined);
-  const value = progress.termination;
+  const storageKey = `sky-club.employee.gift-termination:${id}:${route}`;
 
   async function write(path: "changes" | "refunds", fields: object) {
     if (inFlight.current || getAppToken("employee") !== token) return;
     const key = JSON.stringify([route, path, fields]);
+    if (!pending.current) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+        if (saved?.key === key && typeof saved.id === "string") pending.current = saved;
+      } catch { /* The request can still be retried on this page. */ }
+    }
     if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+    try { sessionStorage.setItem(storageKey, JSON.stringify(pending.current)); } catch { /* Storage is optional. */ }
     inFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      await employeeRequest(`${route}/termination/${path}`, "POST", { ...fields, requestId: pending.current.id });
+      const suffix = suborder && path === "changes" ? "" : `/${path}`;
+      await employeeRequest(`${route}/termination${suffix}`, "POST", { ...fields, requestId: pending.current.id });
       if (getAppToken("employee") !== token) return;
       pending.current = undefined;
+      try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
       setOpen(false);
       reload();
     } catch (err) {
@@ -82,10 +91,10 @@ export function GiftTerminationPanel({ route, progress, reload }: {
     void write("refunds", { amountCents, occurredAt: time.toISOString(), confirmed: true, terminationId: value.id, expectedRevision: value.revision });
   }
 
-  if (!value && !progress.canRequestTermination) return null;
-  const canChange = !progress.closedAt && (!value || value.origin !== "declined_adjustment" && !value.change);
-  const canRefund = !progress.closedAt && value?.origin !== "declined_adjustment" && value?.change && value.refundRemainingCents > 0;
-  return <Card size="small" title="停送与退款">
+  if (!value && !canRequest) return null;
+  const canChange = !closedAt && (!value || value.origin !== "declined_adjustment" && !value.change);
+  const canRefund = !closedAt && value?.origin !== "declined_adjustment" && value?.change && value.refundRemainingCents > 0;
+  return <Card size="small" title={suborder ? "子订单停送与退款" : "停送与退款"}>
     {value && <TerminationFacts value={value} />}
     {canChange && (!open ? <Button onClick={() => setOpen(true)}>{value ? "登记停送原因" : "登记线下停送"}</Button> :
       <form onSubmit={recordChange}>

@@ -6,11 +6,16 @@ const timestamp = /T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 const lower = ({ value }: { value: unknown }) => typeof value === 'string' ? value.toLowerCase() : value;
 
-export class GiftPriceShiftDto implements GiftPriceShift {
+export class GiftPriceShiftDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
+
+  @ValidateIf((input, value) => value !== undefined || input.suborderId === undefined)
   @IsInt()
   @Min(1)
   @Max(Number.MAX_SAFE_INTEGER)
-  quoteSegment: number;
+  quoteSegment?: number;
 
   @IsInt()
   @Min(1)

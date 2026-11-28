@@ -9,11 +9,11 @@ import ReportFilters, { reportHistoryQuery, type ReportFilterValues } from "#/co
 import { employeeRequest } from "#/service/request";
 import { giftDailyBatchIsPersistent, processGiftDailyBatch, readGiftDailyBatch, writeGiftDailyBatch, type GiftDailyBatchEntry } from "./gift-daily-batch";
 
-type EntryLine = { shareId: string; period?: GiftReportPeriod; giftTimes: number; receivedHearts?: number | null };
+type EntryLine = { shareId: string; suborderId?: string; period?: GiftReportPeriod; giftTimes: number; receivedHearts?: number | null };
 type Fields = { accountId: string; businessDate: string; reason?: string; lines: EntryLine[] };
 type ReportDraft = { kind: "daily" | "supplement" } | { kind: "correction"; report: GiftDailyReport };
 type Draft = ReportDraft | { kind: "quick_daily" };
-type Pending = Pick<Fields, "lines" | "reason"> & { requestId: string } & (
+type Pending = Pick<Fields, "lines" | "reason"> & { requestId: string; suborderId?: string } & (
   | { kind: "daily" | "supplement"; shareId: string; accountId: string; businessDate: string }
   | { kind: "correction" | "closed_correction"; originalId: string; expectedVersion: number }
 );
@@ -48,6 +48,7 @@ function pendingLine(value: unknown): value is EntryLine {
   if (!value || typeof value !== "object") return false;
   const line = value as Partial<EntryLine>;
   return isId(line.shareId) && isCount(line.giftTimes) &&
+    (line.suborderId === undefined || isId(line.suborderId)) &&
     (line.receivedHearts == null || isCount(line.receivedHearts)) &&
     (line.period === undefined || typeof line.period === "string" && Object.hasOwn(periodLabels, line.period));
 }
@@ -56,13 +57,15 @@ function readPending(key: string): Pending | undefined {
   try {
     const input: Partial<Pending> | null = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (!input || typeof input.requestId !== "string" || !requestPattern.test(input.requestId) ||
+      (input.suborderId !== undefined && !isId(input.suborderId)) ||
       !Array.isArray(input.lines) || !input.lines.length || !input.lines.every(pendingLine)) return;
     if (input.reason !== undefined && (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 240)) return;
     const base = {
       requestId: input.requestId,
+      suborderId: input.suborderId,
       reason: input.reason,
-      lines: input.lines.map(({ shareId, period, giftTimes, receivedHearts }) =>
-        ({ shareId, period, giftTimes, receivedHearts: receivedHearts ?? null })),
+      lines: input.lines.map(({ shareId, suborderId, period, giftTimes, receivedHearts }) =>
+        ({ shareId, suborderId, period, giftTimes, receivedHearts: receivedHearts ?? null })),
     };
     if ((input.kind === "correction" || input.kind === "closed_correction") && isId(input.originalId) && input.reason &&
       isCount(input.expectedVersion) && input.expectedVersion > 0 && input.expectedVersion < Number.MAX_SAFE_INTEGER)
@@ -93,13 +96,14 @@ function todayInBeijing() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
 }
 
-export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved, personal = false }: {
+export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved, suborderId, personal = false }: {
   order: Pick<GiftClaimOrder, "id" | "recipientGameAccount"> & {
-    segments: Pick<GiftClaimOrder["segments"][number], "segmentIndex" | "shares">[];
+    segments: Pick<GiftClaimOrder["segments"][number], "segmentIndex" | "suborderId" | "shares">[];
   };
   orderRoute: string;
   onClose: () => void;
   onSaved?: () => void;
+  suborderId?: string;
   personal?: boolean;
 }) {
   const { id: userId, token } = useAuthSession();
@@ -108,6 +112,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [filters, setFilters] = useState<ReportFilterValues>({});
+  const [filterSuborderId, setFilterSuborderId] = useState(suborderId);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -116,7 +121,7 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   const [saving, setSaving] = useState(false);
   const inFlight = useRef<AbortController>(undefined);
   const historyRoute = `${orderRoute}/daily-reports`;
-  const historyPath = `${historyRoute}?${reportHistoryQuery(pageNumber, pageSize, filters)}`;
+  const historyPath = `${historyRoute}?${reportHistoryQuery(pageNumber, pageSize, filters)}${filterSuborderId ? `&suborderId=${filterSuborderId}` : ""}`;
   const history = historyResult?.path === historyPath && !loadError ? historyResult.history : undefined;
   const waiting = loading || (!history && !loadError);
   const storageKey = `sky-club.gift-daily-report.v1:${userId}:${orderRoute}`;
@@ -124,8 +129,17 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
   const batchKey = `sky-club.gift-daily-batch.v1:${userId}:${orderRoute}`;
   const [pendingBatch, setPendingBatch] = useState(() => readGiftDailyBatch(batchKey));
   const [batchPersistent, setBatchPersistent] = useState(() => giftDailyBatchIsPersistent(batchKey));
-  const shares = order.segments.flatMap(segment => segment.shares.map(share => ({ ...share, segmentIndex: segment.segmentIndex })));
-  const accounts = [...new Map(shares.flatMap(share => (share.executionGameAccounts ?? []).map(account => [account.id, account] as const))).values()];
+  const shares = order.segments.flatMap(segment => segment.shares.map(share => ({
+    ...share, segmentIndex: segment.segmentIndex, suborderId: segment.suborderId ?? share.suborderId,
+  })));
+  const accounts = accountsFor(shares);
+  const scopedShares = filterSuborderId ? shares.filter(share => share.suborderId === filterSuborderId) : shares;
+  const scopedAccounts = accountsFor(scopedShares);
+  const writableShareIds = new Set(history?.giftProgress.shares.filter(share => share.canSubmitDaily).map(share => share.shareId));
+  const dailyShares = scopedShares.filter(share => writableShareIds.has(share.id));
+  const dailyAccounts = accountsFor(dailyShares);
+  const formShares = draft?.kind === "correction" ? shares : draft?.kind === "supplement" ? scopedShares : dailyShares;
+  const formAccounts = draft?.kind === "correction" ? accounts : draft?.kind === "supplement" ? scopedAccounts : dailyAccounts;
   const canReport = !!history?.giftProgress && !loading;
 
   function reload() {
@@ -165,12 +179,12 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
     setFeedback("");
     writePending(storageKey, entry);
     try {
-      const { kind, requestId, lines, reason } = entry;
+      const { kind, requestId, lines, reason, suborderId } = entry;
       let success: string;
       if ("originalId" in entry && kind === "closed_correction") {
         const result = await employeeRequest<SettlementCorrection>(
           `${historyRoute}/${entry.originalId}/correction-requests`, "POST",
-          { requestId, lines, reason, expectedVersion: entry.expectedVersion }, controller.signal,
+          { requestId, lines, reason, suborderId, expectedVersion: entry.expectedVersion }, controller.signal,
         );
         if (result.requestedByUserId !== userId || result.orderId !== order.id || result.kind !== "daily_report" || result.requestId !== requestId)
           throw new Error("未收到有效更正申请回执");
@@ -178,8 +192,8 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       } else {
         const path = "originalId" in entry ? `${historyRoute}/${entry.originalId}/corrections`
           : `${orderRoute}/shares/${entry.shareId}/execution-accounts/${entry.accountId}/daily-reports`;
-        const body = "originalId" in entry ? { requestId, lines, reason, expectedVersion: entry.expectedVersion }
-          : { requestId, lines, reason, kind, businessDate: entry.businessDate };
+        const body = "originalId" in entry ? { requestId, lines, reason, suborderId, expectedVersion: entry.expectedVersion }
+          : { requestId, lines, reason, suborderId, kind, businessDate: entry.businessDate };
         const result = await employeeRequest<GiftDailyReport>(path, "POST", body, controller.signal);
         if (result?.userId !== userId || result.orderId !== order.id || result.priceUnit !== "gift_times" || result.kind !== entry.kind || !result.id)
           throw new Error("未收到有效日报回执");
@@ -227,8 +241,9 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       try {
         const report = await employeeRequest<GiftDailyReport>(
           `${orderRoute}/shares/${entry.shareId}/execution-accounts/${entry.accountId}/daily-reports`, "POST",
-          { requestId: entry.requestId, kind: "daily", businessDate: entry.businessDate,
-            lines: [{ shareId: entry.shareId, period: entry.period, giftTimes: 1, receivedHearts: null }] }, controller.signal,
+          { requestId: entry.requestId, kind: "daily", businessDate: entry.businessDate, suborderId: entry.suborderId,
+            lines: [{ shareId: entry.shareId, suborderId: entry.suborderId, period: entry.period, giftTimes: 1, receivedHearts: null }] },
+          controller.signal,
         );
         if (controller.signal.aborted || getAppToken("employee") !== token || report?.userId !== userId ||
             report.orderId !== order.id || report.accountId !== entry.accountId || report.businessDate !== entry.businessDate ||
@@ -269,18 +284,24 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
 
   function save(fields: Fields) {
     if (!draft || draft.kind === "quick_daily" || pending || pendingBatch.length || !canReport) return;
+    const subordersByShare = new Map(formShares.map(share => [share.id, share.suborderId]));
     const lines: EntryLine[] = fields.lines.map(({ shareId, period, giftTimes, receivedHearts }) => ({
-      shareId, period: period ?? "unconfirmed", giftTimes, receivedHearts: receivedHearts ?? null,
+      shareId, suborderId: subordersByShare.get(shareId), period: period ?? "unconfirmed", giftTimes, receivedHearts: receivedHearts ?? null,
     }));
+    if (draft.kind === "daily" && lines.some(line => !writableShareIds.has(line.shareId))) {
+      setSaveError("所选份额已停止日常填报，请重新选择。");
+      return;
+    }
     const input = { requestId: crypto.randomUUID(), lines, reason: fields.reason?.trim() };
     if (draft.kind === "correction") {
       void submit({
         ...input, kind: history?.canRequestClosedCorrection ? "closed_correction" : draft.kind,
-        originalId: draft.report.originalId, expectedVersion: draft.report.version,
+        originalId: draft.report.originalId, expectedVersion: draft.report.version, suborderId: draft.report.suborderId,
       });
     } else {
       void submit({
-        ...input, kind: draft.kind, shareId: lines[0].shareId, accountId: fields.accountId, businessDate: fields.businessDate,
+        ...input, kind: draft.kind, shareId: lines[0].shareId, suborderId: lines[0].suborderId,
+        accountId: fields.accountId, businessDate: fields.businessDate,
       });
     }
   }
@@ -289,6 +310,11 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
     closable={!saving} keyboard={!saving} mask={{ closable: !saving }}>
     <Flex vertical gap="middle">
       <Typography.Text>接收游戏号 {order.recipientGameAccount}</Typography.Text>
+      {order.segments.some(segment => segment.suborderId) && <Select allowClear aria-label="筛选送心子订单" placeholder="全部子订单"
+        value={filterSuborderId} disabled={!!draft || saving} options={order.segments.flatMap(segment => segment.suborderId ? [{
+          value: segment.suborderId, label: `子订单 ${segment.segmentIndex + 1} · ${segment.suborderId}`,
+        }] : [])}
+        onChange={value => { setFilterSuborderId(value); setPageNumber(1); }} />}
       {history?.giftProgress && <ProgressSummary progress={history.giftProgress} personal={personal} />}
       {loadError ? <Alert type="error" showIcon title={loadError} action={<Button onClick={reload}>重试读取</Button>} /> : null}
       {saveError ? <Alert type="error" showIcon title={saveError} /> : null}
@@ -297,17 +323,18 @@ export default function GiftDeliveryDiary({ order, orderRoute, onClose, onSaved,
       {pendingBatch.length > 0 && <Alert type="warning" showIcon title={`${pendingBatch.length} 个送心号的记录待处理`}
         description={batchPersistent ? "已完成的记录不会再次提交。" : "当前标签页无法保存恢复记录，请保持页面打开直至确认。"}
         action={<Button loading={saving} onClick={() => void submitBatch(pendingBatch)}>继续处理</Button>} />}
-      {!draft && !pending && !pendingBatch.length && canReport && history && history.giftProgress.canCorrectReports !== false ? accounts.length ? <Flex gap="small" wrap>
-        {history?.giftProgress.canSubmitDaily && <Button type="primary" onClick={() => setDraft({ kind: "quick_daily" })}>记录今天送心</Button>}
-        {history?.giftProgress.canSubmitDaily && <Button onClick={() => setDraft({ kind: "daily" })}>逐号详细填写</Button>}
+      {!draft && !pending && !pendingBatch.length && canReport && history && history.giftProgress.canCorrectReports !== false ? scopedAccounts.length ? <Flex gap="small" wrap>
+        {dailyAccounts.length > 0 && <Button type="primary" onClick={() => setDraft({ kind: "quick_daily" })}>记录今天送心</Button>}
+        {dailyAccounts.length > 0 && <Button onClick={() => setDraft({ kind: "daily" })}>逐号详细填写</Button>}
         <Button onClick={() => setDraft({ kind: "supplement" })}>补报漏填日期</Button>
       </Flex> : <Alert type="info" showIcon title="请先在本人份额中关联送心号" /> : null}
       {history?.giftProgress.canCorrectReports === false && <Alert type="info" showIcon
         title={history.canRequestClosedCorrection ? "订单已结单，可从本人日报发起更正申请" : "订单已结单，日报可供查阅"} />}
-      {draft?.kind === "quick_daily" ? <QuickReportForm accounts={accounts} shares={shares} progressShares={history?.giftProgress.shares ?? []} saving={saving}
+      {draft?.kind === "quick_daily" ? <QuickReportForm accounts={dailyAccounts} shares={dailyShares} progressShares={history?.giftProgress.shares ?? []} saving={saving}
         onCancel={() => setDraft(undefined)} onSave={(shareId, accountIds, businessDate, period) => void submitBatch(accountIds.map(accountId => ({
-          requestId: crypto.randomUUID(), shareId, accountId, businessDate, period,
-        })))} /> : draft && <ReportForm draft={draft} accounts={accounts} shares={shares} saving={saving} onSave={save} onCancel={() => setDraft(undefined)} />}
+          requestId: crypto.randomUUID(), shareId, suborderId: dailyShares.find(share => share.id === shareId)?.suborderId,
+          accountId, businessDate, period,
+        })))} /> : draft && <ReportForm draft={draft} accounts={formAccounts} shares={formShares} saving={saving} onSave={save} onCancel={() => setDraft(undefined)} />}
       <ReportFilters label="筛选按次日报" values={filters} onSearch={applyFilters} onRefresh={reload} refreshing={waiting} />
       {waiting ? <Spin aria-label="加载日报" /> : history?.items.length ? history.items.map(report =>
         <Card key={report.id} size="small" title={`${report.businessDate} · ${kindLabels[report.kind]} · 版本 ${report.version}`}
@@ -362,8 +389,8 @@ function ProgressSummary({ progress, personal }: { progress: GiftDeliveryProgres
         待结送心报酬待核对 · {progress.compensationIssue === "out_of_range" ? "金额超出可核算范围" : "扣除抽成后为负金额"}
       </Typography.Text>)}
       {!personal && <Typography.Text type="secondary">建单预计到账 {actual(progress.estimatedReceivedHearts)}</Typography.Text>}
-      {segments.map(segment => <details key={segment.segmentIndex}>
-        <summary>第 {segment.segmentIndex + 1} 段 · {segment.promotionalGiftTimes ? "促销赠送" : "报价"} {periodLabels[segment.quotePeriod]}{!personal && ` · ¥${formatCentsAsYuan(segment.unitPriceCents)}/次`}</summary>
+      {segments.map(segment => <details key={segment.suborderId}>
+        <summary>子订单 {segment.segmentIndex + 1} · {segment.promotionalGiftTimes ? "促销赠送" : "报价"} {periodLabels[segment.quotePeriod]}{!personal && ` · ¥${formatCentsAsYuan(segment.unitPriceCents)}/次`}</summary>
         {segment.pendingPromotionalGiftTimes ? <p>促销赠送有 {segment.pendingPromotionalGiftTimes} 次待核对付费履约记录。</p> : null}
         <p>已送 {segment.deliveredGiftTimes} 次 · 剩余 {segment.remainingGiftTimes} 次
           {!personal && segment.pendingCompensation && ` · 待结报酬 ¥${formatCentsAsYuan(segment.pendingCompensation.memberCents)}`}</p>
@@ -381,13 +408,18 @@ function ProgressSummary({ progress, personal }: { progress: GiftDeliveryProgres
 function ReportLines({ lines }: { lines: GiftDailyReport["lines"] }) {
   return <ul style={{ marginBlock: 4, paddingInlineStart: 20 }}>
     {lines.map((line, i) => <li key={i}>
-      {line.quoteSegment ? `第 ${line.quoteSegment} 段` : `份额 ${line.shareId.slice(-6)}`} · {periodLabels[line.period]} · {line.giftTimes} 次 · 实际到账 {actual(line.receivedHearts)}
+      {line.quoteSegment ? `子订单 ${line.quoteSegment}` : `份额 ${line.shareId.slice(-6)}`}
+      {line.suborderId && <> · <code title={line.suborderId}>{line.suborderId.slice(-6)}</code></>} · {periodLabels[line.period]} · {line.giftTimes} 次 · 实际到账 {actual(line.receivedHearts)}
     </li>)}
   </ul>;
 }
 
 type OrderShares = GiftClaimOrder["segments"][number]["shares"];
 type Accounts = NonNullable<OrderShares[number]["executionGameAccounts"]>;
+
+function accountsFor(shares: OrderShares): Accounts {
+  return [...new Map(shares.flatMap(share => (share.executionGameAccounts ?? []).map(account => [account.id, account] as const))).values()];
+}
 
 function QuickReportForm({ accounts, shares, progressShares, saving, onSave, onCancel }: {
   accounts: Accounts;
@@ -417,7 +449,7 @@ function QuickReportForm({ accounts, shares, progressShares, saving, onSave, onC
       }}>
       <Form.Item name="shareId" label="承接份额" rules={[{ required: true, message: "请选择承接份额" }]}>
         <Select placeholder="选择本次送心对应的份额" options={choices.map(share => ({
-          value: share.id, label: `份额 ${share.id.slice(-6)} · 第 ${share.segmentIndex + 1} 段 · 日 ${share.dailyGiftTimes} · 剩余 ${progressShares.find(row => row.shareId === share.id)?.remainingGiftTimes ?? "待核对"} · ${share.startDate} 起 · 共 ${share.netGiftTimes} 次`,
+          value: share.id, label: `份额 ${share.id.slice(-6)} · 子订单 ${share.segmentIndex + 1} · 日 ${share.dailyGiftTimes} · 剩余 ${progressShares.find(row => row.shareId === share.id)?.remainingGiftTimes ?? "待核对"} · ${share.startDate} 起 · 共 ${share.netGiftTimes} 次`,
         }))} />
       </Form.Item>
       <Form.Item name="accountIds" label="今天已送出的号" rules={[{ required: true, type: "array", min: 1, message: "请选择实际送心的账号" }]}>
@@ -449,7 +481,7 @@ function ReportForm({ draft, accounts, shares, saving, onSave, onCancel }: {
   const firstAccount = report?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
   const accountId = Form.useWatch("accountId", form) ?? firstAccount;
   const shareOptions = shares.filter(share => share.executionGameAccounts?.some(account => account.id === accountId))
-    .map(share => ({ value: share.id, label: `第 ${share.segmentIndex + 1} 段 · ${share.startDate} 起 · ${share.netGiftTimes} 次 · ${share.id.slice(-6)}` }));
+    .map(share => ({ value: share.id, label: `子订单 ${share.segmentIndex + 1} · ${share.startDate} 起 · ${share.netGiftTimes} 次 · ${share.id.slice(-6)}` }));
   const firstShare = shareOptions[0]?.value;
   const initialValues = {
     accountId: firstAccount,

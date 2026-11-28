@@ -6,6 +6,7 @@ import type {
 import { Types } from 'mongoose';
 import type { ClubOrder } from './club-order.schema';
 import { giftPriceSegments } from './club-gift-price-basis';
+import { agreedGiftPrice, resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
 
 const dayMilliseconds = 86_400_000;
 const maximumWindowDays = 3660;
@@ -16,6 +17,7 @@ export type StoredGiftOffer = Omit<GiftOffer, 'schedule'> & { days: GiftDayRun[]
 export type StoredGiftShare = Omit<GiftShare, 'schedule' | 'netGiftTimes' | 'originalSchedule' | 'executionGameAccounts'> & { days: GiftDayRun[] };
 export type StoredGiftSegment = GiftWindow & {
   segmentIndex: number;
+  suborderId?: string;
   openToClaim: boolean;
   offers: StoredGiftOffer[];
   shares: StoredGiftShare[];
@@ -23,7 +25,14 @@ export type StoredGiftSegment = GiftWindow & {
   selectionRequestId?: string;
 };
 
-export type GiftApplicant = { userId: string; requestId: string; dailyGiftTimes: number; selected: boolean; actualReceivedHearts?: number };
+export type GiftApplicant = {
+  userId: string;
+  suborderId?: string;
+  requestId: string;
+  dailyGiftTimes: number;
+  selected: boolean;
+  actualReceivedHearts?: number;
+};
 export type StoredGiftExecutionAccount = Omit<GiftExecutionAccount, 'linkedAt'> & {
   customerUserId: string | null;
   customerNickname: string | null;
@@ -35,7 +44,7 @@ export type GiftDispatchState = {
   specialRequirements?: string;
   executionAccounts?: StoredGiftExecutionAccount[];
   segments: StoredGiftSegment[];
-  configurations: { requestId: string; fingerprint: string }[];
+  configurations: { requestId: string; fingerprint: string; suborderIds?: string[] }[];
   claims: StoredGiftClaim[];
   transfers: { requestId: string; fingerprint: string; result: GiftOffer }[];
 };
@@ -79,7 +88,17 @@ export function requireGiftWindowCapacity(window: GiftWindow, times: number, dai
 }
 
 export function activeGiftSegments(order: ClubOrder): GiftPriceSegment[] {
+  if (order.giftSuborders?.length && order.receipt?.quote.priceUnit === 'gift_times' &&
+      order.receipt.receivedAmountCents === order.receipt.quote.totalAmountCents)
+    return order.giftSuborders.map(agreedGiftPrice);
   return giftPriceSegments(order).map(({ segment }) => segment);
+}
+
+export function giftSubordersByShare(order: ClubOrder) {
+  return new Map((order.giftDispatch?.segments ?? []).flatMap(segment => {
+    const suborderId = suborderIdAt(order, segment.segmentIndex);
+    return segment.shares.map(share => [share.id, suborderId] as const);
+  }));
 }
 
 export function giftSchedule(days: GiftDayAllocation[]) {
@@ -149,16 +168,23 @@ export function giftDispatchFingerprint(input: readonly GiftSegmentDispatchInput
   ]));
 }
 
+export function resolveGiftDispatchSegments(order: ClubOrder, input: readonly GiftSegmentDispatchInput[]) {
+  return input.map(segment => {
+    const segmentIndex = resolveSuborderIndex(order, segment);
+    return { ...segment, segmentIndex, suborderId: suborderIdAt(order, segmentIndex) };
+  });
+}
+
 export function buildGiftSegments(
-  input: readonly GiftSegmentDispatchInput[],
+  input: readonly (GiftSegmentDispatchInput & { segmentIndex: number; suborderId: string })[],
   quotes: readonly GiftPriceSegment[],
 ): StoredGiftSegment[] {
   if (!input.length || new Set(input.map(segment => segment.segmentIndex)).size !== input.length)
     throw new BadRequestException('请为至少一个已付计价段配置一次派发');
-  return input.map(({ segmentIndex, openToClaim, startDate, endDate, directed }) => {
+  return input.map(({ segmentIndex, suborderId, openToClaim, startDate, endDate, directed }) => {
     const quote = quotes[segmentIndex];
     if (!quote) throw new BadRequestException('请选择已核款的履约段');
-    const segment: StoredGiftSegment = { segmentIndex, openToClaim, startDate, endDate, offers: [], shares: [] };
+    const segment: StoredGiftSegment = { segmentIndex, suborderId, openToClaim, startDate, endDate, offers: [], shares: [] };
     const window = dayRange(segment);
     requireGiftWindowCapacity(segment, giftSegmentTimes(quote), quote.dailyGiftTimes);
     if (!openToClaim && !directed.length)
@@ -182,7 +208,7 @@ export function buildGiftSegments(
       if (!days.size || days.size !== end - start + 1)
         throw new BadRequestException('指定执行窗口超出段内可分配次数');
       segment.offers.push({
-        ...assignment, id: new Types.ObjectId().toHexString(), giftTimes: total(days),
+        ...assignment, suborderId, id: new Types.ObjectId().toHexString(), giftTimes: total(days),
         days: compress(days), accepted: false,
       });
     }
@@ -212,20 +238,22 @@ export function giftShareView({ days, ...share }: StoredGiftShare, offers: Store
 }
 
 export function giftSegmentView(
-  segment: StoredGiftSegment, quote: GiftPriceSegment, userId?: string, acceptingClaims = true,
+  segment: StoredGiftSegment, quote: GiftPriceSegment, userId?: string, acceptingClaims = true, suborderId = segment.suborderId,
 ): GiftDispatchSegment {
   const { free, remaining } = inventory(segment, quote);
   const publicDays = segment.openToClaim && acceptingClaims ? take(free, Number.MAX_SAFE_INTEGER, remaining) : new Map<number, number>();
   const ownShares = segment.shares.filter(share => share.userId === userId);
   return {
-    segmentIndex: segment.segmentIndex, startDate: segment.startDate, endDate: segment.endDate,
+    segmentIndex: segment.segmentIndex, suborderId, startDate: segment.startDate, endDate: segment.endDate,
     ...(quote.promotionalGiftTimes ? { promotionalGiftTimes: quote.promotionalGiftTimes } : {}),
     openToClaim: segment.openToClaim,
     publicDailyGiftTimes: publicDays.size ? Math.max(...publicDays.values()) : 0,
     publicRemainingGiftTimes: total(publicDays),
     publicSchedule: compress(publicDays),
-    offers: segment.offers.filter(offer => userId === undefined || offer.userId === userId).map(giftOfferView),
-    shares: (userId === undefined ? segment.shares : ownShares).map(share => giftShareView(share, segment.offers)),
+    offers: segment.offers.filter(offer => userId === undefined || offer.userId === userId)
+      .map(offer => ({ ...giftOfferView(offer), suborderId })),
+    shares: (userId === undefined ? segment.shares : ownShares)
+      .map(share => ({ ...giftShareView(share, segment.offers), suborderId })),
   };
 }
 
@@ -274,12 +302,12 @@ export function awardGiftShare(
 ): GiftClaimResult {
   const schedule = compress(amounts);
   const request = {
-    requestedDailyGiftTimes, schedule,
+    suborderId: segment.suborderId, requestedDailyGiftTimes, schedule,
     ...(additionalRequestedDailyGiftTimes === undefined ? {} : { additionalRequestedDailyGiftTimes }),
   };
   if (!schedule.length) return { ...request, dailyGiftTimes: 0, giftTimes: 0 };
   const share: StoredGiftShare = {
-    id: new Types.ObjectId().toHexString(), kind, userId, days: schedule,
+    id: new Types.ObjectId().toHexString(), suborderId: segment.suborderId, kind, userId, days: schedule,
     startDate: schedule[0].startDate, endDate: schedule.at(-1)!.endDate,
     dailyGiftTimes: Math.max(...schedule.map(day => day.dailyGiftTimes)), giftTimes: total(amounts),
     ...(actualReceivedHearts === undefined ? {} : { actualReceivedHearts }),
@@ -323,7 +351,7 @@ export function transferGiftDays(
   share.days = compress(current);
   share.transferredGiftTimes = (share.transferredGiftTimes ?? 0) + giftTimes;
   return {
-    id: new Types.ObjectId().toHexString(), userId, days, giftTimes,
+    id: new Types.ObjectId().toHexString(), suborderId: share.suborderId, userId, days, giftTimes,
     startDate: days[0].startDate, endDate: days.at(-1)!.endDate,
     dailyGiftTimes: Math.max(...days.map(day => day.dailyGiftTimes)),
     transferredFromShareId: share.id, accepted: false,
@@ -333,12 +361,13 @@ export function transferGiftDays(
 export function moveRepricedGifts(
   state: GiftDispatchState, sourceIndex: number, sourceQuote: GiftPriceSegment, destinationIndex: number,
   moving: number, sentByShare: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  suborderId: string,
 ) {
   const source = state.segments.find(segment => segment.segmentIndex === sourceIndex);
   if (!source) return;
   const destination: StoredGiftSegment = {
     startDate: source.startDate, endDate: source.endDate, openToClaim: source.openToClaim,
-    segmentIndex: destinationIndex, offers: [], shares: [],
+    segmentIndex: destinationIndex, suborderId, offers: [], shares: [],
   };
   // Unreserved obligations carry over without allocating them to a new member.
   let reservedToMove = Math.max(0, moving - inventory(source, sourceQuote).remaining);
@@ -353,7 +382,7 @@ export function moveRepricedGifts(
     for (const [day, count] of moved) amounts.set(day, amounts.get(day)! - count);
     const { transferredFromShareId: _transferred, ...original } = offer;
     destination.offers.push({
-      ...original, id: new Types.ObjectId().toHexString(), giftTimes, days,
+      ...original, suborderId, id: new Types.ObjectId().toHexString(), giftTimes, days,
       startDate: days[0].startDate, endDate: days.at(-1)!.endDate,
       dailyGiftTimes: Math.max(...days.map(day => day.dailyGiftTimes)),
     });

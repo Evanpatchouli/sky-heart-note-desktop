@@ -22,7 +22,7 @@ type PageResult = { key: string; attempt: number } & LoadResult<Page>;
 type DetailResult = { orderId: string; attempt: number } & LoadResult<GiftClaimOrder>;
 type NoticeResult = { noticeId: string; attempt: number } & LoadResult<NoticeTarget>;
 type ClaimFields = { dailyGiftTimes?: number; actualReceivedHearts?: number };
-type ClaimInput = ClaimFields & { segmentIndex: number; kind: "public" | "directed"; offerId?: string; requestId: string };
+type ClaimInput = ClaimFields & { segmentIndex: number; suborderId?: string; kind: "public" | "directed"; offerId?: string; requestId: string };
 type PendingClaim = { orderId: string; input: ClaimInput };
 type ClaimReceipt = PendingClaim & { result: GiftClaimResult };
 
@@ -35,9 +35,9 @@ const defaultClaimFilters: ClaimFilters = { kind: "all" };
 function DirectedClaimActions({ order, compact, canClaim, onClaim }: {
   order: GiftClaimOrder; compact: boolean; canClaim: (target: ClaimTarget) => boolean; onClaim: (target: ClaimTarget) => void;
 }) {
-  const options = order.segments.flatMap(segment => segment.offers.filter(offer => !offer.accepted).map(offer => ({
-    target: { orderId: order.id, segmentIndex: segment.segmentIndex, offer },
-    label: `${offer.transferredFromShareId ? "确认改派" : "接受指定"} · 第 ${segment.segmentIndex + 1} 段 · 日 ${offer.dailyGiftTimes}`,
+  const options = order.segments.filter(segment => segment.acceptingClaims !== false).flatMap(segment => segment.offers.filter(offer => !offer.accepted).map(offer => ({
+    target: { orderId: order.id, segmentIndex: segment.segmentIndex, suborderId: segment.suborderId, offer },
+    label: `${offer.transferredFromShareId ? "确认改派" : "接受指定"} · 子订单 ${segment.segmentIndex + 1} · 日 ${offer.dailyGiftTimes}`,
   })));
   if (compact && options.length > 1) return <Dropdown trigger={["click"]} menu={{
     items: options.map(({ target, label }) => ({ key: target.offer.id, label, disabled: !canClaim(target), onClick: () => onClaim(target) })),
@@ -97,7 +97,8 @@ function readPending(prefix: string): PendingClaim[] {
 }
 
 function matchingAction({ input, orderId }: PendingClaim, target: ClaimTarget) {
-  return orderId === target.orderId && input.segmentIndex === target.segmentIndex && input.offerId === target.offer?.id;
+  const sameSuborder = input.suborderId && target.suborderId ? input.suborderId === target.suborderId : input.segmentIndex === target.segmentIndex;
+  return orderId === target.orderId && sameSuborder && input.offerId === target.offer?.id;
 }
 
 function failure(error: unknown) {
@@ -368,6 +369,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     const input: ClaimInput = {
       requestId: crypto.randomUUID(),
       segmentIndex: target.segmentIndex,
+      suborderId: target.suborderId,
       ...(target.offer ? { kind: "directed", offerId: target.offer.id } : { kind: "public", dailyGiftTimes }),
       ...(actualReceivedHearts == null ? {} : { actualReceivedHearts }),
     };
@@ -415,10 +417,8 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     ...(shown ? [shown.id] : [])], shown?.id, refresh);
   const pagination = page && <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" />;
   const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id} desktop={desktop}
-    onLegacyClaim={(segmentIndex, dailyGiftTimes) => {
-      const segment = order.segments.find(item => item.segmentIndex === segmentIndex);
-      if (!segment) return;
-      select({ orderId: order.id, segmentIndex, initialDaily: dailyGiftTimes,
+    onLegacyClaim={(segment, dailyGiftTimes) => {
+      select({ orderId: order.id, segmentIndex: segment.segmentIndex, suborderId: segment.suborderId, initialDaily: dailyGiftTimes,
         previousDaily: segment.myPublicRequestedDailyGiftTimes,
         myGiftTimes: segment.shares.reduce((sum, share) => sum + share.netGiftTimes, 0),
         availableDaily: segment.publicDailyGiftTimes, remainingGiftTimes: segment.publicRemainingGiftTimes });
@@ -447,7 +447,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
               : undefined} />)}
       {pendingInView.length > 0 && <Card size="small" title="待确认的领取">
         <Flex vertical gap="small">{pendingInView.map(entry => <Flex key={entry.input.requestId} justify="space-between" gap="small" wrap>
-          <Typography.Text className="gift-claim-text-wrap">订单 {entry.orderId} · 第 {entry.input.segmentIndex + 1} 段 · {
+          <Typography.Text className="gift-claim-text-wrap">总订单 {entry.orderId} · 子订单 {entry.input.segmentIndex + 1} · {
             entry.input.kind === "public" ? `申报 ${entry.input.dailyGiftTimes} 次/日` : "定向承接"
           }</Typography.Text>
           <Button disabled={busy || loggingOut} onClick={() => void send(entry)}>重试本次领取</Button>
@@ -455,9 +455,9 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
       </Card>}
       {receiptsInView.map(({ orderId: receiptOrder, input, result }) => <Alert key={input.requestId} showIcon
         type={result.giftTimes > 0 ? "success" : "info"}
-        title={result.giftTimes > 0 ? `${input.kind === "directed" ? "承接成功" : "抢单成功"} · 最高 ${result.dailyGiftTimes} 次/日，共 ${result.giftTimes} 次` : "本段已无可领余量，本次分得 0 次"}
+        title={result.giftTimes > 0 ? `${input.kind === "directed" ? "承接成功" : "抢单成功"} · 最高 ${result.dailyGiftTimes} 次/日，共 ${result.giftTimes} 次` : "本子订单已无可领余量，本次分得 0 次"}
         description={<>
-          <div className="gift-claim-text-wrap">订单 {receiptOrder} · 第 {input.segmentIndex + 1} 段 · 申报 {result.requestedDailyGiftTimes} 次/日
+          <div className="gift-claim-text-wrap">总订单 {receiptOrder} · 子订单 {input.segmentIndex + 1} · 申报 {result.requestedDailyGiftTimes} 次/日
             {result.additionalRequestedDailyGiftTimes !== undefined ? ` · 本次新增申报 ${result.additionalRequestedDailyGiftTimes} 次/日` : ""}</div>
           <GiftSchedule schedule={result.schedule} />
         </>} />)}
@@ -496,10 +496,10 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
       onCancel={() => !busy && setTarget(undefined)}>
       {target && <Form layout="vertical" initialValues={{ dailyGiftTimes: target.initialDaily }} onFinish={submit} key={target.offer?.id ?? target.segmentIndex}>
         {target.offer ? <>
-          <p>第 {target.segmentIndex + 1} 段 · 指定承接 {target.offer.giftTimes} 次</p>
+          <p>子订单 {target.segmentIndex + 1} · 指定承接 {target.offer.giftTimes} 次</p>
           <GiftSchedule schedule={target.offer.schedule} />
         </> : <>
-          <p>当前公开待领 {target.remainingGiftTimes} 次，剩余最高 {target.availableDaily} 次/日。实际份额以提交结果为准。</p>
+          <p>子订单 {target.segmentIndex + 1} · 当前公开待领 {target.remainingGiftTimes} 次，剩余最高 {target.availableDaily} 次/日。</p>
           {target.previousDaily ? <p>此前申报 {target.previousDaily} 次/日，当前承接 {target.myGiftTimes} 次。提高后只按新增的日量分配。</p> : null}
           <Form.Item name="dailyGiftTimes" label={target.previousDaily ? "提高后的每日总量（次/日）" : "每日可赠送（次/日）"}
             rules={[{ required: true, type: "integer", min: (target.previousDaily ?? 0) + 1, max: Number.MAX_SAFE_INTEGER }]}>

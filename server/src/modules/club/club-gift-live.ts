@@ -106,16 +106,22 @@ export class ClubGiftLive implements OnModuleDestroy {
         return [...next];
       } finally { busy = false; }
     });
-    handle('gift:view', async ({ id }) => {
-      if (typeof id !== 'string' || !orderId.test(id)) throw new Error('无效订单');
-      return this.dispatch.selectionView(CLUB_ID, (await this.actor(socket)).id, id);
+    handle('gift:view', async ({ id, suborderId }) => {
+      if (typeof id !== 'string' || !orderId.test(id) ||
+          (suborderId !== undefined && (typeof suborderId !== 'string' || !orderId.test(suborderId.toLowerCase()))))
+        throw new Error('无效订单');
+      return this.dispatch.selectionView(CLUB_ID, (await this.actor(socket)).id, id, suborderId);
     });
-    handle('gift:select', async ({ id, index, ...input }) => {
+    handle('gift:select', async ({ id, index, segmentIndex = index, suborderId, ...input }) => {
       const command = parseCommand(input);
-      if (typeof id !== 'string' || !orderId.test(id) || typeof index !== 'number' ||
-          !Number.isSafeInteger(index) || index < 0 || !command) throw new Error('无效分配请求');
+      if (typeof id !== 'string' || !orderId.test(id) || !command ||
+          (index !== undefined && index !== segmentIndex) ||
+          (segmentIndex !== undefined && (typeof segmentIndex !== 'number' || !Number.isSafeInteger(segmentIndex) || segmentIndex < 0)) ||
+          (suborderId !== undefined && (typeof suborderId !== 'string' || !orderId.test(suborderId.toLowerCase()))) ||
+          (segmentIndex === undefined && suborderId === undefined))
+        throw new Error('无效分配请求');
       const user = await this.actor(socket);
-      await this.dispatch.selectApplicant(CLUB_ID, user.id, id, index, command);
+      await this.dispatch.selectApplicant(CLUB_ID, user.id, id, { segmentIndex, suborderId }, command);
       this.changed();
       return this.dispatch.selectionView(CLUB_ID, user.id, id);
     });
@@ -124,11 +130,14 @@ export class ClubGiftLive implements OnModuleDestroy {
       if (typeof id !== 'string' || !socket.rooms.has(room(id)) || typeof messageId !== 'string' || !uuid.test(messageId) || !content)
         throw new Error('无效消息');
       const key = `${id}:${messageId}`;
-      if (sent.has(key)) return true;
-      if (Date.now() - lastChat < 350) throw new Error('发送过快');
-      lastChat = Date.now();
+      const replay = sent.has(key);
+      if (!replay) {
+        if (Date.now() - lastChat < 350) throw new Error('发送过快');
+        lastChat = Date.now();
+      }
       const user = await this.actor(socket);
       await this.dispatch.roomOrder(CLUB_ID, user.id, id);
+      if (replay) return true;
       const recipients = await this.io!.in(room(id)).fetchSockets();
       const allowed = await Promise.all(recipients.map(async recipient => {
         if (recipient.id === socket.id) return recipient;

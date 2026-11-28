@@ -5,6 +5,8 @@ const { createHash } = require('node:crypto');
 const { getModelToken } = require('@nestjs/mongoose');
 const { Types } = require('mongoose');
 const { calculateGiftQuote } = require('@sky-club/common');
+const { monthCalculationAtVersion } = require('./month-calculation.cjs');
+const { giftSuborderId } = require('../../dist/src/modules/club/club-gift-suborders');
 const { ClubDirectoryService } = require('../../dist/src/modules/club/club-directory.service');
 const { ClubFinancialAdjustmentService } = require('../../dist/src/modules/club/club-financial-adjustment.service');
 const { ClubSettlementEvidenceService } = require('../../dist/src/modules/club/club-settlement-evidence.service');
@@ -142,6 +144,17 @@ function auditOrder(order, customer, dates, namespace, maxima, shareOwners, acco
   assert.ok(price && price.basis === 'gift_times' && price.priceUnit === 'gift_times', '必须按次计价 ' + id);
   assert.equal(price.giftSegments.length, 1, '普通期样单应只有一段 ' + id);
   const [quote] = price.giftSegments;
+  const suborderId = giftSuborderId(id, 'paid', 0);
+  assert.equal(order.giftSuborders?.length, 1, '月度样单应持久保存一个付费子单 ' + id);
+  const [child] = order.giftSuborders;
+  assert.deepEqual([child.id, child.kind, child.segmentIndex, child.period, child.paidGiftTimes, child.dailyGiftTimes, child.unitPriceCents],
+    [suborderId, 'paid', 0, quote.period, quote.paidGiftTimes, quote.dailyGiftTimes, quote.unitPriceCents], '子单与原报价或订单归属不符 ' + id);
+  if (order.heartDelivery.requestedSuborders) {
+    assert.equal(quote.suborderId, suborderId);
+    assert.deepEqual(order.heartDelivery.requestedSuborders, [{ period: quote.period, paidGiftTimes: quote.paidGiftTimes,
+      dailyGiftTimes: quote.dailyGiftTimes, startDate: child.startDate, endDate: child.endDate }], '子单与建单约定不符 ' + id);
+    assert.deepEqual([quote.startDate, quote.endDate], [child.startDate, child.endDate]);
+  }
   assert.equal(quote.period, 'normal', '样单应为普通期 ' + id);
   assert.equal(order.heartDelivery.deliveryPeriodPreference, quote.period, '时段偏好与计价不同 ' + id);
   const daily = positive(quote.dailyGiftTimes, 20, '订单每日次数 ' + id);
@@ -180,6 +193,8 @@ function auditOrder(order, customer, dates, namespace, maxima, shareOwners, acco
   assert.equal(String(order.publication.orderId), id, '发布记录关联其他订单 ' + id);
   assert.equal(order.giftDispatch?.segments.length, 1, '派发段数与计价段数不符 ' + id);
   const [segment] = order.giftDispatch.segments;
+  assert.equal(segment.suborderId, suborderId, '派发引用子单错误 ' + id);
+  assert.deepEqual([child.startDate, child.endDate], [segment.startDate, segment.endDate], '子单与派发窗口不符 ' + id);
   assert.equal(segment.segmentIndex, 0);
   assert.equal(segment.startDate, start, '派发窗口开始日不符 ' + id);
   const last = dayStart(segment.endDate);
@@ -189,6 +204,7 @@ function auditOrder(order, customer, dates, namespace, maxima, shareOwners, acco
   const shareIds = new Set();
   const memberDays = new Map();
   for (const share of segment.shares) {
+    assert.equal(share.suborderId, suborderId, '承接份额引用子单错误 ' + id);
     assert.ok(memberIds.has(share.userId), '订单份额不属于样本团员 ' + id);
     assert.ok(!shareOwners.has(share.id) && /^[a-f0-9]{24}$/.test(share.id), '份额 ID 无效或跨单复用 ' + share.id);
     assert.ok((share.transferredGiftTimes ?? 0) === 0, '样单份额已有转派 ' + share.id);
@@ -210,6 +226,7 @@ function auditOrder(order, customer, dates, namespace, maxima, shareOwners, acco
   const offers = new Map();
   const outstanding = new Map(assignedDays);
   for (const offer of segment.offers) {
+    assert.equal(offer.suborderId, suborderId, '指定派单引用子单错误 ' + id);
     assert.ok(memberIds.has(offer.userId) && !offers.has(offer.id), '指定派发对象或标识错误 ' + id);
     const schedule = giftSchedule(offer.days);
     offers.set(offer.id, { offer, schedule });
@@ -235,6 +252,7 @@ function auditOrder(order, customer, dates, namespace, maxima, shareOwners, acco
   const claimIds = new Set();
   const acceptedOffers = new Set();
   for (const claim of order.giftDispatch.claims) {
+    assert.equal(claim.result.suborderId, suborderId, '承接回执引用子单错误 ' + id);
     const shareId = claim.result.shareId;
     assert.ok(shareIds.has(shareId) && !claimIds.has(shareId), '承接请求归属错误 ' + id);
     const share = shareOwners.get(shareId);
@@ -293,6 +311,7 @@ function auditReports(order, schedule, reports, facts, dates, maxima, shareOwner
     assert.ok(share && share.id === id && account.account.shareIds.includes(shareId), '日报提交至异单或无关份额 ' + report._id);
     assert.equal(report.clubId, clubId);
     assert.equal(String(report.orderId), id);
+    assert.equal(report.suborderId, order.giftSuborders[0].id, '日报引用子单错误 ' + report._id);
     assert.equal(report.userId, share.userId, '日报团员与份额不符 ' + report._id);
     assert.equal(report.userId, account.account.userId, '日报团员与绑定账号不符 ' + report._id);
     assert.equal(report.recipientGameAccount, order.recipientGameAccount, '日报收心账号不符 ' + report._id);
@@ -315,6 +334,7 @@ function auditReports(order, schedule, reports, facts, dates, maxima, shareOwner
     let reportTimes = 0;
     let reportHearts = 0;
     for (const line of report.lines) {
+      assert.equal(line.suborderId, report.suborderId, '日报行引用其他子单 ' + report._id);
       assert.equal(String(line.shareId), shareId, '日报明细转至其他份额 ' + report._id);
       assert.equal(line.quoteSegment, 1, '日报计价段不符 ' + report._id);
       assert.equal(line.period, schedule.quote.period, '日报既有期别与报价不符 ' + report._id);
@@ -386,7 +406,16 @@ async function auditCalculation(order, schedule, original, reports, facts, adjus
 
   const completed = original.giftTimes === schedule.quote.paidGiftTimes;
   assert.equal(calculation.status, completed ? 'ready_to_close' : 'in_progress', '结单状态与原始日报核对不符 ' + id);
-  assert.equal(headers.length, completed ? 1 : 0, '冻结结算计算单数量不符 ' + id);
+  const versions = new Set(headers.map(header => header.version));
+  assert.equal(versions.size, headers.length, '同一订单和版本存在重复冻结计算单 ' + id);
+  assert.ok(completed ? headers.length > 0 : !headers.length, '冻结结算计算单数量不符 ' + id);
+  if (headers.length > 1) {
+    assert.deepEqual(versions, new Set([6, GIFT_SETTLEMENT_CALCULATION_VERSION]), '样单还有无法解释的冻结计算单 ' + id);
+    const legacy = headers.find(header => header.version === 6);
+    const current = headers.find(header => header.version === GIFT_SETTLEMENT_CALCULATION_VERSION);
+    assert.ok(+current.calculatedAt >= +legacy.calculatedAt, '新版本计算时间早于历史冻结依据 ' + id);
+    if (settlementClose) assert.equal(settlementClose.calculationId, current._id, '已冻结 v6 结单又新增计算依据 ' + id);
+  }
   if (!completed) {
     assert.ok(!closedAt && !settlementClose, '订单未送完即结单 ' + id);
     const status = schedule.shareIds.size ? 'in_progress' : 'open';
@@ -394,23 +423,27 @@ async function auditCalculation(order, schedule, original, reports, facts, adjus
   }
   assert.equal(calculation.totals.allocatedCents, netReceivedCents, '已完成订单净实收和分配总额不符 ' + id);
   assert.equal(calculation.totals.differenceCents, 0, '结算差额不为零 ' + id);
-  const [header] = headers;
-  const calculatedAt = timestamp(header.calculatedAt, id + ' 计算');
-  assert.ok(calculatedAt >= original.latest && calculatedAt <= dates.now, '冻结计算单时间不符 ' + id);
-  assert.equal(header.version, GIFT_SETTLEMENT_CALCULATION_VERSION, '冻结依据版本不符 ' + id);
-  observe(ranges.calculated, calculatedAt);
-  const frozen = await evidence.read(clubId, order._id, header._id);
-  assert.equal(frozen.finalCalculation.calculatedAt, header.calculatedAt.toISOString());
-  assert.deepEqual(frozen.calculation, JSON.parse(JSON.stringify(calculation)), '历史冻结依据与现有原始数据复算不符 ' + id);
+  for (const header of headers) {
+    const calculatedAt = timestamp(header.calculatedAt, id + ' 计算');
+    // Reading a migrated ready order may have added a current-version reference after the sample month.
+    const versionRefresh = versions.has(6) && header.version === GIFT_SETTLEMENT_CALCULATION_VERSION;
+    assert.ok(calculatedAt >= original.latest && calculatedAt <= (versionRefresh ? Date.now() : dates.now), '冻结计算单时间不符 ' + id);
+    observe(ranges.calculated, calculatedAt);
+    const frozen = await evidence.read(clubId, order._id, header._id);
+    assert.equal(frozen.finalCalculation.calculatedAt, header.calculatedAt.toISOString());
+    assert.deepEqual(frozen.calculation, monthCalculationAtVersion(calculation, header.version), '历史冻结依据与现有原始数据复算不符 ' + id);
+  }
   if (!closedAt) {
     assert.ok(!settlementClose, '结单快照缺少结单时间 ' + id);
     return { status: 'ready_to_close', collectedCents, refundedCents, netReceivedCents, postings: [] };
   }
 
   const when = timestamp(closedAt, id + ' 结单');
-  assert.ok(when >= calculatedAt && when <= +order.updatedAt && when <= dates.now, '正式结单时序不符 ' + id);
-  observe(ranges.closed, when);
   assert.ok(settlementClose, '已结单缺少结单快照 ' + id);
+  const header = headers.find(record => record._id === settlementClose.calculationId);
+  assert.ok(header, '结单引用了其他计算单 ' + id);
+  assert.ok(when >= +header.calculatedAt && when <= +order.updatedAt && when <= dates.now, '正式结单时序不符 ' + id);
+  observe(ranges.closed, when);
   assert.equal(settlementClose.status, 'closed');
   assert.equal(settlementClose.closedByUserId, order.dispatcherUserId, '结单人不是派单经办人 ' + id);
   assert.equal(timestamp(settlementClose.closedAt, id + ' 结单快照'), when);

@@ -18,6 +18,10 @@ export interface GiftSupervisionTotals extends GiftPerformance {
 
 export interface CustomerGiftSegment extends GiftSupervisionTotals, GiftPriceSegment {
   segmentIndex: number;
+  suborderId: string;
+  fulfillmentStatus: CustomerGiftProgress['fulfillmentStatus'];
+  canRequestTermination: boolean;
+  termination?: CustomerGiftTermination;
   window: GiftWindow | null;
   estimatedReceivedHearts: number | null;
   claimObservedReceivedHearts: number[];
@@ -48,6 +52,15 @@ export function isGiftOrderProgress(value: object | null | undefined): value is 
   return !!value && 'priceUnit' in value && value.priceUnit === 'gift_times';
 }
 
+export function giftRemainingTimes(progress: {
+  remainingGiftTimes: number;
+  segments: readonly Pick<CustomerGiftSegment, 'fulfillmentStatus' | 'remainingGiftTimes'>[];
+}) {
+  const stopped = progress.segments.reduce((total, segment) =>
+    total + (segment.fulfillmentStatus === 'stopped' ? segment.remainingGiftTimes : 0), 0);
+  return { active: Math.max(0, progress.remainingGiftTimes - stopped), stopped };
+}
+
 export interface GiftSupervisionDay {
   businessDate: string;
   plannedGiftTimes: number;
@@ -64,6 +77,7 @@ export interface GiftMemberSupervision extends GiftSupervisionTotals {
   overdueGiftTimes: number;
   shares: (GiftSupervisionTotals & {
     shareId: string;
+    suborderId: string;
     claimObservedReceivedHearts: number | null;
     originalWindow: GiftWindow;
     window: GiftWindow | null;
@@ -91,7 +105,8 @@ export interface GiftDispatchSupervision extends Omit<CustomerGiftProgress, 'seg
     clubFeeCents: number | null;
     memberFeeCents: number | null;
   };
-  segments: (CustomerGiftSegment & {
+  segments: (Omit<CustomerGiftSegment, 'termination'> & {
+    termination?: GiftTermination;
     claimedGiftTimes: number;
     unclaimedGiftTimes: number;
     overdueUnclaimedGiftTimes: number;

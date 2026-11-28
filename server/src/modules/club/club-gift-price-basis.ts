@@ -1,5 +1,5 @@
 import {
-  giftFulfillmentSegments, giftServiceAmounts,
+  giftFulfillmentSegments, giftServiceAmounts, splitGiftQuoteDiscounts,
   type CustomerGiftPriceAdjustment, type GiftPriceAdjustment, type GiftPriceSegment, type QuoteDiscountShare,
 } from '@sky-club/common';
 import type { ClubOrder } from './club-order.schema';
@@ -12,7 +12,7 @@ export type StoredGiftPriceAdjustment = Omit<GiftPriceAdjustment,
   holdStartedAt?: string;
 };
 
-type PaidRange = { discount: QuoteDiscountShare; from: number };
+type PaidRange = { discount: QuoteDiscountShare; from: number; continuation?: boolean };
 type SegmentBasis = { segment: GiftPriceSegment; paid?: PaidRange };
 
 function undiscounted(segment: GiftPriceSegment): QuoteDiscountShare {
@@ -21,16 +21,28 @@ function undiscounted(segment: GiftPriceSegment): QuoteDiscountShare {
 
 export function giftPriceSegments(order: ClubOrder) {
   const quote = order.receipt?.quote ?? order.dispatchPricing;
-  const initial = giftFulfillmentSegments(quote?.giftSegments ?? [], quote?.promotions);
+  const paidSegments = quote?.giftSegments ?? [];
+  const receipt = order.receipt?.quote;
+  let discounts = quote?.promotions?.segmentDiscounts;
+  if (!quote?.promotions && receipt?.originalHeartsAmountCents !== undefined) {
+    // Before per-segment promotion snapshots the dispatcher saved a single negotiated service price.
+    const original = paidSegments.reduce((sum, segment) => sum + BigInt(segment.paidGiftTimes) * BigInt(segment.unitPriceCents), 0n);
+    const paid = receipt.heartsAmountCents;
+    if (Number.isSafeInteger(receipt.originalHeartsAmountCents) && original === BigInt(receipt.originalHeartsAmountCents) &&
+      Number.isSafeInteger(paid) && paid >= 0 && paid < original) {
+      discounts = splitGiftQuoteDiscounts(paidSegments, 0, receipt.originalHeartsAmountCents - paid);
+    }
+  }
+  const initial = giftFulfillmentSegments(paidSegments, quote?.promotions);
   const segments: SegmentBasis[] = initial.map((segment, idx) => ({
     segment, ...(segment.paidGiftTimes && {
-      paid: { discount: order.receipt?.quote.promotions?.segmentDiscounts[idx] ?? undiscounted(segment), from: 0 },
+      paid: { discount: discounts?.[idx] ?? undiscounted(segment), from: 0 },
     }),
   }));
   for (const next of order.continuationQuotes ?? []) {
     if (next.receipt && next.segmentIndex !== undefined) {
       const segment = { ...next.segment };
-      segments[next.segmentIndex] = { segment, paid: { discount: undiscounted(segment), from: 0 } };
+      segments[next.segmentIndex] = { segment, paid: { discount: undiscounted(segment), from: 0, continuation: true } };
     }
   }
   for (const amendment of order.giftPriceAdjustments ?? []) {
@@ -60,7 +72,9 @@ export function giftPaidAmounts({ segment, paid }: SegmentBasis, from: number, t
 }
 
 export function giftUnfulfilledAmount(order: ClubOrder, delivered: ReadonlyMap<number, number>) {
+  const stopped = new Set(order.giftSuborderTerminations?.map(stop => stop.segmentIndex));
   return giftPriceSegments(order).reduce((sum, entry, segmentIndex) => {
+    if (stopped.has(segmentIndex)) return sum;
     const from = delivered.get(segmentIndex) ?? 0;
     return sum + giftPaidAmounts(entry, from, entry.segment.paidGiftTimes).serviceCents;
   }, 0);

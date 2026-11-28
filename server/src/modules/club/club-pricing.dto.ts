@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsISO8601,
+  IsMongoId,
   IsObject,
   IsUUID,
   Matches,
@@ -54,6 +55,20 @@ export class GiftPriceSegmentDto {
 }
 
 class InitialGiftPriceSegmentDto extends GiftPriceSegmentDto {
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @IsMongoId()
+  suborderId?: string | null;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(giftBusinessDatePattern)
+  @IsISO8601({ strict: true })
+  startDate?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(giftBusinessDatePattern)
+  @IsISO8601({ strict: true })
+  endDate?: string;
+
   @ValidateIf((_, value) => value !== undefined)
   @IsInt()
   @Min(0)

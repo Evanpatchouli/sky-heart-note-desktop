@@ -30,7 +30,7 @@ function PriceComparison({ preview }: { preview: GiftPricePreview }) {
   return <>
     <p>原报价 {money(preview.originalQuoteCents)} · 试算时已登记实收 {money(preview.cumulativeReceivedCents)} · 改价前报价 {money(preview.currentQuoteCents)}</p>
     <p>已送 {preview.deliveredGiftTimes} 次 · 剩余 {preview.remainingGiftTimes} 次 · 实际到账 {preview.actualReceivedHearts ?? "待核对"} {preview.actualReceivedHearts === null ? "" : "颗"}</p>
-    <p>第 {preview.quoteSegment} 段涉及 {preview.giftTimes} 次 · {periods[preview.originalPeriod]} {money(preview.originalUnitPriceCents)}/次 → {periods[preview.targetPeriod]} {money(preview.targetUnitPriceCents)}/次</p>
+    <p>子订单 {preview.quoteSegment} 涉及 {preview.giftTimes} 次 · {periods[preview.originalPeriod]} {money(preview.originalUnitPriceCents)}/次 → {periods[preview.targetPeriod]} {money(preview.targetUnitPriceCents)}/次</p>
     <p>拟总价 {money(preview.proposedTotalCents)} · 拟差额 {money(preview.differenceCents)} · 如拒补停送应退 {money(preview.refundIfDeclinedCents)}</p>
   </>;
 }
@@ -48,7 +48,7 @@ function PriceRecord({ value }: { value: GiftPriceAdjustment }) {
     {value.state === "stopped" && value.latestFactChange && <p>已按最新有效日报重新核对应退。</p>}
     {value.state === "stopped" && value.refundedCents > value.refundDueCents &&
       <Alert type="warning" showIcon title={`已退超出最新应退 ${money(value.refundedCents - value.refundDueCents)}，已保留实际退款记录。`} />}
-    {value.newQuoteSegment && <p>本次改价续送使用第 {value.newQuoteSegment} 段。</p>}
+    {value.newQuoteSegment && <p>本次改价由子订单 {value.newQuoteSegment} 续送。</p>}
     {!!value.payments.length && <ul>{value.payments.map(payment => <li key={payment.requestId}>
       {payment.kind === "supplement" ? "实补" : "实退"} {money(payment.amountCents)} · {new Date(payment.occurredAt).toLocaleString("zh-CN")}
       {" · "}登记人 {payment.recordedByUserId} · {payment.reason}
@@ -68,7 +68,7 @@ export function GiftPriceAdjustmentPanel({ route, progress, reload }: {
   const inFlight = useRef(false);
   const pending = useRef<{ payload: string; requestId: string }>(undefined);
   const { priceAdjustment: current, priceAdjustmentHistory: history, promotionBasis: accounting } = progress;
-  const segmentOptions = progress.segments.filter(segment => segment.paidGiftTimes && segment.remainingGiftTimes);
+  const segmentOptions = progress.segments.filter(segment => segment.paidGiftTimes && segment.remainingGiftTimes && segment.fulfillmentStatus !== "stopped");
   const [selected, setSelected] = useState(segmentOptions[0]?.segmentIndex);
   const segment = segmentOptions.find(item => item.segmentIndex === selected) ?? segmentOptions[0];
   const canChange = !progress.closedAt && (!progress.termination || progress.termination.origin === "declined_adjustment");
@@ -111,7 +111,7 @@ export function GiftPriceAdjustmentPanel({ route, progress, reload }: {
     const targetUnitPriceCents = parseYuanAsCents(String(data.get("unitPrice")));
     if (targetUnitPriceCents === null) return setError("每次单价须为有效金额，最多两位小数。");
     void submit<GiftPricePreview>("/fulfillment/price-preview", {
-      quoteSegment: Number(data.get("quoteSegment")), giftTimes: Number(data.get("giftTimes")),
+      suborderId: segment?.suborderId, quoteSegment: Number(data.get("quoteSegment")), giftTimes: Number(data.get("giftTimes")),
       targetPeriod: data.get("targetPeriod"), targetUnitPriceCents,
     }, setPreview);
   }
@@ -119,11 +119,11 @@ export function GiftPriceAdjustmentPanel({ route, progress, reload }: {
   function propose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!preview || !("version" in preview.adjustmentReview)) return;
-    const { quoteSegment, giftTimes, targetPeriod, targetUnitPriceCents } = preview;
+    const { quoteSegment, suborderId, giftTimes, targetPeriod, targetUnitPriceCents } = preview;
     const reason = String(new FormData(event.currentTarget).get("reason")).trim();
     if (!reason) return setError("请填写改价原因。");
     void submit("/price-adjustment", {
-      quoteSegment, giftTimes, targetPeriod, targetUnitPriceCents, expectedVersion: preview.adjustmentReview.version, reason,
+      quoteSegment, suborderId, giftTimes, targetPeriod, targetUnitPriceCents, expectedVersion: preview.adjustmentReview.version, reason,
     }, reload, true);
   }
 
@@ -160,10 +160,10 @@ export function GiftPriceAdjustmentPanel({ route, progress, reload }: {
     </Popconfirm>}
     {mayPropose && open && <>
       <form onSubmit={previewPrice} onChange={() => setPreview(undefined)}>
-        <p><label>原计价段 <select name="quoteSegment" value={segment!.segmentIndex + 1}
+        <p><label>原送心子订单 <select name="quoteSegment" value={segment!.segmentIndex + 1}
           onChange={event => setSelected(Number(event.target.value) - 1)} disabled={busy}>
           {segmentOptions.map(item => <option key={item.segmentIndex} value={item.segmentIndex + 1}>
-            第 {item.segmentIndex + 1} 段 · {periods[item.period]} · {money(item.unitPriceCents)}/次 · 剩 {item.remainingGiftTimes} 次
+            子订单 {item.segmentIndex + 1} · {periods[item.period]} · {money(item.unitPriceCents)}/次 · 剩 {item.remainingGiftTimes} 次
           </option>)}
         </select></label></p>
         <fieldset key={segment!.segmentIndex} disabled={busy}>

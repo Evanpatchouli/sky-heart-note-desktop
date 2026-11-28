@@ -106,7 +106,7 @@ export function GiftExecutionAccounts({ orderRoute, share, readOnly, onSaved }: 
       for (const personalAccountId of selection) {
         const timer = window.setTimeout(() => controller.abort(), 20_000);
         try {
-          await employeeRequest(route, "POST", { personalAccountId }, controller.signal);
+          await employeeRequest(route, "POST", { personalAccountId, suborderId: share.suborderId }, controller.signal);
           if (controller.signal.aborted || getAppToken("employee") !== token) throw new Error("关联结果待确认");
           completed++;
         } finally {

@@ -43,11 +43,11 @@ export function GiftContinuationManagement({ route, requests, quotes, enabled, o
     }
   }
 
-  return <section aria-label="续段处理">
-    <Typography.Title level={5}>续段处理</Typography.Title>
-    <Button onClick={onChange} disabled={busy}>刷新续段记录</Button>
+  return <section aria-label="续单处理">
+    <Typography.Title level={5}>续单处理</Typography.Title>
+    <Button onClick={onChange} disabled={busy}>刷新续单记录</Button>
     {error && <Alert type="error" showIcon title={error} />}
-    {!waiting.length && !quotes.length && <p>暂无续段需求或报价。</p>}
+    {!waiting.length && !quotes.length && <p>暂无续单申请或报价。</p>}
     {waiting.map(request => <div key={request.requestId}>
       <p>老板申请 · {periods[request.period]} · {request.paidGiftTimes} 次 · {request.dailyGiftTimes} 次/日
         {" · "}{request.startDate} 至 {request.endDate}</p>
@@ -59,12 +59,12 @@ export function GiftContinuationManagement({ route, requests, quotes, enabled, o
           customerRequestId: request.requestId, segment: { period, paidGiftTimes, dailyGiftTimes, unitPriceCents },
         });
       }}>
-        <Form.Item name="price" label="续段单价（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={busy}>发送续段报价</Button>
+        <Form.Item name="price" label="续单单价（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
+        <Button type="primary" htmlType="submit" loading={busy}>发送续单报价</Button>
       </Form>}
     </div>)}
     {quotes.map(quote => <div key={quote.requestId}>
-      <p>{quote.segmentIndex === undefined ? "" : `第 ${quote.segmentIndex + 1} 段 · `}
+      <p>{quote.segmentIndex === undefined ? "" : `子订单 ${quote.segmentIndex + 1} · `}
         {periods[quote.segment.period]} · {quote.segment.paidGiftTimes} 次 · {quote.segment.dailyGiftTimes} 次/日
         {" · "}{money(quote.segment.unitPriceCents)}/次 · 报价 {money(quote.amountCents)}</p>
       {quote.window && <p>执行 {quote.window.startDate} 至 {quote.window.endDate}</p>}

@@ -4,6 +4,7 @@ export type GiftReportPeriod = PricingPeriod | 'unconfirmed';
 
 export interface GiftReportLine {
   shareId: string;
+  suborderId?: string;
   quoteSegment?: number;
   period: GiftReportPeriod;
   giftTimes: number;
@@ -18,6 +19,7 @@ export interface GiftDailyReport {
   userId: string;
   memberNickname: string | null;
   shareId: string;
+  suborderId?: string;
   accountId: string;
   accountName: string;
   accountLocalId: string | null;
@@ -37,7 +39,9 @@ export interface GiftDailyReport {
 
 export interface GiftShareProgress {
   shareId: string;
+  suborderId: string;
   segmentIndex: number;
+  canSubmitDaily: boolean;
   observedGiftTimes: number | string;
   deliveredGiftTimes: number;
   remainingGiftTimes: number;
@@ -82,6 +86,8 @@ export interface GiftCompensation {
 
 export interface GiftDeliverySegment extends GiftPerformance {
   segmentIndex: number;
+  suborderId: string;
+  canSubmitDaily: boolean;
   promotionalGiftTimes?: number;
   quotePeriod: PricingPeriod;
   unitPriceCents: number;
@@ -90,7 +96,7 @@ export interface GiftDeliverySegment extends GiftPerformance {
   pendingCompensation: GiftCompensation | null;
 }
 
-export interface GiftDeliveryProgress extends Omit<GiftShareProgress, 'shareId' | 'segmentIndex' | 'claimObservedReceivedHearts'>, GiftPerformance {
+export interface GiftDeliveryProgress extends Omit<GiftShareProgress, 'shareId' | 'suborderId' | 'segmentIndex' | 'claimObservedReceivedHearts'>, GiftPerformance {
   priceUnit: 'gift_times';
   orderDeliveredGiftTimes: number;
   orderRemainingGiftTimes: number;

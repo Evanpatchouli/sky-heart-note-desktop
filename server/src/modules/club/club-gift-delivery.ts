@@ -4,7 +4,8 @@ import { Types, type Collection, type PipelineStage } from 'mongoose';
 import { jsonReportCount } from './club-daily-report-view';
 import type { ClubOrder } from './club-order.schema';
 import type { DailyReport } from './club-delivery.schema';
-import { acceptsGiftExecution } from './club-gift-execution.service';
+import { acceptsGiftSuborderExecution } from './club-gift-execution.service';
+import { suborderIdAt } from './club-gift-suborders';
 import { activeGiftSegments } from './club-gift-allocation';
 
 export type GiftDayFact = {
@@ -329,6 +330,8 @@ export function giftProgress(order: ClubOrder, userId: string, facts: GiftDayFac
   for (const { segmentIndex, shares: assignments } of order.giftDispatch?.segments ?? []) {
     const quote = quotes[segmentIndex];
     if (!quote) continue;
+    const suborderId = suborderIdAt(order, segmentIndex);
+    const canSubmitDaily = acceptsGiftSuborderExecution(order, suborderId);
     const segment = emptyGiftPerformance();
     let segmentRemaining = 0;
     let hasShare = false;
@@ -343,7 +346,7 @@ export function giftProgress(order: ClubOrder, userId: string, facts: GiftDayFac
       addGiftPerformance(segment, performance);
       segmentRemaining += remaining;
       shares.push({
-        shareId: share.id, segmentIndex, deliveredGiftTimes: delivered, remainingGiftTimes: remaining,
+        shareId: share.id, suborderId, segmentIndex, canSubmitDaily, deliveredGiftTimes: delivered, remainingGiftTimes: remaining,
         observedGiftTimes: jsonReportCount(performance.counts.times),
         excessGiftTimes: jsonReportCount(performance.counts.times - BigInt(delivered)),
         ...receivedHearts(performance.counts), claimObservedReceivedHearts: share.actualReceivedHearts ?? null,
@@ -353,7 +356,7 @@ export function giftProgress(order: ClubOrder, userId: string, facts: GiftDayFac
     addGiftPerformance(mine, segment);
     remainingGiftTimes += segmentRemaining;
     segments.push({
-      segmentIndex, quotePeriod: quote.period, unitPriceCents: quote.unitPriceCents,
+      segmentIndex, suborderId, canSubmitDaily, quotePeriod: quote.period, unitPriceCents: quote.unitPriceCents,
       ...(quote.promotionalGiftTimes ? { promotionalGiftTimes: quote.promotionalGiftTimes } : {}),
       deliveredGiftTimes: segment.delivered, remainingGiftTimes: segmentRemaining,
       ...giftPerformanceView(segment), pendingCompensation: giftCompensation(segment, pricing).pendingCompensation,
@@ -367,7 +370,7 @@ export function giftProgress(order: ClubOrder, userId: string, facts: GiftDayFac
     orderDeliveredGiftTimes,
     orderRemainingGiftTimes: Math.max(0, orderGiftTimes - orderDeliveredGiftTimes),
     estimatedReceivedHearts: order.heartDelivery.estimatedReceivedHearts ?? null,
-    canSubmitDaily: acceptsGiftExecution(order),
+    canSubmitDaily: shares.some(share => share.canSubmitDaily),
     canCorrectReports: order.closedAt == null,
     ...giftCompensation(mine, pricing), shares, segments,
   };

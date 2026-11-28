@@ -5,6 +5,7 @@ import { v1 } from './v1';
 import { v3 } from './v3';
 import { v4 } from './v4';
 import { v5 } from './v5';
+import { v6 } from './v6';
 
 const MigratorConfig = AppConfig.Migrator;
 
@@ -36,6 +37,7 @@ export const migrate = async () => {
 
     manager.register({ version: 'v4', name: '更新团员角色名称', up: v4 });
     manager.register({ version: 'v5', name: '为已派发按次单启用候选确认', up: v5 });
+    manager.register({ version: 'v6', name: '迁移送心总订单和单段子订单', up: v6 });
 
     await manager.connect();
 

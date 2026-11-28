@@ -44,7 +44,7 @@ import { ClubClientAccountService } from './club-client-account.service';
 import { ClubPriceAdjustmentService } from './club-price-adjustment.service';
 import { ClubTerminationService } from './club-termination.service';
 import { ClubGiftTerminationService } from './club-gift-termination.service';
-import { RecordGiftTerminationChangeDto } from './club-gift-termination.dto';
+import { RecordGiftTerminationChangeDto, RecordGiftTerminationRefundDto, RequestGiftTerminationDto } from './club-gift-termination.dto';
 import { terminationView } from './club-termination';
 import {
   ConfirmTerminationTermsDto, RecordTerminationChangeDto, RecordTerminationRefundDto, RequestTerminationDto,
@@ -192,7 +192,7 @@ export class EmployeeClubOrderController {
     @Query() query: FulfillmentQuery,
   ) {
     return Resp.success(
-      await this.orders.getDispatchFulfillment(CLUB_ID, user.id, orderId, query.through),
+      await this.orders.getDispatchFulfillment(CLUB_ID, user.id, orderId, query.through, query.suborderId),
     );
   }
 
@@ -250,6 +250,18 @@ export class EmployeeClubOrderController {
     }
     const body: RecordTerminationChangeDto = await orderValidation.transform(input, { type: 'body', metatype: RecordTerminationChangeDto });
     return Resp.success(await this.terminations.change(CLUB_ID, user.id, orderId, body));
+  }
+
+  @Post(':orderId/suborders/:suborderId/termination')
+  async changeSuborderTermination(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
+    @Param('suborderId') suborderId: string, @Body() input: RecordGiftTerminationChangeDto) {
+    return Resp.success(await this.giftTerminations.change(CLUB_ID, user.id, orderId, input, suborderId.toLowerCase()));
+  }
+
+  @Post(':orderId/suborders/:suborderId/termination/refunds')
+  async recordSuborderRefund(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
+    @Param('suborderId') suborderId: string, @Body() input: RecordGiftTerminationRefundDto) {
+    return Resp.success(await this.giftTerminations.refund(CLUB_ID, user.id, orderId, input, suborderId.toLowerCase()));
   }
 
   @Post(':orderId/termination/refunds')
@@ -355,6 +367,7 @@ export class EmployeeClubOrderController {
         orderId,
         shareId,
         input.personalAccountId,
+        input.suborderId,
       ),
     );
   }
@@ -471,6 +484,12 @@ export class ClientClubOrderController {
     if (await this.giftTerminations.handles(CLUB_ID, orderId))
       return Resp.success(await this.giftTerminations.request(CLUB_ID, user.id, orderId, input));
     return Resp.success(await this.terminations.request(CLUB_ID, user.id, orderId, input));
+  }
+
+  @Post(':orderId/suborders/:suborderId/termination')
+  async requestSuborderTermination(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
+    @Param('suborderId') suborderId: string, @Body() input: RequestGiftTerminationDto) {
+    return Resp.success(await this.giftTerminations.request(CLUB_ID, user.id, orderId, input, suborderId.toLowerCase()));
   }
 
   @Post(':orderId/termination/confirmation')

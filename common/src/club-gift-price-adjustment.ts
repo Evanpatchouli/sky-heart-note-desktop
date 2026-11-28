@@ -8,6 +8,7 @@ export interface GiftPriceShift {
 }
 
 export interface GiftPricePreview extends GiftPriceShift {
+  suborderId?: string;
   originalQuoteCents: number;
   currentQuoteCents: number;
   cumulativeReceivedCents: number;
@@ -59,6 +60,7 @@ export interface GiftPriceAdjustment {
   resumed?: { requestId: string; recordedByUserId: string; recordedAt: string };
   payments: GiftPricePayment[];
   newQuoteSegment?: number;
+  newSuborderId?: string;
   originalReceivedCents: number;
   cumulativeReceivedCents: number;
   supplementReceivedCents: number;

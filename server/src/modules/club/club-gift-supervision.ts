@@ -10,9 +10,13 @@ import {
   addCounts, addGiftPerformance, eligiblePromotionalFacts, emptyCounts, emptyGiftPerformance, factCounts, giftDayFacts,
   giftFactsByShare, giftPerformanceView, giftSharePerformance, receivedHearts, type GiftDayFact,
 } from './club-gift-delivery';
-import { acceptsGiftExecution } from './club-gift-execution.service';
+import { acceptsGiftExecution, acceptsGiftSuborderExecution } from './club-gift-execution.service';
 import { customerGiftPriceAdjustment, giftPaidAmounts, giftPriceAmendmentView, giftPriceSegments } from './club-gift-price-basis';
-import { canTerminateGiftOrder, customerGiftTermination, giftTerminationView } from './club-gift-termination';
+import { giftSubordersFor, resolveSuborderIndex, suborderIdAt } from './club-gift-suborders';
+import {
+  allGiftSubordersStopped, canTerminateGiftOrder, canTerminateGiftSuborder, customerGiftTermination,
+  giftSuborderStoppedAt, giftSuborderTerminationView, giftTerminationView, remainingContractedGiftTimes,
+} from './club-gift-termination';
 import { ClubOrder } from './club-order.schema';
 
 function progress(agreedGiftTimes: number, performance: ReturnType<typeof emptyGiftPerformance>) {
@@ -31,7 +35,7 @@ function isStopped(order: ClubOrder & { dispatchWithdrawnAt?: Date; termination?
 export function canContinueGiftOrder(order: ClubOrder) {
   return order.dispatchStatus === 'published' && order.dispatchPricing?.priceUnit === 'gift_times' &&
     order.receipt?.quote.priceUnit === 'gift_times' && order.receipt.receivedAmountCents === order.receipt.quote.totalAmountCents &&
-    acceptsGiftExecution(order);
+    acceptsGiftExecution(order) && !allGiftSubordersStopped(order);
 }
 
 type MemberDay = { planned: number; report: ReturnType<typeof emptyCounts> };
@@ -58,11 +62,16 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
   const price = order.receipt?.quote ?? order.pricing;
   const quotes = active.length ? active : giftFulfillmentSegments(price?.giftSegments ?? [], price?.promotions);
   const stopped = isStopped(order);
-  const paused = !acceptsGiftExecution(order);
+  const suborders = giftSubordersFor(order);
   const orderPerformance = emptyGiftPerformance();
   const segments = quotes.map((quote, segmentIndex) => {
+    const suborderId = suborderIdAt(order, segmentIndex);
+    const paused = !acceptsGiftSuborderExecution(order, suborderId);
+    const stoppedAt = giftSuborderStoppedAt(order, suborderId);
     const dispatch = dispatchByIndex.get(segmentIndex);
-    const window = dispatch ?? paidWindows.get(segmentIndex);
+    const suborder = suborders.find(item => item.id === suborderId);
+    const window = dispatch ?? paidWindows.get(segmentIndex) ??
+      (suborder?.startDate && suborder.endDate ? { startDate: suborder.startDate, endDate: suborder.endDate } : undefined);
     const segmentPerformance = emptyGiftPerformance();
     let netClaimed = 0;
     const observed = new Set<number>();
@@ -115,7 +124,7 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
         }
         return {
           ...progress(netGiftTimes, current),
-          shareId: share.id, originalWindow, window: startDate && endDate ? { startDate, endDate } : null,
+          shareId: share.id, suborderId, originalWindow, window: startDate && endDate ? { startDate, endDate } : null,
           claimObservedReceivedHearts: share.actualReceivedHearts ?? null,
           transferredGiftTimes, overdueGiftTimes: overdue, days,
         };
@@ -134,7 +143,11 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
     const unclaimed = capacity - netClaimed;
     return {
       customer: {
-        segmentIndex, ...quote, ...progress(capacity, segmentPerformance),
+        segmentIndex, suborderId, ...quote, ...progress(capacity, segmentPerformance),
+        fulfillmentStatus: stoppedAt ? 'stopped' as const
+          : segmentPerformance.delivered === capacity ? 'completed' as const
+          : stopped ? 'stopped' as const
+          : dispatch ? 'in_progress' as const : 'not_started' as const,
         window: window ? { startDate: window.startDate, endDate: window.endDate } : null,
         estimatedReceivedHearts: estimateReceivedHearts(capacity, quote.period) ?? null,
         claimObservedReceivedHearts: [...observed].sort((a, b) => a - b), unknownClaimObservations,
@@ -151,6 +164,18 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
   const promotionalGiftTimes = promotional.reduce((sum, segment) => sum + segment.customer.promotionalGiftTimes!, 0);
   const deliveredPromotionalGiftTimes = promotional.reduce((sum, segment) => sum + segment.customer.deliveredGiftTimes, 0);
   const deliveredBySegment = new Map(segments.map(({ customer }) => [customer.segmentIndex, customer.deliveredGiftTimes]));
+  const remainingContracted = remainingContractedGiftTimes(order, deliveredBySegment);
+  const remainderStopped = order.giftSuborderTerminations?.length && !remainingContracted && orderPerformance.delivered < agreed;
+  const segmentViews = segments.map(({ customer, dispatch }) => ({
+    customer: {
+      ...customer,
+      canRequestTermination: !through && canTerminateGiftSuborder(order, deliveredBySegment, customer.suborderId),
+    },
+    dispatch: {
+      ...dispatch,
+      termination: !through ? giftSuborderTerminationView(order, deliveredBySegment, customer.suborderId) : undefined,
+    },
+  }));
   const termination = !through ? giftTerminationView(order, deliveredBySegment) : undefined;
   const amendments = !through ? giftPriceAmendmentView(order, termination?.refundDueCents) : undefined;
   const customer: CustomerGiftProgress = {
@@ -162,12 +187,14 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
     estimatedReceivedHearts: order.heartDelivery.estimatedReceivedHearts ?? null,
     claimObservedReceivedHearts: [...new Set(segments.flatMap(({ customer }) => customer.claimObservedReceivedHearts))].sort((a, b) => a - b),
     unknownClaimObservations: segments.reduce((sum, { customer }) => sum + customer.unknownClaimObservations, 0),
-    segments: segments.map(segment => segment.customer),
+    segments: segmentViews.map(({ customer, dispatch }) => ({
+      ...customer, ...(dispatch.termination ? { termination: customerGiftTermination(dispatch.termination) } : {}),
+    })),
     closedAt: order.closedAt?.toISOString() ?? null,
-    fulfillmentStatus: stopped ? 'stopped' : orderPerformance.delivered === agreed ? 'completed' :
+    fulfillmentStatus: stopped || remainderStopped ? 'stopped' : orderPerformance.delivered === agreed ? 'completed' :
       order.dispatchStatus === 'published' ? 'in_progress' : 'not_started',
     canRequestContinuation: canContinueGiftOrder(order),
-    canRequestTermination: !through && canTerminateGiftOrder(order, agreed - orderPerformance.delivered),
+    canRequestTermination: !through && canTerminateGiftOrder(order, remainingContracted),
     ...(termination ? { termination: customerGiftTermination(termination) } : {}),
     periodOnlyDifferenceCents: 0,
     ...(amendments?.priceAdjustment ? {
@@ -175,13 +202,14 @@ function giftSupervision(order: ClubOrder, facts: GiftDayFact[], names?: Map<str
       priceAdjustmentHistory: amendments.priceAdjustmentHistory.map(customerGiftPriceAdjustment),
     } : {}),
   };
-  return { customer, segments, termination, amendments };
+  return { customer, segments: segmentViews, termination, amendments };
 }
 
 function promotionBasis(order: ClubOrder, segments: CustomerGiftProgress['segments']): GiftDispatchSupervision['promotionBasis'] {
   const quote = order.receipt?.quote;
   const pricing = order.dispatchPricing;
-  if ((!quote?.promotions && !order.giftPriceAdjustments?.length && !order.giftTermination) || !pricing) return undefined;
+  if ((!quote?.promotions && !order.giftPriceAdjustments?.length && !order.giftTermination && !order.giftSuborderTerminations?.length) || !pricing)
+    return undefined;
   const bySegment = giftPriceSegments(order);
   const total = {
     grossServiceCents: 0, customerServiceCents: 0, personalDiscountCents: 0,
@@ -247,16 +275,19 @@ export class ClubGiftSupervision {
     return giftSupervision(order, await this.facts(order)).customer;
   }
 
-  async dispatch(order: ClubOrder, through?: string): Promise<GiftDispatchSupervision> {
+  async dispatch(order: ClubOrder, through?: string, suborderId?: string): Promise<GiftDispatchSupervision> {
+    const index = suborderId === undefined ? undefined : resolveSuborderIndex(order, { suborderId });
     const memberIds = new Set(order.giftDispatch?.segments.flatMap(segment => segment.shares.map(share => share.userId)));
     const [facts, names] = await Promise.all([
       this.facts(order, through), this.directory.memberNicknames([...memberIds]),
     ]);
     const result = giftSupervision(order, facts, names, through);
-    const segments = result.segments.map(({ customer, dispatch }) => ({ ...customer, ...dispatch }));
+    const segments = result.segments
+      .filter(({ customer }) => index === undefined || customer.segmentIndex === index)
+      .map(({ customer, dispatch }) => ({ ...customer, ...dispatch }));
     const hasExceptions = !!through && acceptsGiftExecution(order) && segments.some(segment =>
-      segment.overdueUnclaimedGiftTimes ||
-      segment.members.some(member => member.shares.some(share => share.overdueGiftTimes || share.days.some(isGiftExceptionDay))),
+      segment.fulfillmentStatus !== 'stopped' && (segment.overdueUnclaimedGiftTimes ||
+        segment.members.some(member => member.shares.some(share => share.overdueGiftTimes || share.days.some(isGiftExceptionDay)))),
     );
     const basis = promotionBasis(order, result.customer.segments);
     const { priceAdjustment: _amendment, priceAdjustmentHistory: _history, ...customer } = result.customer;
@@ -270,6 +301,7 @@ export class ClubGiftSupervision {
     return {
       ...view,
       segments: view.segments.flatMap(segment => {
+        if (segment.fulfillmentStatus === 'stopped') return [];
         const members = segment.members.flatMap(member => {
           const days = member.days.filter(isGiftExceptionDay);
           const shares = member.shares.flatMap(share => {

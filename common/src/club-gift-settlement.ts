@@ -91,6 +91,7 @@ export interface GiftSettlementProgress extends GiftPerformance,
 
 export interface GiftSettlementMemberSegment extends GiftSettlementProgress {
   segmentIndex: number;
+  suborderId?: string;
   unitPriceCents: number;
   plannedRewardCents: number | null;
   grossCents: number | null;
@@ -111,6 +112,8 @@ export interface GiftSettlementMember extends GiftSettlementProgress {
 
 export interface GiftSettlementSegment extends GiftSettlementProgress {
   segmentIndex: number;
+  suborderId?: string;
+  termination?: GiftTermination;
   quote: GiftPriceSegment;
   unclaimedGiftTimes: number;
   planned: GiftSettlementAmounts;
@@ -132,6 +135,7 @@ export interface GiftSettlementReport {
   reason: string | null;
   lines: {
     shareId: string;
+    suborderId?: string;
     period: 'normal' | 'double' | 'unconfirmed';
     giftTimes: number;
     receivedHearts: number | null;
@@ -185,7 +189,7 @@ export interface GiftSettlementCalculation extends GiftSettlementProgress, Omit<
   cash: GiftSettlementCash | null;
   members: GiftSettlementMember[];
   segments: GiftSettlementSegment[];
-  shares: { id: string; userId: string; segmentIndex: number; originalGiftTimes: number; transferredGiftTimes: number; netGiftTimes: number }[];
+  shares: { id: string; userId: string; segmentIndex: number; suborderId?: string; originalGiftTimes: number; transferredGiftTimes: number; netGiftTimes: number }[];
   reports: GiftSettlementReport[];
   issues: GiftSettlementIssue[];
   planned: GiftSettlementAmounts;

@@ -161,20 +161,23 @@ export default function GiftSettlementDetail({ data, history, compact, onChange,
       columns={[{ title: "分配项目", dataIndex: "label" }, { title: "按约定预计", dataIndex: "planned" },
         { title: "按有效实绩", dataIndex: "actual" }]} />
     <Collapse size="small" items={data.segments.map(segment => ({
-      key: segment.segmentIndex, label: `第 ${segment.segmentIndex + 1} 段 · ${periods[segment.quote.period]} · ${segment.quote.promotionalGiftTimes ? "促销赠送" : "付费"}`,
+      key: segment.suborderId ?? segment.segmentIndex, label: `子订单 ${segment.segmentIndex + 1} · ${periods[segment.quote.period]} · ${segment.quote.promotionalGiftTimes ? "促销赠送" : "付费"}`,
       children: <Descriptions size="small" column={1} items={[
+        ...(segment.suborderId ? [{ key: "suborder", label: "子订单编号", children: <Typography.Text copyable>{segment.suborderId}</Typography.Text> }] : []),
         { key: "unit", label: "计价单价", children: `${money(segment.quote.unitPriceCents)}/次` },
         { key: "progress", label: "已履约 / 约定", children: `${segment.deliveredGiftTimes} / ${segment.agreedGiftTimes} 次` },
         { key: "actual", label: "实际到账", children: actualHearts(segment) },
         { key: "expected", label: "预计送心报酬", children: money(segment.planned.rewardCents) },
         { key: "reward", label: "实绩送心报酬", children: money(segment.totals.rewardCents) },
+        ...(segment.termination ? [{ key: "stop", label: "停送", children: `${datetime(segment.termination.stoppedAt)} · 停止 ${segment.termination.stoppedGiftTimes} 次` },
+          { key: "refund", label: "退款", children: `应退 ${money(segment.termination.refundDueCents)} · 实退 ${money(segment.termination.refundedCents)} · 待退 ${money(segment.termination.refundRemainingCents)}` }] : []),
       ]} />,
     }))} />
     <FilterableTable rowKey="userId" size="small" listLabel="送心员报酬" filterLabel="搜索送心员昵称或 ID"
       onRefresh={refresh} refreshing={refreshing || closing}
       searchText={member => name(member.userId)} dataSource={data.members} expandable={{
       expandedRowRender: member => member.segments.map(segment => <div key={segment.segmentIndex}>
-        <Typography.Text strong>第 {segment.segmentIndex + 1} 段 · {segment.deliveredGiftTimes}/{segment.agreedGiftTimes} 次 · {actualHearts(segment)}</Typography.Text>
+        <Typography.Text strong>子订单 {segment.segmentIndex + 1} · {segment.deliveredGiftTimes}/{segment.agreedGiftTimes} 次 · {actualHearts(segment)}</Typography.Text>
         <div>原价 {money(segment.grossCents)} · 派抽 {money(segment.dispatchFeeCents)} · 团抽 {money(segment.clubFeeCents)} · 实绩报酬 {money(segment.rewardCents)}</div>
       </div>),
     }} columns={[

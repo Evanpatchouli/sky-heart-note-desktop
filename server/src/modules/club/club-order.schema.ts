@@ -8,12 +8,14 @@ import type {
   CommissionReview,
   DeliveryPeriodPreference,
   DispatchPricing,
+  GiftSuborder,
+  GiftSuborderRequest,
   OrderPricing,
 } from '@sky-club/common';
 import { Schema as MongooseSchema, SchemaTypes, Types } from 'mongoose';
 import type { GiftDispatchState } from './club-gift-allocation';
 import type { StoredGiftPriceAdjustment } from './club-gift-price-basis';
-import type { StoredGiftTermination } from './club-gift-termination';
+import type { StoredGiftTermination, StoredGiftSuborderTermination } from './club-gift-termination';
 import type { StoredSettlementClose } from './club-settlement-close';
 import type { OrderAdjustmentCommand } from './club-financial-adjustment.schema';
 import type { StoredSettlementCorrection } from './club-settlement-correction.service';
@@ -45,8 +47,30 @@ import type { StoredTermination } from './club-termination';
 export const ORDER_SOURCES = ['direct_dispatch', 'client_order'] as const;
 export type OrderSource = (typeof ORDER_SOURCES)[number];
 
+const countField = { type: Number, validate: Number.isSafeInteger };
+const suborderTerms = {
+  period: { type: String, enum: ['normal', 'double'] },
+  paidGiftTimes: { ...countField, min: 0, required: true },
+  dailyGiftTimes: { ...countField, min: 1 },
+  startDate: { type: String, match: BUSINESS_DATE_PATTERN },
+  endDate: { type: String, match: BUSINESS_DATE_PATTERN },
+};
+const requestedSuborderSchema = new MongooseSchema(suborderTerms, { _id: false });
+const suborderSchema = new MongooseSchema({
+  ...suborderTerms,
+  id: { type: String, match: /^[a-f0-9]{24}$/, required: true },
+  kind: { type: String, enum: ['paid', 'promotion', 'continuation', 'adjustment'], required: true },
+  segmentIndex: { ...countField, min: 0, required: true },
+  sourceSuborderId: { type: String, match: /^[a-f0-9]{24}$/ },
+  unitPriceCents: { ...countField, min: 0 },
+  promotionalGiftTimes: { ...countField, min: 0 },
+}, { _id: false, id: false });
+
 @Schema({ _id: false })
 class HeartDelivery {
+  @Prop({ type: [requestedSuborderSchema], default: undefined, immutable: true })
+  requestedSuborders?: GiftSuborderRequest[];
+
   @Prop({
     type: Number,
     min: 1,
@@ -262,6 +286,9 @@ export class ClubOrder {
   @Prop({ type: OrderPricingSchema })
   pricing?: OrderPricing;
 
+  @Prop({ type: [suborderSchema], default: undefined })
+  giftSuborders?: GiftSuborder[];
+
   @Prop({ type: DispatchPricingSchema })
   dispatchPricing?: DispatchPricing;
 
@@ -282,6 +309,9 @@ export class ClubOrder {
 
   @Prop({ type: SchemaTypes.Mixed })
   giftTermination?: StoredGiftTermination;
+
+  @Prop({ type: [SchemaTypes.Mixed], default: undefined })
+  giftSuborderTerminations?: StoredGiftSuborderTermination[];
 
   @Prop({ type: String })
   promotionCouponReturnedAt?: string;

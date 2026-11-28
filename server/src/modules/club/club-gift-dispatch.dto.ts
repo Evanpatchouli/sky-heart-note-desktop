@@ -18,10 +18,15 @@ export class ConfigureGiftDispatchDto extends OrderRequestDto {
 }
 
 export class ClaimGiftDispatchDto extends OrderRequestDto {
+  @ValidateIf(input => input.suborderId === undefined || input.segmentIndex !== undefined)
   @IsInt()
   @Min(0)
   @Max(Number.MAX_SAFE_INTEGER)
-  segmentIndex: number;
+  segmentIndex?: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 
   @IsIn(['public', 'directed'])
   kind: 'public' | 'directed';
@@ -47,6 +52,10 @@ export class ClaimGiftDispatchDto extends OrderRequestDto {
 export class ReassignGiftDispatchDto extends OrderRequestDto {
   @IsMongoId()
   shareId: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 
   @Matches(USER_ID_PATTERN)
   userId: string;

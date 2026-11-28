@@ -3,6 +3,7 @@ import type { GiftReportPeriod } from "@sky-club/common";
 export type GiftDailyBatchEntry = {
   requestId: string;
   shareId: string;
+  suborderId?: string;
   accountId: string;
   businessDate: string;
   period: GiftReportPeriod;
@@ -18,6 +19,7 @@ function validEntry(value: unknown): value is GiftDailyBatchEntry {
   const entry = value as Partial<GiftDailyBatchEntry>;
   if (typeof entry.requestId !== "string" || !requestPattern.test(entry.requestId) ||
       typeof entry.shareId !== "string" || !idPattern.test(entry.shareId) ||
+      (entry.suborderId !== undefined && (typeof entry.suborderId !== "string" || !idPattern.test(entry.suborderId))) ||
       typeof entry.accountId !== "string" || !idPattern.test(entry.accountId) ||
       typeof entry.businessDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.businessDate) ||
       !["normal", "double", "unconfirmed"].includes(entry.period ?? "")) return false;

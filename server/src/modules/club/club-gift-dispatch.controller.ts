@@ -1,6 +1,6 @@
 import { CLUB_ID } from './club.schema';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import { IsIn, ValidateIf } from 'class-validator';
+import { IsIn, IsMongoId, ValidateIf } from 'class-validator';
 import type { GiftClaimFilter } from '@sky-club/common';
 import type { SessionUser } from '../../auth/app-access';
 import { AppAccess, AuthUser } from '../../auth/auth.decorator';
@@ -14,6 +14,12 @@ class GiftClaimQuery extends ClubCursorPageQuery {
   @ValidateIf(input => input.filter !== undefined)
   @IsIn(['all', 'public', 'directed'])
   filter?: GiftClaimFilter;
+}
+
+class GiftCandidateQuery {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 }
 
 @AppAccess('employee')
@@ -59,8 +65,10 @@ export class ClubGiftDispatchController {
   }
 
   @Get('gift-claims/:orderId/candidates')
-  async candidateSnapshot(@AuthUser() user: SessionUser, @Param('orderId') orderId: string) {
-    return Resp.success(await this.dispatch.selectionView(CLUB_ID, user.id, orderId));
+  async candidateSnapshot(
+    @AuthUser() user: SessionUser, @Param('orderId') orderId: string, @Query() query: GiftCandidateQuery,
+  ) {
+    return Resp.success(await this.dispatch.selectionView(CLUB_ID, user.id, orderId, query.suborderId));
   }
 
   @Get('gift-claims/:orderId/receipts/:requestId')

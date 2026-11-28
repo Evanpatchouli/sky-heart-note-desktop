@@ -36,6 +36,13 @@ export function OrderActivity({ order }: { order: Order }) {
     add(stop.stoppedAt, "订单已停送");
     for (const refund of stop.refunds) add(refund.occurredAt, "退款已登记");
   }
+  for (const segment of progress?.segments ?? []) {
+    const childStop = segment.termination;
+    if (!childStop) continue;
+    const label = `子订单 ${segment.segmentIndex + 1}`;
+    add(childStop.stoppedAt, `${label}已停送`);
+    for (const refund of childStop.refunds) add(refund.occurredAt, `${label}退款已登记`);
+  }
   add(progress?.closedAt ?? order.closedAt, "派单人已确认结单");
   const unique = [...new Map(events.map(event => [`${event.time}:${event.title}`, event])).values()]
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));

@@ -3,7 +3,7 @@ import GiftSettlementCard from "../club-assignments/gift-settlement";
 import { Alert, Button, Card, Flex, Form, Input, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import {
   calculateGiftQuote, deliveryPeriodPreferenceLabel, formatCentsAsYuan, giftFulfillmentSegments, parseYuanAsCents, platformPromotionDescription, platformPromotionLabels,
-  type ClubPromotionPolicy, type CommissionRule, type ContinuationQuote, type ContinuationRequest, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type GiftPriceSegment, type GiftSegmentDispatchInput, type OrderPricing, type PlatformPromotionSource,
+  type ClubPromotionPolicy, type CommissionRule, type ContinuationQuote, type ContinuationRequest, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type GiftPriceSegment, type GiftSegmentDispatchInput, type GiftSuborder, type GiftSuborderRequest, type GiftWindow, type OrderPricing, type PlatformPromotionSource,
 } from "@sky-club/common";
 import { getAppToken, RequestError, useAuthSession } from "@sky-club/common/web-auth";
 import { employeeRequest } from "#/service/request";
@@ -34,6 +34,10 @@ type Preparation = {
   receipt: Receipt | null;
   paymentStatus?: string;
   giftDeliveryStopped?: boolean;
+  suborders?: GiftSuborder[];
+  requestedSuborders?: GiftSuborderRequest[];
+  suborderPlanConfirmed?: boolean;
+  stoppedSuborderIds?: string[];
   commissionReview?: { revision: number; ruleVersion: number; dispatchFeeCents: number } | null;
 };
 type SegmentFields = Omit<GiftPriceSegment, "unitPriceCents"> & { unitPrice: string };
@@ -81,19 +85,20 @@ function decodeSegment({ unitPrice, promotionalGiftTimes, ...fields }: SegmentFi
   };
 }
 
-function segmentFields(prefix: number | undefined) {
+function segmentFields(prefix: number | undefined, fixedPlan = false) {
   const path = (field: keyof SegmentFields) => prefix === undefined ? field : [prefix, field];
   return <>
-    <Form.Item name={path("period")} label="交付时段" rules={[{ required: true }]}><Select options={periodOptions} /></Form.Item>
-    <Form.Item name={path("paidGiftTimes")} label="付费赠送次数" rules={integerRules}><InputNumber min={1} /></Form.Item>
-    <Form.Item name={path("dailyGiftTimes")} label="日量（次/日）" rules={integerRules}><InputNumber min={1} /></Form.Item>
+    <Form.Item name={path("period")} label="交付时段" rules={[{ required: true }]}><Select options={periodOptions} disabled={fixedPlan} /></Form.Item>
+    <Form.Item name={path("paidGiftTimes")} label="付费赠送次数" rules={integerRules}><InputNumber min={1} readOnly={fixedPlan} /></Form.Item>
+    <Form.Item name={path("dailyGiftTimes")} label="日量（次/日）" rules={integerRules}><InputNumber min={1} readOnly={fixedPlan} /></Form.Item>
     <Form.Item name={path("unitPrice")} label="每次服务单价（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
   </>;
 }
 
-function SegmentPrice({ segment }: { segment: GiftPriceSegment }) {
+function SegmentPrice({ segment, index }: { segment: GiftPriceSegment; index?: number }) {
   return <Typography.Paragraph>
-    {periods[segment.period]} · {segment.paidGiftTimes} 次 · {segment.dailyGiftTimes} 次/日 · {money(segment.unitPriceCents)}/次
+    {index === undefined ? "" : `子订单 ${index + 1} · `}{periods[segment.period]} · {segment.paidGiftTimes} 次 · {segment.dailyGiftTimes} 次/日 · {money(segment.unitPriceCents)}/次
+    {segment.startDate && segment.endDate ? ` · ${segment.startDate} 至 ${segment.endDate}` : ""}
   </Typography.Paragraph>;
 }
 
@@ -129,12 +134,13 @@ function ReceiptDetails({ receipt }: { receipt: Receipt }) {
   </Typography.Paragraph>;
 }
 
-export default function GiftDispatchPricing({ route, order, onPublished, onFulfillmentChanged, settlementClosed }: {
+export default function GiftDispatchPricing({ route, order, onPublished, onFulfillmentChanged, settlementClosed, fulfillmentRevision }: {
   route: string;
   order: GiftOrder;
   onPublished?: () => void;
   onFulfillmentChanged?: () => void;
   settlementClosed?: boolean;
+  fulfillmentRevision: number;
 }) {
   const { id: userId, token } = useAuthSession();
   const { requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes } = order;
@@ -147,6 +153,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [publishIndex, setPublishIndex] = useState(0);
   const [specialRequirements, setSpecialRequirements] = useState("");
   const [planningDays, setPlanningDays] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -167,11 +174,21 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
         saveContinuation(continuationKey);
         setPendingContinuation(undefined);
       }
+      const paid = (data.suborders ?? []).filter(suborder => suborder.kind === "paid");
+      const requested = initialSegments(requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes);
+      const initial = data.suborderPlanConfirmed && paid.length > 0
+        ? paid.map(suborder => ({ period: suborder.period, paidGiftTimes: suborder.paidGiftTimes, dailyGiftTimes: suborder.dailyGiftTimes,
+          unitPrice: "", suborderId: suborder.id, startDate: suborder.startDate, endDate: suborder.endDate }))
+        : requested.map((row, index) => ({ ...row, suborderId: paid[index]?.id }));
       form.setFieldsValue({
         dispatchFee: data.pricing ? formatCentsAsYuan(data.commissionReview?.dispatchFeeCents ?? data.pricing.dispatchFeeCents) : "",
-        segments: data.pricing?.giftSegments?.map((segment, index) => ({ ...segment, unitPrice: formatCentsAsYuan(segment.unitPriceCents),
+        segments: data.pricing?.giftSegments?.map((segment, index) => ({ ...segment,
+          suborderId: segment.suborderId ?? paid[index]?.id,
+          startDate: segment.startDate ?? paid[index]?.startDate,
+          endDate: segment.endDate ?? paid[index]?.endDate,
+          unitPrice: formatCentsAsYuan(segment.unitPriceCents),
           promotionalGiftTimes: data.pricing?.promotions?.gift?.segments.find(gift => gift.sourceSegmentIndex === index)?.promotionalGiftTimes }))
-          ?? initialSegments(requestedGiftTimes, deliveryPeriodPreference, doubleGiftTimes),
+          ?? initial,
         personalDiscount: data.pricing?.promotions?.personal ? formatCentsAsYuan(data.pricing.promotions.personal.amountCents) : "",
         platformCoupon: (data.pricing?.promotions ? data.pricing.promotions.selectedCouponId : data.requestedPromotionCouponId) ?? "",
       });
@@ -213,6 +230,17 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const ruleReady = rule?.basis === "gift_times";
   const maxGifts = Math.floor(requestedGiftTimes / 10);
   const executionSegments = quote?.giftSegments && giftFulfillmentSegments(quote.giftSegments, quote.promotions);
+  const suborders = preparation?.suborders ?? [];
+  const fixedPlan = preparation?.suborderPlanConfirmed ?? false;
+  const stoppedSuborderIds = new Set(preparation?.stoppedSuborderIds ?? []);
+  const suborderIds = new Map(suborders.map(suborder => [suborder.segmentIndex, suborder.id]));
+  const requestedSuborders = preparation?.requestedSuborders;
+  const dispatchWindows = new Map<number, GiftWindow>(suborders.flatMap(suborder => suborder.startDate && suborder.endDate
+    ? [[suborder.segmentIndex, { startDate: suborder.startDate, endDate: suborder.endDate }] as const] : []));
+  const eligibleIndices = executionSegments?.flatMap((_, index) => stoppedSuborderIds.has(suborderIds.get(index) ?? "") ? [] : [index]) ?? [];
+  const publishSeparately = eligibleIndices.length > 1;
+  const selectedPublishIndex = eligibleIndices.includes(publishIndex) ? publishIndex : eligibleIndices[0];
+  const publishIndices = publishSeparately && selectedPublishIndex !== undefined ? [selectedPublishIndex] : eligibleIndices;
   const coupons = preparation?.promotionCoupons ?? [];
   const savedCouponId = (pricing?.promotions ? pricing.promotions.selectedCouponId : preparation?.requestedPromotionCouponId) ?? "";
   const commissionVersion = commissionReview?.ruleVersion ?? pricing?.ruleVersion;
@@ -224,12 +252,20 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
   const stage = isPublished ? 3 : receipt && preparation?.paymentStatus === "paid_in_full" ? 2 : receipt || quote && !dirty ? 1 : 0;
   function save(fields: PriceFields) {
     const dispatchFeeCents = parseYuanAsCents(fields.dispatchFee);
-    const giftSegments = fields.segments.map(decodeSegment);
+    const giftSegments = fields.segments.map((segment, index) => decodeSegment({ ...segment,
+      suborderId: segment.suborderId || (fixedPlan ? suborderIds.get(index) : undefined),
+      startDate: segment.startDate || undefined, endDate: segment.endDate || undefined,
+    }));
     const amounts = calculateGiftQuote(giftSegments);
     const personalDiscountCents = parseYuanAsCents(fields.personalDiscount?.trim() || "0");
     const promotionalGiftTimes = giftSegments.reduce((sum, segment) => sum + (segment.promotionalGiftTimes ?? 0), 0);
     if (promotionalGiftTimes > maxGifts) {
       setError(`各段促销赠送合计最多 ${maxGifts} 次。`);
+      return;
+    }
+    if (giftSegments.some(segment => (segment.startDate || segment.endDate) &&
+      (!segment.startDate || !segment.endDate || segment.startDate > segment.endDate))) {
+      setError("请为子订单填写完整且顺序正确的起止日期。");
       return;
     }
     if (!ruleReady || !rule || dispatchFeeCents === null || personalDiscountCents === null ||
@@ -238,7 +274,8 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
       return;
     }
     void write("/pricing", "PATCH", {
-      ruleVersion: rule.version, expectedRevision: pricing?.revision ?? 0, dispatchFeeCents, giftSegments,
+      ruleVersion: rule.version, expectedRevision: pricing?.revision ?? 0, dispatchFeeCents,
+      giftSegments: giftSegments.map(segment => ({ ...segment, suborderId: segment.suborderId ?? null })),
       personalDiscountCents,
       ...(fields.platformCoupon !== undefined && fields.platformCoupon !== savedCouponId ? { platformCouponId: fields.platformCoupon || null } : {}),
     });
@@ -310,7 +347,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
       : !preparation ? <Spin aria-label="加载报价" />
       : isPublished && frozen ? <>
         <Typography.Paragraph>首段规则 V{frozen.version} · 派抽 {money(frozen.dispatchFeeCents)}/次 · 团抽 {money(frozen.clubFeeCents)}/次</Typography.Paragraph>
-        {(frozen.giftSegments ?? []).map((segment, index) => <SegmentPrice key={index} segment={segment} />)}
+        {(frozen.giftSegments ?? []).map((segment, index) => <SegmentPrice key={segment.suborderId ?? index} index={index} segment={segment} />)}
         {quote ? <QuoteSummary quote={quote} /> : null}
         {receipt ? <ReceiptDetails receipt={receipt} /> : null}
         <GiftContinuationManagement route={route} requests={preparation.continuationRequests ?? []} quotes={preparation.continuationQuotes}
@@ -319,7 +356,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
             onFulfillmentChanged?.();
           }} />
         {preparation.canManageContinuation && !settlementClosed && <details>
-        <summary>直接新增续段报价</summary>
+        <summary>为追加子单报价</summary>
         {pendingContinuation ? <>
           <SegmentPrice segment={pendingContinuation.segment} />
           <Button loading={busy} onClick={() => submitContinuation(pendingContinuation)}>重试续段报价</Button>
@@ -327,13 +364,13 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
           <Flex gap="small" wrap>{segmentFields(undefined)}</Flex>
           <Button type="primary" htmlType="submit" loading={busy}>保存续段报价</Button>
         </Form>}</details>}
-        <PublishedGiftAllocation route={route} revision={attempt} onChanged={onFulfillmentChanged} />
+        <PublishedGiftAllocation route={route} revision={attempt + fulfillmentRevision} onChanged={onFulfillmentChanged} />
       </> : !ruleReady ? <Alert type="warning" showIcon title="请由获授权的管理员配置每次团抽" />
       : <>
         <Typography.Paragraph>当前规则 V{rule.version} · 团抽 {money(rule.clubFeeCents)}/次</Typography.Paragraph>
         {preparation.promotionPolicy?.activity && <p>本团全场折扣活动「{preparation.promotionPolicy.activity.name}」 · 服务款实付 {preparation.promotionPolicy.activity.payableBasisPoints / 100}%</p>}
         {!receipt ? <Form form={form} layout="vertical" onFinish={save} onValuesChange={() => setDirty(true)}>
-          {simpleSegment && <div style={{ marginBlock: "8px 16px" }}>
+          {simpleSegment && !fixedPlan && <div style={{ marginBlock: "8px 16px" }}>
             <label htmlFor="gift-planning-days">预计完成天数（选填）</label>
             <Flex align="center" gap="small" wrap style={{ marginTop: 4 }}>
               <InputNumber id="gift-planning-days" min={1} max={3660} precision={0} value={planningDays} placeholder="例如 10 天"
@@ -355,14 +392,24 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
           </div>}
           {maxGifts > 0 && <p>本单各段促销赠送合计最多 {maxGifts} 次，由本团团费承担。</p>}
           <Form.List name="segments">{(fields, { add, remove }) => <>
-            {fields.map(field => <Flex key={field.key} gap="small" align="baseline" wrap>
-              {segmentFields(field.name)}
-              {maxGifts > 0 && <Form.Item name={[field.name, "promotionalGiftTimes"]} label={`第 ${field.name + 1} 段促销赠送次数`}>
+            {fields.map(field => <Card key={field.key} size="small" title={fields.length > 1 ? `子订单 ${field.name + 1}` : undefined} style={{ marginBottom: 8 }}>
+              <Form.Item name={[field.name, "suborderId"]} hidden><Input /></Form.Item>
+              <Flex gap="small" align="baseline" wrap>
+              {segmentFields(field.name, fixedPlan)}
+              {maxGifts > 0 && <Form.Item name={[field.name, "promotionalGiftTimes"]} label={fields.length > 1 ? `子订单 ${field.name + 1} 促销赠送次数` : "促销赠送次数"}>
                 <InputNumber min={0} max={maxGifts} precision={0} placeholder="0" />
               </Form.Item>}
-              {fields.length > 1 ? <Button onClick={() => remove(field.name)}>移除</Button> : null}
-            </Flex>)}
-            <Button onClick={() => add({ period: "normal" })}>增加报价段</Button>
+              {fields.length > 1 && !fixedPlan ? <Button onClick={() => remove(field.name)}>移除</Button> : null}
+              </Flex>
+              <details open={fixedPlan || fields.length > 1 || undefined}>
+                <summary>约定执行日期（选填）</summary>
+                <Flex gap="small" wrap>
+                  <Form.Item name={[field.name, "startDate"]} label="约定开始日期（选填）"><Input type="date" readOnly={!!requestedSuborders?.[field.name]?.startDate} /></Form.Item>
+                  <Form.Item name={[field.name, "endDate"]} label="约定截止日期（选填）"><Input type="date" readOnly={!!requestedSuborders?.[field.name]?.endDate} /></Form.Item>
+                </Flex>
+              </details>
+            </Card>)}
+            {!fixedPlan && <Button onClick={() => add({ period: "normal" })}>增加送心子订单</Button>}
           </>}</Form.List>
           <Form.Item name="dispatchFee" label="每次派抽（元/次）" rules={[{ required: true }]}><Input inputMode="decimal" /></Form.Item>
           <Flex gap="small" wrap>
@@ -378,7 +425,7 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
           </Flex>
           <Button type="primary" htmlType="submit" loading={busy} style={{ marginTop: 8 }}>保存报价</Button>
         </Form> : <>
-          {quote?.giftSegments?.map((segment, index) => <SegmentPrice key={index} segment={segment} />)}
+          {quote?.giftSegments?.map((segment, index) => <SegmentPrice key={segment.suborderId ?? index} index={index} segment={segment} />)}
           <ReceiptDetails receipt={receipt} />
           {!preparation.giftDeliveryStopped && <Form form={form} layout="vertical" onFinish={review} onValuesChange={() => setDirty(true)}>
             <Form.Item name="dispatchFee" label="复核每次派抽（元/次）"><Input inputMode="decimal" /></Form.Item>
@@ -403,20 +450,29 @@ export default function GiftDispatchPricing({ route, order, onPublished, onFulfi
         </Form> : null}
         {onPublished && receipt && !preparation.giftDeliveryStopped ? <Flex gap="small" align="center" style={{ marginTop: 8 }}>
           <Button type="primary" loading={busy}
-            disabled={dirty || preparation.paymentStatus !== "paid_in_full" || commissionVersion !== rule.version} onClick={() => { setError(""); setPublishOpen(true); }}>正式派发</Button>
+            disabled={dirty || preparation.paymentStatus !== "paid_in_full" || commissionVersion !== rule.version || !publishIndices.length} onClick={() => { setError(""); setPublishOpen(true); }}>正式派发</Button>
           {preparation.paymentStatus !== "paid_in_full" ? <Typography.Text>实收与报价的差额待核对</Typography.Text>
             : commissionVersion !== rule.version ? <Typography.Text>规则已更新，请复核派抽</Typography.Text> : null}
         </Flex> : null}
       </>}
     {!isPublished && preparation?.paymentStatus === "paid_in_full" && <GiftSupervisionCard route={route} revision={attempt}
       onRefresh={() => { setAttempt(value => value + 1); onFulfillmentChanged?.(); }} onShowCurrent={() => {}} />}
-    <Modal open={publishOpen} destroyOnHidden title="正式派发与各段分工" footer={null} onCancel={() => !busy && setPublishOpen(false)}>
+    <Modal open={publishOpen} destroyOnHidden title="派发送心子订单" footer={null} onCancel={() => !busy && setPublishOpen(false)}>
       {error && <Alert type="error" showIcon title={error} />}
       <label htmlFor="gift-special-requirements">特殊要求（选填，接单区可见）</label>
       <Input.TextArea id="gift-special-requirements" value={specialRequirements} maxLength={240} disabled={busy}
         onChange={event => setSpecialRequirements(event.target.value)} />
-      {executionSegments?.length ? <GiftDispatchForm quotes={executionSegments} indices={executionSegments.map((_, index) => index)}
-        clubRoute={route.split("/orders/")[0]} submitLabel="确认正式派发" busy={busy} onSubmit={publish} /> : null}
+      {executionSegments?.length && publishIndices.length ? <>
+        {publishSeparately && <Flex align="center" gap="small" wrap style={{ marginTop: 8 }}>
+          <Typography.Text id="publish-suborder-label">派发的子订单</Typography.Text>
+          <Select aria-labelledby="publish-suborder-label" value={selectedPublishIndex} disabled={busy} onChange={setPublishIndex}
+          options={eligibleIndices.map(index => ({ value: index,
+            label: `子订单 ${index + 1} · ${periods[executionSegments[index].period]} · ${executionSegments[index].promotionalGiftTimes ? "促销赠送" : "付费"}` }))} />
+        </Flex>}
+        <GiftDispatchForm key={publishIndices.join(",")} quotes={executionSegments} indices={publishIndices}
+          suborderIds={suborderIds} defaultWindows={dispatchWindows}
+          clubRoute={route.split("/orders/")[0]} submitLabel={publishSeparately ? "确认派发本子订单" : "确认正式派发"} busy={busy} onSubmit={publish} />
+      </> : null}
     </Modal>
     {!publishOpen && error ? <Alert type="error" showIcon title={error} style={{ marginTop: 8 }}
       action={<Button onClick={() => { setError(""); setAttempt(value => value + 1); }}>重新加载</Button>} /> : null}

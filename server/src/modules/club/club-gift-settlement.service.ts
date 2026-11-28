@@ -24,7 +24,8 @@ import { groupByOrder } from './club-finance-cash';
 
 export const giftSettlementOrders = [
   { dispatchStatus: 'published', 'dispatchPricing.priceUnit': 'gift_times' },
-  { dispatchStatus: { $in: ['draft', 'pending'] }, 'receipt.quote.priceUnit': 'gift_times', 'giftTermination.id': { $exists: true } },
+  { dispatchStatus: { $in: ['draft', 'pending'] }, 'receipt.quote.priceUnit': 'gift_times',
+    $or: [{ 'giftTermination.id': { $exists: true } }, { 'giftSuborderTerminations.0': { $exists: true } }] },
 ] satisfies QueryFilter<ClubOrder>[];
 
 @Injectable()

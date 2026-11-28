@@ -32,8 +32,8 @@ function TerminationFacts({ value }: { value: CustomerGiftTermination }) {
   </>;
 }
 
-export function OrderGiftTermination({ route, value, canRequest, awaitingPriceDecision, reload }: {
-  route: string; value?: CustomerGiftTermination; canRequest: boolean; awaitingPriceDecision?: boolean; reload: () => void;
+export function OrderGiftTermination({ route, value, canRequest, awaitingPriceDecision, reload, suborder = false }: {
+  route: string; value?: CustomerGiftTermination; canRequest: boolean; awaitingPriceDecision?: boolean; reload: () => void; suborder?: boolean;
 }) {
   const { id, token } = useAuthSession();
   const [open, setOpen] = useState(false);
@@ -63,6 +63,8 @@ export function OrderGiftTermination({ route, value, canRequest, awaitingPriceDe
       });
       if (getAppToken("client") !== token) return;
       try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
+      pending.current = undefined;
+      setOpen(false);
       reload();
     } catch (err) {
       setError(err instanceof RequestError ? err.message : "未收到停送结果，请使用相同说明重试或刷新订单。");
@@ -74,15 +76,15 @@ export function OrderGiftTermination({ route, value, canRequest, awaitingPriceDe
 
   if (!value && (!canRequest || awaitingPriceDecision)) return null;
   return <section aria-label="停送与退款">
-    <h2>停送与退款</h2>
+    {suborder ? <h4>子订单停送与退款</h4> : <h2>停送与退款</h2>}
     {value ? <TerminationFacts value={value} /> : open ? <form onSubmit={confirm}>
-      <p>确认后立即停止剩余送心，已送明细会保留。派单人核实退款后登记实退。</p>
+      <p>确认后立即停止{suborder ? "本子订单的" : ""}剩余送心，已送明细会保留。派单人核实退款后登记实退。</p>
       <p><label>停送说明（选填） <input name="reason" maxLength={240} disabled={busy} /></label></p>
       <div className="client-orders__actions">
-        <button type="submit" disabled={busy}>确认申请退单</button>
+        <button type="submit" disabled={busy}>{suborder ? "确认停止本子订单" : "确认申请退单"}</button>
         <button type="button" disabled={busy} onClick={() => { setOpen(false); setError(""); }}>返回核对</button>
       </div>
-    </form> : <button type="button" onClick={() => setOpen(true)}>申请退单</button>}
+    </form> : <button type="button" onClick={() => setOpen(true)}>{suborder ? "申请停止本子订单" : "申请退单"}</button>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

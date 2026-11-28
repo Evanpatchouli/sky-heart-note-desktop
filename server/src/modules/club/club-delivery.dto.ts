@@ -23,6 +23,10 @@ export type ObservedPeriod = (typeof OBSERVED_PERIODS)[number];
 
 export class DailyReportHistoryQuery extends ClubCursorPageQuery {
   @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
   @Matches(BUSINESS_DATE_PATTERN)
   @IsISO8601({ strict: true })
   businessDate?: string;
@@ -36,6 +40,10 @@ class DailyReportLineDto {
   @ValidateIf((_, value) => value !== undefined)
   @IsMongoId()
   shareId?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(OBSERVED_PERIODS)
@@ -65,6 +73,10 @@ class ReportObservationDto {
   )
   @IsUUID('4')
   requestId: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  suborderId?: string;
 
   @IsArray()
   @ArrayMinSize(1)

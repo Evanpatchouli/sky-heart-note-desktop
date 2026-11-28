@@ -8,6 +8,9 @@ export const PRICING_PERIODS = ['normal', 'double'] as const;
 export type PricingPeriod = (typeof PRICING_PERIODS)[number];
 
 export interface GiftPriceSegment {
+  suborderId?: string;
+  startDate?: string;
+  endDate?: string;
   period: PricingPeriod;
   paidGiftTimes: number;
   promotionalGiftTimes?: number;
@@ -24,6 +27,7 @@ export interface ContinuationQuote {
   acceptance?: { requestId: string; acceptedAt: string };
   receipt?: { receivedAmountCents: number; receivedAt: string };
   segmentIndex?: number;
+  suborderId?: string;
 }
 
 export interface ContinuationRequest extends GiftWindow {

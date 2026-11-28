@@ -14,10 +14,11 @@ import { giftSettlementAdjustments } from './club-gift-settlement-adjustments';
 import {
   giftPaidAmounts, giftPriceAmendmentView, giftPriceSegments,
 } from './club-gift-price-basis';
-import { giftTerminationView } from './club-gift-termination';
+import { allGiftSubordersStopped, giftSuborderTerminationView, giftTerminationView } from './club-gift-termination';
+import { suborderIdAt } from './club-gift-suborders';
 import type { ClubOrder } from './club-order.schema';
 
-export const GIFT_SETTLEMENT_CALCULATION_VERSION = 6;
+export const GIFT_SETTLEMENT_CALCULATION_VERSION = 7;
 
 type Pricing = NonNullable<ClubOrder['dispatchPricing']>;
 type PriceBasis = ReturnType<typeof giftPriceSegments>[number];
@@ -58,21 +59,22 @@ function cashAndStop(order: ClubOrder, delivered: ReadonlyMap<number, number>) {
   const originalReceivedCents = order.receipt?.receivedAmountCents ?? 0;
   const continuationReceivedCents = (order.continuationQuotes ?? []).reduce((sum, item) =>
     sum + (item.receipt?.receivedAmountCents ?? 0), 0);
-  const stopped = !!order.giftTermination || order.giftPriceAdjustmentState === 'stopped';
+  const stopped = !!order.giftTermination || order.giftPriceAdjustmentState === 'stopped' || allGiftSubordersStopped(order);
   const termination = giftTerminationView(order, delivered) ?? null;
+  const suborderStops = new Map((order.giftSuborderTerminations ?? []).map(stop =>
+    [stop.segmentIndex, giftSuborderTerminationView(order, delivered, stop.suborderId, false)!] as const));
   const amendments = giftPriceAmendmentView(order, termination?.refundDueCents);
   const supplementReceivedCents = amendments.priceAdjustment?.supplementReceivedCents ?? 0;
-  const cash: GiftSettlementCash = termination ? {
-    originalReceivedCents: termination.originalReceivedCents, continuationReceivedCents: termination.continuationReceivedCents,
-    supplementReceivedCents: termination.supplementReceivedCents, refundDueCents: termination.refundDueCents,
-    refundedCents: termination.refundedCents, refundRemainingCents: termination.refundRemainingCents,
-    excessRefundCents: termination.excessRefundCents, netReceivedCents: termination.netReceivedCents,
-  } : {
-    originalReceivedCents, continuationReceivedCents, supplementReceivedCents, refundDueCents: 0, refundedCents: 0,
-    refundRemainingCents: 0, excessRefundCents: 0,
-    netReceivedCents: originalReceivedCents + continuationReceivedCents + supplementReceivedCents,
+  const stops = [...suborderStops.values(), ...(termination ? [termination] : [])];
+  const refundedCents = stops.reduce((sum, stop) => sum + stop.refundedCents, 0);
+  const cash: GiftSettlementCash = {
+    originalReceivedCents, continuationReceivedCents, supplementReceivedCents, refundedCents,
+    refundDueCents: stops.reduce((sum, stop) => sum + stop.refundDueCents, 0),
+    refundRemainingCents: stops.reduce((sum, stop) => sum + stop.refundRemainingCents, 0),
+    excessRefundCents: stops.reduce((sum, stop) => sum + stop.excessRefundCents, 0),
+    netReceivedCents: originalReceivedCents + continuationReceivedCents + supplementReceivedCents - refundedCents,
   };
-  return { cash, termination, stopped, amendments };
+  return { cash, termination, stopped, amendments, suborderStops, refunds: stops.flatMap(stop => stop.refunds) };
 }
 
 export function calculateGiftSettlement(
@@ -116,7 +118,8 @@ export function calculateGiftSettlement(
   if ((order.giftDispatch?.segments.length ?? 0) !== dispatch.size ||
     [...dispatch.keys()].some(index => !basis[index])) issues.add('invalid_fulfillment');
 
-  const segments = basis.map((entry, segmentIndex) => {
+  const segmentProgress = basis.map((entry, segmentIndex) => {
+    const suborderId = suborderIdAt(order, segmentIndex);
     const { segment: quote } = entry;
     const capacity = giftSegmentTimes(quote);
     const progressByMember = new Map<string, { agreed: number; performance: Performance }>();
@@ -129,7 +132,7 @@ export function calculateGiftSettlement(
         issues.add('invalid_fulfillment');
         continue;
       }
-      netShares.set(share.id, { id: share.id, userId: share.userId, segmentIndex,
+      netShares.set(share.id, { id: share.id, userId: share.userId, segmentIndex, suborderId,
         originalGiftTimes: share.giftTimes, transferredGiftTimes, netGiftTimes });
       const sharePerformance = giftSharePerformance(byShare.get(share.id) ?? [], netGiftTimes, quote.unitPriceCents);
       const member = progressByMember.get(share.userId) ?? { agreed: 0, performance: emptyGiftPerformance() };
@@ -148,7 +151,7 @@ export function calculateGiftSettlement(
       member.agreed += current.agreed;
       addGiftPerformance(member.performance, current.performance);
       member.rows.push({
-        segmentIndex, unitPriceCents: quote.unitPriceCents, ...progress(current.agreed, current.performance),
+        segmentIndex, suborderId, unitPriceCents: quote.unitPriceCents, ...progress(current.agreed, current.performance),
         plannedRewardCents: plannedReward === null ? null : cents(plannedReward),
         grossCents: result ? cents(result.gross) : null, dispatchFeeCents: result ? cents(result.dispatch) : null,
         clubFeeCents: result ? cents(result.club) : null, rewardCents: result ? cents(result.reward) : null,
@@ -162,11 +165,11 @@ export function calculateGiftSettlement(
     addDistribution(planned, plan);
     addDistribution(actual, result);
     return {
-      segmentIndex, quote, ...progress(capacity, performance), unclaimedGiftTimes: capacity - claimed,
+      segmentIndex, suborderId, quote, ...progress(capacity, performance), unclaimedGiftTimes: capacity - claimed,
       planned: amounts(plan, !!pricing), totals: amounts(result, !!pricing || !performance.delivered),
     };
   });
-  const agreedGiftTimes = segments.reduce((sum, segment) => sum + segment.agreedGiftTimes, 0);
+  const agreedGiftTimes = segmentProgress.reduce((sum, segment) => sum + segment.agreedGiftTimes, 0);
   const reportVersions = new Map<string, number>();
   for (const report of reports) {
     const originalId = (report.originalId ?? report._id).toHexString();
@@ -177,9 +180,11 @@ export function calculateGiftSettlement(
     const effective = reportVersions.get(originalId) === report.version;
     const lines = report.lines.map(line => {
       const shareId = (line.shareId ?? report.shareId).toHexString();
-      if (effective && netShares.get(shareId)?.userId !== report.userId) issues.add('invalid_fulfillment');
+      const share = netShares.get(shareId);
+      if (effective && (share?.userId !== report.userId || line.suborderId && line.suborderId !== share?.suborderId))
+        issues.add('invalid_fulfillment');
       return {
-        shareId, period: line.period ?? 'unconfirmed', giftTimes: line.giftTimes,
+        shareId, suborderId: share?.suborderId, period: line.period ?? 'unconfirmed', giftTimes: line.giftTimes,
         receivedHearts: line.receivedHearts ?? null,
         ...(line.promotionPaidSegmentIndices ? { promotionPaidSegmentIndices: line.promotionPaidSegmentIndices } : {}),
       };
@@ -193,12 +198,16 @@ export function calculateGiftSettlement(
   });
   if (overall.pendingPromotional) issues.add('promotion_pending');
 
-  const { cash: originalCash, termination, stopped, amendments } = cashAndStop(order, deliveredBySegment);
+  const { cash: originalCash, termination, stopped, amendments, suborderStops, refunds } = cashAndStop(order, deliveredBySegment);
+  const segments = segmentProgress.map(segment => ({
+    ...segment,
+    ...(suborderStops.has(segment.segmentIndex) ? { termination: suborderStops.get(segment.segmentIndex) } : {}),
+  }));
   const settlement = order.closedAt ? {
     closedAt: order.closedAt,
     adjustmentIds: new Set(order.settlementPenaltyIds?.map(id => id.toHexString())),
   } : undefined;
-  const { adjustments, penalties, penaltyCents, compensation } = giftSettlementAdjustments(financialAdjustments, issues, termination?.refunds, settlement);
+  const { adjustments, penalties, penaltyCents, compensation } = giftSettlementAdjustments(financialAdjustments, issues, refunds, settlement);
   const cash = compensation.due ? {
     ...originalCash,
     refundDueCents: cents(BigInt(originalCash.refundDueCents!) + compensation.due),
@@ -228,9 +237,9 @@ export function calculateGiftSettlement(
   const adjustmentState = order.giftPriceAdjustmentState;
   if (!stopped && adjustmentState && !['continuing', 'superseded'].includes(adjustmentState))
     issues.add('price_adjustment_pending');
-  if (stopped && !termination || cash.refundRemainingCents !== 0 || cash.excessRefundCents !== 0)
+  if (stopped && !termination && !suborderStops.size || cash.refundRemainingCents !== 0 || cash.excessRefundCents !== 0)
     issues.add('refund_pending');
-  if (!published && (!stopped || overall.delivered || reportViews.length)) issues.add('invalid_fulfillment');
+  if (!published && (!stopped && !suborderStops.size || overall.delivered || reportViews.length)) issues.add('invalid_fulfillment');
   if (Object.values(cash).some(value => !Number.isSafeInteger(value))) issues.add('amount_overflow');
 
   const memberRows = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([userId, member]) => {
@@ -256,7 +265,7 @@ export function calculateGiftSettlement(
     clubNetCents: cents(actual.club - actual.platform - actual.promotional - compensation.due + penaltyCents),
     allocatedCents: cents(actual.gross - actual.personal - actual.platform - actual.promotional - compensation.due),
   } : baseAmounts;
-  const ended = stopped || segments.every(segment => segment.deliveredGiftTimes === segment.agreedGiftTimes);
+  const ended = stopped || segments.every(segment => segment.termination || segment.deliveredGiftTimes === segment.agreedGiftTimes);
   const differenceCents = receipt && totals.allocatedCents !== null && cash.netReceivedCents !== null && Number.isSafeInteger(cash.netReceivedCents)
     ? cents(BigInt(cash.netReceivedCents) - BigInt(totals.allocatedCents)) : null;
   const contractCents = plannedAmounts.allocatedCents;

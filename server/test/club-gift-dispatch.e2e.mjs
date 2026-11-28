@@ -106,6 +106,15 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   }
   const claim = (actor, id, dailyGiftTimes, status = 201, input = {}) =>
     post(actor, claimPath(id), { requestId: randomUUID(), segmentIndex: 0, kind: 'public', dailyGiftTimes, ...input }, status);
+  async function connectGiftSocket(actor, cleanup) {
+    const socket = io(base.replace(/\/api$/, ''), {
+      path: '/api/gift-live', auth: { token: actor.token }, transports: ['websocket'],
+      extraHeaders: { Origin: origin('employee') }, reconnection: false,
+    });
+    cleanup.after(() => socket.disconnect());
+    await Promise.race([once(socket, 'connect'), once(socket, 'connect_error').then(([error]) => { throw error; })]);
+    return socket;
+  }
 
   await t.test('实时接单只报数，派单人确认后生成份额，聊天按订单隔离', async sub => {
     async function publishManual(name, directed = []) {
@@ -120,19 +129,12 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     }
     const id = await publishManual('live order');
     const privateId = await publishManual('private live order', [{ userId: third.id, dailyGiftTimes: 10, startDate: firstDay, endDate: lastDay }]);
-    async function connect(actor) {
-      const socket = io(base.replace(/\/api$/, ''), {
-        path: '/api/gift-live', auth: { token: actor.token }, transports: ['websocket'],
-        extraHeaders: { Origin: origin('employee') }, reconnection: false,
-      });
-      sub.after(() => socket.disconnect());
-      await Promise.race([once(socket, 'connect'), once(socket, 'connect_error').then(([error]) => { throw error; })]);
-      return socket;
-    }
-    const [leader, first, second, last] = await Promise.all([dispatcher, executor, third, fourth].map(connect));
+    const [leader, first, second, last] = await Promise.all([dispatcher, executor, third, fourth].map(actor => connectGiftSocket(actor, sub)));
     const call = (socket, event, data) => socket.timeout(6000).emitWithAck(event, data);
-    const select = (socket, data) => call(socket, 'gift:select', { id, index: 0, ...data });
     const view = () => call(leader, 'gift:view', { id }).then(result => result.data);
+    const { suborderId } = (await view()).segments[0];
+    assert.match(suborderId, /^[a-f0-9]{24}$/);
+    const select = (socket, data) => call(socket, 'gift:select', { id, suborderId, ...data });
     const apply = (socket, dailyGiftTimes, requestId = randomUUID()) => select(socket, { action: 'apply', dailyGiftTimes, requestId });
     assert.deepEqual((await call(first, 'gift:watch', { ids: [id, privateId] })).data, [id]);
     await get(executor, claimPath(privateId) + '/candidates', 404);
@@ -167,6 +169,8 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     assert.ok((await select(leader, { action: 'select', revision: auto.revision, userId: executor.id, selected: false })).error);
     const after = await get(executor, claimPath(id));
     const snapshot = await get(executor, claimPath(id) + '/candidates');
+    assert.equal(snapshot.segments[0].suborderId, suborderId);
+    assert.equal(after.segments[0].shares[0].suborderId, suborderId);
     assert.equal(snapshot.segments[0].confirmed, true);
     assert.equal(snapshot.segments[0].locked, true);
     assert.deepEqual(snapshot.segments[0].applicants.map(item => [item.userId, item.selected, item.awardedDaily]), [
@@ -193,6 +197,7 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     const stored = await db.collection('club_orders').findOne({ _id: new mongoose.Types.ObjectId(id) });
     assert.equal(stored.giftDispatch.segments[0].applicants.length, 4);
     assert.equal(stored.giftDispatch.segments[0].shares.length, 3);
+    assert.ok(stored.giftDispatch.segments[0].shares.every(share => share.suborderId === suborderId));
     assert(!JSON.stringify(stored).includes('已确认，可以继续聊'));
   });
 
@@ -334,6 +339,7 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   await orders.updateOne({ _id: orderId }, { $unset: {
     'giftDispatch.claims.$[claim].result.requestedDailyGiftTimes': '',
     'giftDispatch.claims.$[claim].result.schedule': '',
+    'giftDispatch.claims.$[claim].result.suborderId': '',
   } }, { arrayFilters: [{ 'claim.requestId': acceptance.requestId }] });
 
   await post(dispatcher, '/employee/songxinhao', { name: '改派日报用号' });
@@ -344,12 +350,16 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     requestId: randomUUID(), kind: 'daily', businessDate: firstDay,
     lines: [{ quoteSegment: 1, giftTimes: 2, receivedHearts: 4 }],
   });
-  await post(dispatcher, `${orderPath(customerOrder.id)}/daily-reports/${original.originalId}/corrections`, {
+  const reports = db.collection('club_daily_reports');
+  await reports.updateOne({ _id: new mongoose.Types.ObjectId(original.id) }, {
+    $unset: { suborderId: '', 'lines.0.suborderId': '' },
+  });
+  const corrected = await post(dispatcher, `${orderPath(customerOrder.id)}/daily-reports/${original.originalId}/corrections`, {
     requestId: randomUUID(), expectedVersion: 1, reason: '核对已送游戏记录',
     lines: [{ quoteSegment: 1, giftTimes: 3, receivedHearts: 6 }],
   });
+  assert.equal(corrected.previous.lines[0].suborderId, original.suborderId);
   const where = { orderId, originalId: new mongoose.Types.ObjectId(original.originalId) };
-  const reports = db.collection('club_daily_reports');
   const transfer = { requestId: randomUUID(), shareId: first.shareId, userId: third.id };
   await post(executor, configRoute + '/reassign', transfer, 404);
   await post(dispatcher, configRoute + '/reassign', { ...transfer, userId: registered.id }, 400);
@@ -381,6 +391,172 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   assert.equal(afterAcceptance.totals.claimedGiftTimes, 16);
   assert.equal(afterAcceptance.totals.directedPendingGiftTimes, 0);
   assert.equal(await reports.countDocuments(where), 2);
+
+  await t.test('子订单编号贯穿派发、承接和日报，停送仅拦本子订单', async sub => {
+    const order = await post(dispatcher, actorPath + '/orders', {
+      ...clientInput(6, 'independent gift suborders'), existingCustomerUserId: registered.id,
+    });
+    const path = orderPath(order.id);
+    const route = path + '/gift-dispatch';
+    const mongoId = new mongoose.Types.ObjectId(order.id);
+    await pay(order.id, [quote(3, 3), quote(3, 3)]);
+    const paid = await orders.findOne({ _id: mongoId });
+    const [firstId, secondId] = paid.giftSuborders.map(item => item.id);
+    assert.notEqual(firstId, secondId);
+    const directed = [{ userId: executor.id, dailyGiftTimes: 1, startDate: firstDay, endDate: firstDay }];
+    await post(dispatcher, path + '/publish', { ...publishInput([
+      { ...schedule(undefined, firstDay, true, directed), suborderId: firstId },
+    ]), manualSelection: true });
+    const initial = await get(dispatcher, route);
+    assert.deepEqual(initial.segmentTotals.map(row => [row.suborderId, row.configured]), [[firstId, true], [secondId, false]]);
+    const requestId = randomUUID();
+    const claimBody = { requestId, kind: 'directed', offerId: initial.segments[0].offers[0].id };
+    await post(executor, claimPath(order.id), { ...claimBody, segmentIndex: 0, suborderId: secondId }, 400);
+    const claimedFirst = await post(executor, claimPath(order.id), { ...claimBody, suborderId: firstId });
+    assert.equal(claimedFirst.suborderId, firstId);
+    assert.deepEqual(await post(executor, claimPath(order.id), { ...claimBody, segmentIndex: 0 }), claimedFirst);
+
+    await post(executor, '/employee/songxinhao', { name: '子订单回溯送心号' });
+    const [personalAccount] = await get(executor, '/employee/songxinhao/linkable');
+    const accounts = shareId => `${path}/shares/${shareId}/execution-accounts`;
+    const firstAccount = await post(executor, accounts(claimedFirst.shareId), {
+      personalAccountId: personalAccount.id, suborderId: firstId,
+    });
+    assert.deepEqual(firstAccount.suborderIds, [firstId]);
+    const reportRoute = shareId => `${accounts(shareId)}/${firstAccount.id}/daily-reports`;
+    const previousDailyBody = {
+      kind: 'daily', businessDate: '2025-02-21', suborderId: firstId, requestId: randomUUID(),
+      lines: [{ suborderId: firstId, giftTimes: 0 }],
+    };
+    const previousDaily = await post(executor, reportRoute(claimedFirst.shareId), previousDailyBody);
+    const ended = await post(dispatcher, `${path}/suborders/${firstId}/termination`, {
+      requestId: randomUUID(), expectedRevision: 0, reason: '确认停送', customerRequestReference: '老板聊天记录',
+    });
+    assert.ok(ended.stoppedAt);
+    assert.deepEqual(await post(executor, reportRoute(claimedFirst.shareId), previousDailyBody), previousDaily);
+    await post(third, claimPath(order.id), {
+      kind: 'public', dailyGiftTimes: 1, requestId: randomUUID(), suborderId: firstId,
+    }, 409);
+    const candidateSocket = await connectGiftSocket(third, sub);
+    const apply = suborderId => candidateSocket.timeout(6000).emitWithAck('gift:select', {
+      id: order.id, suborderId, action: 'apply', requestId: randomUUID(), dailyGiftTimes: 1,
+    });
+    assert.match((await apply(firstId)).error, /没有可操作/);
+    await post(dispatcher, route + '/reassign', {
+      shareId: claimedFirst.shareId, userId: third.id, requestId: randomUUID(), suborderId: firstId,
+    }, 409);
+
+    const reportBody = {
+      kind: 'daily', businessDate: '2025-02-22', suborderId: firstId, requestId: randomUUID(),
+      lines: [{ suborderId: firstId, giftTimes: 1 }],
+    };
+    await post(executor, reportRoute(claimedFirst.shareId), reportBody, 409);
+    const supplement = await post(executor, reportRoute(claimedFirst.shareId), {
+      ...reportBody, kind: 'supplement', requestId: randomUUID(), reason: '补录停送前的实际赠送',
+    });
+    assert.equal(supplement.suborderId, firstId);
+    assert.equal(supplement.lines[0].suborderId, firstId);
+    const correction = await post(executor, `${path}/daily-reports/${supplement.originalId}/corrections`, {
+      suborderId: firstId, requestId: randomUUID(), expectedVersion: 1, reason: '核对停送前的实际赠送',
+      lines: [{ suborderId: firstId, giftTimes: 1, receivedHearts: 2 }],
+    });
+    assert.equal(correction.previous.lines[0].suborderId, firstId);
+
+    const configured = await post(dispatcher, route, { requestId: randomUUID(), segments: [
+      { ...schedule(undefined, firstDay, true, directed), suborderId: secondId },
+    ] });
+    const applied = await apply(secondId);
+    assert.equal(applied.data.segments.find(segment => segment.suborderId === secondId).applicants[0].userId, third.id);
+    const offerId = configured.segments.find(segment => segment.suborderId === secondId).offers[0].id;
+    const claimedSecond = await post(executor, claimPath(order.id), { ...claimBody, offerId, requestId: randomUUID(), suborderId: secondId });
+    const secondAccount = await post(executor, accounts(claimedSecond.shareId), {
+      personalAccountId: personalAccount.id, suborderId: secondId,
+    });
+    assert.equal(secondAccount.id, firstAccount.id);
+    assert.deepEqual(secondAccount.suborderIds, [firstId, secondId]);
+    const secondReport = await post(executor, reportRoute(claimedSecond.shareId), {
+      ...reportBody, suborderId: secondId, requestId: randomUUID(), businessDate: '2025-02-23',
+      lines: [{ suborderId: secondId, giftTimes: 1 }],
+    });
+    assert.equal(secondReport.suborderId, secondId);
+    const history = await get(executor, `${path}/daily-reports?suborderId=${firstId}`);
+    assert.equal(history.items.length, 3);
+    assert.ok(history.items.every(report => report.suborderId === firstId));
+    assert.deepEqual(history.giftProgress.shares.map(share => [share.suborderId, share.canSubmitDaily]),
+      [[firstId, false], [secondId, true]]);
+    const supervision = await get(dispatcher, path + '/fulfillment');
+    assert.deepEqual(supervision.segments.map(row => [row.suborderId, row.fulfillmentStatus, row.deliveredGiftTimes]),
+      [[firstId, 'stopped', 1], [secondId, 'in_progress', 1]]);
+    const selected = await get(dispatcher, `${path}/fulfillment?suborderId=${secondId}`);
+    assert.deepEqual(selected.segments.map(row => row.suborderId), [secondId]);
+    assert.equal(selected.deliveredGiftTimes, 2);
+  });
+
+  await t.test('公开子单停送后旁观者失去详情和旧聊天房间，定向及历史本人仍可访问', async sub => {
+    const order = await post(dispatcher, actorPath + '/orders', {
+      ...clientInput(6, 'restricted live order'), existingCustomerUserId: registered.id,
+    });
+    const customerNickname = '实时访问回归老板';
+    const specialRequirements = '留存给可见团员的送心要求';
+    await db.collection('users').updateOne({ _id: registered.id }, { $set: { nickname: customerNickname } });
+    await pay(order.id, [quote(3, 3), quote(3, 3)]);
+    const assigned = (actor, dailyGiftTimes) => ({
+      userId: actor.id, dailyGiftTimes, startDate: firstDay, endDate: firstDay,
+    });
+    const path = orderPath(order.id);
+    await post(dispatcher, path + '/publish', {
+      ...publishInput([
+        schedule(0, firstDay, true, [assigned(executor, 1)]),
+        schedule(1, firstDay, false, [assigned(third, 3)]),
+      ]), manualSelection: true, specialRequirements,
+    });
+    const detail = claimPath(order.id);
+    const before = await get(fourth, detail);
+    assert.equal(before.customerNickname, customerNickname);
+    assert.equal(before.specialRequirements, specialRequirements);
+    assert.ok((await get(fourth, actorPath + '/gift-claims')).items.some(item => item.id === order.id));
+    const [firstId, secondId] = (await get(dispatcher, path + '/gift-dispatch')).segments.map(segment => segment.suborderId);
+    const firstOffer = (await get(executor, detail)).segments.find(segment => segment.suborderId === firstId).offers[0];
+    await post(executor, detail, { requestId: randomUUID(), kind: 'directed', suborderId: firstId, offerId: firstOffer.id });
+
+    const [observer, staleSender, directed, historical] = await Promise.all(
+      [fourth, fourth, third, executor].map(actor => connectGiftSocket(actor, sub)),
+    );
+    const socketCall = (socket, event, data) => socket.timeout(6000).emitWithAck(event, data);
+    const watch = (socket, ids = [order.id]) => socketCall(socket, 'gift:watch', { ids });
+    const chat = (socket, content, messageId = randomUUID()) =>
+      socketCall(socket, 'gift:chat', { id: order.id, kind: 'text', content, messageId });
+    for (const socket of [observer, staleSender, directed, historical])
+      assert.deepEqual((await watch(socket)).data, [order.id]);
+    const oldMessageId = randomUUID();
+    assert.equal((await chat(observer, '停送前可讨论', oldMessageId)).data, true);
+
+    await post(dispatcher, `${path}/suborders/${firstId}/termination`, {
+      requestId: randomUUID(), expectedRevision: 0, reason: '确认公开子单停送', customerRequestReference: '老板聊天记录',
+    });
+    assert.ok(!(await get(fourth, actorPath + '/gift-claims')).items.some(item => item.id === order.id));
+    await get(fourth, detail, 404);
+    await get(fourth, detail + '/candidates', 404);
+    assert.match((await socketCall(observer, 'gift:view', { id: order.id })).error, /没有可操作/);
+    assert.match((await chat(staleSender, '停送后的越权尝试')).error, /没有可操作/);
+    assert.match((await chat(observer, '停送前可讨论', oldMessageId)).error, /没有可操作/);
+
+    const leaked = [];
+    observer.on('gift:message', message => leaked.push(message));
+    staleSender.on('gift:message', message => leaked.push(message));
+    const left = [observer, staleSender].map(socket => once(socket, 'gift:room-left', { signal: AbortSignal.timeout(6000) }));
+    const message = once(historical, 'gift:message', { signal: AbortSignal.timeout(6000) });
+    assert.equal((await chat(directed, '定向子单继续送心')).data, true);
+    assert.equal((await message)[0].content, '定向子单继续送心');
+    assert.deepEqual(await Promise.all(left), [[order.id], [order.id]]);
+    assert.deepEqual(leaked, []);
+    assert.deepEqual((await watch(observer, [order.id, direct.id])).data, [direct.id]);
+    assert.deepEqual((await watch(directed)).data, [order.id]);
+    assert.deepEqual((await watch(historical)).data, [order.id]);
+    assert.deepEqual((await get(third, detail)).segments.map(segment => segment.suborderId), [secondId]);
+    assert.deepEqual((await get(executor, detail)).segments.map(segment => segment.suborderId), [firstId]);
+    assert.deepEqual((await get(dispatcher, detail)).segments.map(segment => segment.suborderId), [firstId, secondId]);
+  });
 
   await orders.updateOne({ _id: orderId }, { $set: { dispatchWithdrawnAt: new Date() } });
   await get(racers[winner].auth, claimPath(customerOrder.id), 404);
