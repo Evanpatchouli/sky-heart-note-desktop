@@ -98,12 +98,49 @@ self.addEventListener("notificationclick", event => {
   })());
 });
 
-// Let each open window finish using its current version before taking over.
-self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys
-    .filter(key => key.startsWith(cachePrefix) && key !== cacheName)
-    .map(key => caches.delete(key)))));
+const currentWindows = new Set();
+
+async function previousBuilds() {
+  const keys = await caches.keys();
+  const current = keys.indexOf(cacheName);
+  // CacheStorage lists caches in creation order. A later key may be a waiting build.
+  return keys.slice(0, Math.max(0, current)).filter(key => key.startsWith(cachePrefix));
+}
+
+async function removeUnusedBuilds() {
+  const windows = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+    .filter(client => new URL(client.url).origin === self.location.origin);
+  const openIds = new Set(windows.map(client => client.id));
+  for (const id of currentWindows) if (!openIds.has(id)) currentWindows.delete(id);
+  if (!windows.every(client => currentWindows.has(client.id))) return;
+  const previous = await previousBuilds();
+  if (self.registration.installing || self.registration.waiting) return;
+  await Promise.all(previous.map(key => caches.delete(key)));
+}
+
+self.addEventListener("message", event => {
+  const client = event.source;
+  if (client?.type !== "window" || new URL(client.url).origin !== self.location.origin) return;
+  if (event.data?.type === "SKY_CLUB_ACTIVATE_UPDATE") {
+    event.waitUntil(self.skipWaiting());
+  } else if (event.data?.type === "SKY_CLUB_PAGE_VERSION" && event.data.version === config.version) {
+    currentWindows.add(client.id);
+    event.waitUntil(removeUnusedBuilds());
+  }
 });
+
+self.addEventListener("activate", event => {
+  // Unknown windows may still request lazy assets from an earlier build.
+  event.waitUntil(removeUnusedBuilds());
+});
+
+async function previousAsset(request) {
+  // A rollback can make a build with an older cache key the active one.
+  for (const key of (await caches.keys()).filter(key => key.startsWith(cachePrefix) && key !== cacheName)) {
+    const cached = await caches.match(request, { cacheName: key });
+    if (cached) return cached;
+  }
+}
 
 self.addEventListener("fetch", event => {
   const { request } = event;
@@ -121,5 +158,7 @@ self.addEventListener("fetch", event => {
   } else if (assetDestinations.has(request.destination) && assetUrls.has(url.href)) {
     event.respondWith(caches.match(request, { cacheName }).catch(() => undefined)
       .then(response => response ?? fetch(request)));
+  } else if (assetDestinations.has(request.destination) && /^\/assets\/[^/]+-[\w-]{8}\.[a-z\d]+$/i.test(url.pathname) && !url.search) {
+    event.respondWith(previousAsset(request).catch(() => undefined).then(response => response ?? fetch(request)));
   }
 });

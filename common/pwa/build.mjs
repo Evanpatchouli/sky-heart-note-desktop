@@ -25,9 +25,12 @@ const releaseFiles = [
   ...manifest.icons.map(icon => icon.src.slice(1)), ...assets,
 ];
 const revision = createHash("sha256").update(worker).update(offlinePage);
+const entry = resolve(dist, "index.html");
+const html = readFileSync(entry, "utf8").replace(/  <meta name="sky-club-release" content="[a-f\d]{16}">\n/g, "");
 for (const file of releaseFiles) {
-  revision.update(file).update(readFileSync(resolve(dist, file)));
+  revision.update(file).update(file === "index.html" ? html : readFileSync(resolve(dist, file)));
 }
 
 const config = { app, version: revision.digest("hex").slice(0, 16), assets: assets.map(file => `/${file}`), offlinePage };
+writeFileSync(entry, html.replace("</head>", `  <meta name="sky-club-release" content="${config.version}">\n</head>`));
 writeFileSync(resolve(dist, "service-worker.js"), `"use strict";\nconst config = ${JSON.stringify(config)};\n${worker}`);

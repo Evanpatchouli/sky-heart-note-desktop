@@ -2,10 +2,28 @@
   margin: 0;
 }
 
-.pwa-status:not(:empty) {
+.pwa-status:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .6rem;
   padding: .55rem 1rem;
   border-bottom: 1px solid #dbe2eb;
   background: #f4f6f9;
   color: #1d2a41;
   font: .875rem/1.5 system-ui, sans-serif;
 }
+
+.pwa-status__refresh {
+  padding: .1rem .55rem;
+  border: 1px solid #afc0db;
+  border-radius: 5px;
+  background: #fff;
+  color: #254883;
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.pwa-status__refresh:hover:not(:disabled) { background: #edf2fc; }
+.pwa-status__refresh:disabled { opacity: .55; cursor: default; }

@@ -16,6 +16,7 @@ function loadWorker(code, origin) {
   const opened = [];
   let windows = [];
   let online = true;
+  let activationRequests = 0;
 
   const fetch = async (request, options) => {
     if (!online) throw new TypeError("网络已断开");
@@ -49,7 +50,7 @@ function loadWorker(code, origin) {
     self: {
       location: new URL(origin),
       addEventListener: (name, fn) => listeners.set(name, fn),
-      skipWaiting: () => assert.fail("更新必须等旧窗口关闭"),
+      skipWaiting: async () => { activationRequests++; },
       clients: {
         claim: () => assert.fail("不能接管正在打开的旧页面"),
         matchAll: async () => windows,
@@ -71,6 +72,7 @@ function loadWorker(code, origin) {
     opened,
     setWindows: value => { windows = value; },
     setOnline: value => { online = value; },
+    activationRequests: () => activationRequests,
     dispatch(name, data = {}) {
       let result;
       listeners.get(name)({ ...data, waitUntil: promise => { result = promise; } });
@@ -102,6 +104,7 @@ for (const { name, port, label } of apps) {
     assert.equal(new URL(manifest.scope, origin).href, origin + "/");
     assert.equal(manifest.display, "standalone");
     assert.match(html, /rel="manifest" href="\/manifest.webmanifest"/);
+    assert.match(html, /name="sky-club-release" content="[a-f0-9]{16}"/);
     assert.match(html, /rel="apple-touch-icon" sizes="180x180" href="\/pwa\/icon-180.png"/);
 
     for (const size of [180, 192, 512]) {
@@ -124,6 +127,7 @@ for (const { name, port, label } of apps) {
     worker.storage.set(previous, new Map());
     worker.storage.set("unrelated", new Map());
     await worker.dispatch("install");
+    assert.equal(worker.activationRequests(), 0, "安装新版不得自动切换已打开的页面");
 
     const published = [...worker.storage.keys()].find(key => key.startsWith(`sky-club:pwa:${name}:`) && key !== previous);
     assert.match(published, /:[a-f0-9]{16}$/);
@@ -287,4 +291,39 @@ test("三端图标可区分，官网构建独立", () => {
   assert.equal(new Set(iconBytes.map(bytes => bytes.toString("base64"))).size, apps.length);
   const site = readdirSync(new URL("../site/dist/", import.meta.url));
   assert.ok(!site.includes("service-worker.js") && !site.includes("manifest.webmanifest"));
+});
+
+test("刷新请求激活新版，旧窗口的构建资源仍可读取", async () => {
+  const origin = "http://localhost:5174";
+  const code = readFileSync(new URL("../employee/dist/service-worker.js", import.meta.url), "utf8");
+  const worker = loadWorker(code, origin);
+  const previous = "sky-club:pwa:employee:previous";
+  const oldAsset = "/assets/previous-A123b456.js";
+  worker.storage.set(previous, new Map([[origin + oldAsset, new Response("previous build")]]));
+  worker.storage.set("sky-club:pwa:admin:previous", new Map([[origin + "/assets/another-C789d012.js", new Response("other app")]]));
+  const source = { type: "window", id: "first", url: origin + "/claim-board" };
+  await worker.dispatch("message", { data: { type: "UNKNOWN" }, source });
+  await worker.dispatch("message", { data: { type: "SKY_CLUB_ACTIVATE_UPDATE" }, source: { ...source, url: "https://other.example/" } });
+  assert.equal(worker.activationRequests(), 0);
+  await worker.dispatch("message", { data: { type: "SKY_CLUB_ACTIVATE_UPDATE" }, source });
+  assert.equal(worker.activationRequests(), 1);
+
+  await worker.dispatch("install");
+  const current = [...worker.storage.keys()].find(key => /^sky-club:pwa:employee:[a-f0-9]{16}$/.test(key));
+  const version = current.split(":").at(-1);
+  const waiting = "sky-club:pwa:employee:future";
+  const laterAsset = "/assets/later-Z123x456.js";
+  worker.storage.set(waiting, new Map([[origin + laterAsset, new Response("later build")]]));
+  const survivor = { ...source, id: "second", url: origin + "/club/assignments" };
+  worker.setWindows([survivor]);
+  await worker.dispatch("activate");
+  assert.equal(await (await worker.request(oldAsset, { destination: "script" })).text(), "previous build");
+  assert.equal(await (await worker.request(laterAsset, { destination: "script" })).text(), "later build");
+  assert.equal(await (await worker.request("/assets/another-C789d012.js", { destination: "script" })).text(), origin + "/assets/another-C789d012.js");
+  assert.equal(worker.request("/api/employee/bookings", { destination: "script" }), undefined);
+  await worker.dispatch("message", { data: { type: "SKY_CLUB_PAGE_VERSION", version: "previous" }, source: survivor });
+  assert.ok(worker.storage.has(previous));
+  await worker.dispatch("message", { data: { type: "SKY_CLUB_PAGE_VERSION", version }, source: survivor });
+  assert.ok(!worker.storage.has(previous));
+  assert.ok(worker.storage.has(waiting));
 });
