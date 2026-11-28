@@ -173,7 +173,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
   const publicParts = (detail ?? order).segments.filter(segment => segment.openToClaim);
   const index = publicParts.some(segment => segment.segmentIndex === part) ? part! : publicParts[0]?.segmentIndex;
   const segment = publicParts.find(item => item.segmentIndex === index);
-  const alreadyAssigned = segment?.shares.reduce((sum, share) => sum + share.netGiftTimes, 0) ?? 0;
+  const hasAssignment = segment?.shares.some(share => share.netGiftTimes > 0);
   const state = selection?.segments.find(item => item.index === index);
   const remaining = state ? state.capacity - state.applicants.reduce((total, applicant) => total + (applicant.awardedTotal ?? 0), 0) : 0;
   const mine = state?.applicants.find(applicant => applicant.userId === userId);
@@ -210,6 +210,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
         <div className="gift-live-terms">{(detail ?? order).segments.map(item => <span key={item.segmentIndex}>
           {order.segments.length > 1 ? `第 ${item.segmentIndex + 1} 段 · 共 ${item.agreedGiftTimes ?? "—"} 次 · ` : ""}日 {item.agreedDailyGiftTimes ?? "—"} 次
           {item.wageCents !== undefined ? ` · 报酬 ¥${formatCentsAsYuan(item.wageCents)}/次` : ""}
+          {item.openToClaim ? ` · ${item.startDate} 至 ${item.endDate}` : ""}
         </span>)}</div>
         {segment?.confirmed && <Tag color="blue">{mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
         {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
@@ -219,9 +220,9 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             if (isManual) void act({ action: "apply", dailyGiftTimes: amount, actualReceivedHearts: received[segment.segmentIndex] ?? undefined });
             else onLegacyClaim(segment.segmentIndex, amount);
           }}>
-            {isManual && alreadyAssigned > 0 && <span>已承接 {alreadyAssigned} 次，本次只报可额外承担的日量。</span>}
             {mine ? <Tag color="blue">已报日 {mine.dailyGiftTimes}，等待派单确认</Tag> : <>
-              <InputNumber aria-label={isManual && alreadyAssigned > 0 ? "每日可额外送的次数" : "每日可送次数"} min={1} precision={0} value={amount}
+              <InputNumber aria-label={isManual && hasAssignment ? "每日可额外送的次数" : "每日可送次数"}
+                placeholder={isManual && hasAssignment ? "额外日量" : "报日量"} min={1} precision={0} value={amount}
                 onChange={value => setDaily(current => ({ ...current, [segment.segmentIndex]: value }))} />
               <Button type="primary" htmlType="submit" disabled={!amount || pending || (isManual && !socket)}>抢单</Button>
               {isManual && <details><summary>接单观察（选填）</summary>
@@ -231,7 +232,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             </>}
           </form>}
         {error && <Alert type="error" showIcon title={error} />}
-        <details><summary>查看我的份额与履约</summary>{children}</details>
+        {children}
       </header>
       <GiftChat id={id} live={live} userId={userId} />
     </section>
@@ -241,8 +242,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
         {publicParts.map(item => <option key={item.segmentIndex} value={item.segmentIndex}>第 {item.segmentIndex + 1} 段</option>)}
       </select></label>}
       {isManual && state ? <>
-        <p>{segment?.confirmed ? "分配已确认" : state.closed ? "接单已关闭" :
-          state.capacity === 0 ? "没有待分配的公开份额" : `尚待分配 ${remaining} 次`}</p>
+        {state.locked && <p>{segment?.confirmed ? "分配已确认" : state.closed ? "接单已关闭" : "没有待分配的公开份额"}</p>}
         {state.applicants.length ? <ol>{state.applicants.map(applicant => {
           const unavailable = state.locked || (!applicant.selected && remaining === 0);
           const style = { className: "gift-live-candidate", "data-selected": applicant.selected, "data-unavailable": unavailable };

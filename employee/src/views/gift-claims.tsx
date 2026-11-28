@@ -8,11 +8,10 @@ import type { GiftClaimFilter, GiftClaimNoticeTarget, GiftClaimOrder, GiftClaimR
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
 import { employeeRequest } from "#/service/request";
 import useEmitter from "#/utils/useEmitter";
-import GiftDeliveryDiary from "./gift-delivery-diary";
 import { GiftBoardHeading } from "./claim-board/board-heading";
 import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 import { GiftSchedule } from "./club-dispatch/gift-allocation";
-import { GiftClaimQueue, GiftOrderCard, giftClaimFilters, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
+import { GiftClaimQueue, giftClaimFilters, giftOrderDailyLabel, giftOrderGapLabel, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
 import { useWorkspaceScroll } from "./workspace-scroll";
 import { GiftLiveOrder, useGiftLive } from "./gift-live";
 
@@ -157,7 +156,7 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
 
   return <main className="club-claim-page gift-claim-page" {...scroll}>
     <div className="gift-claim-content">
-      <GiftBoardHeading clubName={club?.name} legacyClaimPath={legacyClaimPath} />
+      <GiftBoardHeading clubName={club?.name} />
       <div className="gift-claim-content__body">
         {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => {
           setError("");
@@ -198,7 +197,6 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const [loadedDetail, setLoadedDetail] = useState<DetailResult>();
   const [claimError, setClaimError] = useState("");
   const [target, setTarget] = useState<ClaimTarget>();
-  const [diaryOrder, setDiaryOrder] = useState<GiftClaimOrder>();
   const [restored] = useState(() => readPending(prefix));
   const [pending, setPending] = useState(restored);
   const [receipts, setReceipts] = useState<ClaimReceipt[]>([]);
@@ -231,7 +229,6 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
 
   useEffect(() => {
     setTarget(undefined);
-    setDiaryOrder(undefined);
   }, [detailId, noticeId, pageKey]);
 
   useEffect(() => {
@@ -404,12 +401,20 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const pagination = page && <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" />;
   const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id}
     onLegacyClaim={(segmentIndex, dailyGiftTimes) => {
-      if (!canClaim({ orderId: order.id, segmentIndex })) return;
-      setReceipts([]);
-      void send({ orderId: order.id, input: { kind: "public", segmentIndex, dailyGiftTimes, requestId: crypto.randomUUID() } });
+      const segment = order.segments.find(item => item.segmentIndex === segmentIndex);
+      if (!segment) return;
+      select({ orderId: order.id, segmentIndex, initialDaily: dailyGiftTimes,
+        previousDaily: segment.myPublicRequestedDailyGiftTimes,
+        myGiftTimes: segment.shares.reduce((sum, share) => sum + share.netGiftTimes, 0),
+        availableDaily: segment.publicDailyGiftTimes, remainingGiftTimes: segment.publicRemainingGiftTimes });
     }}>
-    <GiftOrderCard order={order} desktop={false} inlinePublic={order.manualSelection} located={order.id === located?.id}
-      onDiary={() => setDiaryOrder(order)} canClaim={canClaim} onClaim={select} onRefresh={refresh} />
+    {order.acceptingClaims !== false && !order.claimBlockReason && order.segments.flatMap(segment =>
+      segment.offers.filter(offer => !offer.accepted).map(offer => {
+        const target = { orderId: order.id, segmentIndex: segment.segmentIndex, offer };
+        return <Button key={offer.id} disabled={!canClaim(target)} onClick={() => select(target)}>
+          {offer.transferredFromShareId ? "确认改派" : "接受指定"} · 第 {segment.segmentIndex + 1} 段 · 日 {offer.dailyGiftTimes}
+        </Button>;
+      }))}
   </GiftLiveOrder>;
 
   return <>
@@ -460,7 +465,8 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
         : !mobileOrders.length && <Empty description={emptyDescription} />}
       {mobileFocus ? <div className="gift-live-mobile">{renderOrder(mobileFocus)}</div> :
         <ul className="gift-live-mobile-list">{mobileOrders.map(order => <li key={order.id}>
-          <Button block onClick={() => onSelect(order.id)}>{order.requestedGiftTimes} 次送心 · {order.id.slice(-6)}
+          <Button block onClick={() => onSelect(order.id)}>{[order.requestedGiftTimes + " 次送心", giftOrderDailyLabel(order),
+            giftOrderGapLabel(order), order.id.slice(-6)].filter(Boolean).join(" · ")}
             {live.chat.unread[order.id] ? <Tag color="red">{live.chat.unread[order.id]} 条未读</Tag> : null}
           </Button>
         </li>)}</ul>}
@@ -468,9 +474,9 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
     </>}
     <Modal open={!!target} destroyOnHidden title={target?.offer ? "确认承接指定份额" : target?.previousDaily ? "提高申报日量" : "申报每日赠送次数"} footer={null}
       onCancel={() => !busy && setTarget(undefined)}>
-      {target && <Form layout="vertical" onFinish={submit} key={target.offer?.id ?? target.segmentIndex}>
+      {target && <Form layout="vertical" initialValues={{ dailyGiftTimes: target.initialDaily }} onFinish={submit} key={target.offer?.id ?? target.segmentIndex}>
         {target.offer ? <>
-          <p>指定承接 {target.offer.giftTimes} 次</p>
+          <p>第 {target.segmentIndex + 1} 段 · 指定承接 {target.offer.giftTimes} 次</p>
           <GiftSchedule schedule={target.offer.schedule} />
         </> : <>
           <p>当前公开待领 {target.remainingGiftTimes} 次，剩余最高 {target.availableDaily} 次/日。实际份额以提交结果为准。</p>
@@ -491,7 +497,5 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
         </Button>
       </Form>}
     </Modal>
-    {diaryOrder && <GiftDeliveryDiary key={diaryOrder.id} order={diaryOrder}
-      orderRoute={`club/orders/${diaryOrder.id}`} onClose={() => setDiaryOrder(undefined)} />}
   </>;
 }

@@ -24,9 +24,8 @@ export function BoardHeading({ clubName, dispatchTo, onDispatch, children }: Boa
   </header>;
 }
 
-export function GiftBoardHeading({ clubName, legacyClaimPath, children }: {
+export function GiftBoardHeading({ clubName, children }: {
   clubName?: string;
-  legacyClaimPath?: string;
   children?: ReactNode;
 }) {
   const [creating, setCreating] = useState(false);
@@ -34,7 +33,6 @@ export function GiftBoardHeading({ clubName, legacyClaimPath, children }: {
   return <>
     <BoardHeading clubName={clubName} dispatchTo={clubName ? "/club/dispatch" : undefined}
       onDispatch={clubName ? () => setCreating(true) : undefined}>
-      {legacyClaimPath && <Link to={legacyClaimPath}>按颗派单</Link>}
       {children}
     </BoardHeading>
     {creating && clubName && <NewDirectDraft onClose={() => setCreating(false)} onCreated={id => {

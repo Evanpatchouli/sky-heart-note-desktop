@@ -138,9 +138,12 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     assert.deepEqual((await call(second, 'gift:watch', { ids: [privateId] })).data, [privateId]);
     const requestId = randomUUID();
     const signal = once(last, 'gift:changed');
+    assert.equal((await get(executor, claimPath(id))).segments[0].unreportedDailyGiftTimes, 10);
     assert.ok((await apply(first, 5, requestId)).data);
     await signal;
     assert.ok((await apply(first, 5, requestId)).data);
+    const queue = await get(executor, actorPath + '/gift-claims?filter=public');
+    assert.equal(queue.items.find(row => row.id === id).segments[0].unreportedDailyGiftTimes, 5);
     assert.ok((await apply(first, 4, requestId)).error);
     assert.ok((await apply(second, 1)).data);
     assert.ok((await apply(last, 5)).data);
@@ -163,6 +166,10 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     assert.ok((await select(leader, { action: 'select', revision: auto.revision, userId: executor.id, selected: false })).error);
     const after = await get(executor, claimPath(id));
     assert.equal(after.segments[0].shares[0].giftTimes, 50);
+    assert.deepEqual(after.segments[0].shares[0].schedule, [{ startDate: firstDay, endDate: lastDay, dailyGiftTimes: 5 }]);
+    assert.equal(after.segments[0].unreportedDailyGiftTimes, 0);
+    assert.ok((await apply(first, 5, requestId)).data);
+    assert.ok((await apply(first, 6)).error);
     assert.equal(after.segments[0].publicRemainingGiftTimes, 0);
     assert.deepEqual((await call(leader, 'gift:watch', { ids: [id] })).data, [id]);
     let leaked = false;
@@ -418,6 +425,7 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     assert.equal(full.data.segments[0].capacity, 0);
     const applied = await select(member, { action: 'apply', dailyGiftTimes: 7, requestId: randomUUID() });
     assert.equal(applied.data.segments[0].capacity, 70);
+    assert.equal((await get(executor, claimPath(old.id))).segments[0].unreportedDailyGiftTimes, 3);
     const auto = await select(leader, { action: 'auto', revision: applied.data.revision });
     const confirmed = await select(leader, { action: 'confirm', revision: auto.data.revision, requestId: randomUUID() });
     assert.equal(confirmed.data.segments[0].applicants[0].awardedDaily, 7);

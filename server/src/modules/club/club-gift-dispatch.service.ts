@@ -105,10 +105,17 @@ function readOrder(order: ClubOrder, userId: string): GiftClaimOrder {
   const segments = authorizedSegments.map(segment => {
     const quote = quotes[segment.segmentIndex];
     const view = giftSegmentView(segment, quote, userId, acceptingClaims && !segment.selectionRequestId);
+    // Candidate coverage is measured against the advertised daily target. The remaining
+    // allocatable inventory still accounts for earlier assignments and directed offers.
+    const unreportedDailyGiftTimes = view.publicRemainingGiftTimes === 0 ? 0
+      : usesCandidateSelection(order) ? (segment.applicants ?? []).reduce(
+        (gap, applicant) => Math.max(0, gap - applicant.dailyGiftTimes), quote.dailyGiftTimes,
+      ) : view.publicDailyGiftTimes;
     return {
       ...view,
       quotePeriod: quote.period,
       agreedDailyGiftTimes: quote.dailyGiftTimes,
+      unreportedDailyGiftTimes,
       agreedGiftTimes: giftSegmentTimes(quote),
       wageCents: quote.unitPriceCents - order.dispatchPricing!.dispatchFeeCents - order.dispatchPricing!.clubFeeCents,
       confirmed: !!segment.selectionRequestId,

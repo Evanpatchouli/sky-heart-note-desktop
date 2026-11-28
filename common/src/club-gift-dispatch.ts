@@ -65,6 +65,7 @@ export interface GiftClaimResult {
 
 export interface GiftDispatchSegment extends GiftWindow {
   agreedDailyGiftTimes?: number;
+  unreportedDailyGiftTimes?: number;
   agreedGiftTimes?: number;
   wageCents?: number;
   confirmed?: boolean;
