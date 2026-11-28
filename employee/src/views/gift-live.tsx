@@ -307,21 +307,21 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
         action={<Button size="small" onClick={() => setSelectionAttempt(value => value + 1)}>重试</Button>} />
       : isManual && state && (!confirmed || state.confirmed) ? <>
         {state.locked && <p>{confirmed ? "分配已确认" : state.closed ? "接单已关闭" : "没有待分配的公开份额"}</p>}
-        {state.applicants.length ? <ol>{state.applicants.map(applicant => {
+        {state.applicants.length ? <ol role="list">{state.applicants.map((applicant, position) => {
           const unavailable = readOnly || state.locked || (!applicant.selected && remaining === 0);
-          const style = { className: "gift-live-candidate", "data-selected": applicant.selected, "data-unavailable": unavailable };
           const content = <>
             <span className="gift-live-candidate__name">{applicant.nickname || applicant.userId}</span>
             <span className="gift-live-candidate__amount">
               报 {applicant.dailyGiftTimes}{applicant.awardedDaily !== undefined ? ` / 分 ${applicant.awardedDaily}` : ""}
             </span>
           </>;
-          return <li key={applicant.userId}>
-            {dispatcher ? <button {...style} type="button" aria-pressed={applicant.selected}
+          return <li className="gift-live-candidate-row" key={applicant.userId} data-selected={applicant.selected} data-unavailable={unavailable}>
+            <span className="gift-live-candidate__rank" aria-hidden="true">{position + 1}</span>
+            {dispatcher ? <button className="gift-live-candidate" type="button" aria-pressed={applicant.selected}
               disabled={pending || !socket || unavailable}
               onClick={() => void act({ action: "select", userId: applicant.userId, selected: !applicant.selected, revision: selection!.revision })}>
               {content}
-            </button> : <div {...style}>{content}{applicant.selected && <span className="gift-live-candidate__status">已选</span>}</div>}
+            </button> : <div className="gift-live-candidate">{content}{applicant.selected && <span className="gift-live-candidate__status">已选</span>}</div>}
           </li>;
         })}</ol> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无人报数" />}
         {dispatcher && !readOnly && !state.locked && <div className="gift-live-actions">
@@ -361,7 +361,7 @@ function GiftChat({ id, live, userId }: { id: string; live: Live; userId: string
   }
 
   return <section className="gift-live-chat" aria-label="订单聊天">
-    <header><h3>订单聊天</h3><small>{ready ? "记录仅保存在此浏览器" : "实时聊天连接中"}</small></header>
+    <header><h3>订单聊天</h3>{!ready && <small>实时聊天连接中</small>}</header>
     <div className="gift-live-messages" ref={scroll} role="log">
       <div className="gift-live-messages__content">
         {!messages.length && <p className="gift-live-empty">暂无消息</p>}

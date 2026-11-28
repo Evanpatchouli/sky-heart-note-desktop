@@ -50,7 +50,8 @@ export function giftOrderDailyLabel(order: GiftClaimOrder) {
 export function giftOrderGapLabel(order: GiftClaimOrder) {
   if (order.acceptingClaims === false || order.claimBlockReason) return undefined;
   const gaps = order.segments.filter(segment => segment.openToClaim).map(segment => {
-    const label = `缺 ${segment.unreportedDailyGiftTimes ?? segment.publicDailyGiftTimes}`;
+    const gap = segment.unreportedDailyGiftTimes ?? segment.publicDailyGiftTimes;
+    const label = gap === 0 ? "齐" : `缺 ${gap}`;
     return order.segments.length > 1 ? `第 ${segment.segmentIndex + 1} 段 ${label}` : label;
   });
   return gaps.length ? gaps.join(" / ") : undefined;

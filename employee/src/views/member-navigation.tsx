@@ -6,6 +6,8 @@ import { NavigationIcon, useMobileViewport } from "@sky-club/common/mobile-navig
 import Header from "#/components/Header";
 import MemberBrand from "#/components/MemberBrand";
 import { MemberPageDescriptionContext, type MemberPageDescription } from "./member-page-description";
+import { BoardActionSlot } from "./claim-board/board-action-slot";
+import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 
 const tabs = [
   { path: "/", title: "首页", icon: "home" },
@@ -33,18 +35,24 @@ const pageTitles: Readonly<Record<string, string>> = {
 
 function BusinessTabs({ path, search, children }: { path: string; search: string; children: ReactNode }) {
   const navigate = useNavigate();
+  const desktop = useDesktopClaimBoard();
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const businessPath = ["/club/gift-claims", "/club/heart-claims"].includes(path) ? "/claim-board" : path;
   if (!["/claim-board", "/club/assignments", "/club/dispatch"].includes(businessPath)) return children;
 
   const requested = path === businessPath ? new URLSearchParams(search).get("business") : null;
   const active = businessTabs.find(item => item.key === requested)?.key ?? "heart_delivery";
   const wide = active === "heart_delivery" && ["/claim-board", "/club/gift-claims"].includes(path);
-  return <Tabs className="member-business-tabs" role="region" aria-label="业务类型" data-wide={wide || undefined} activeKey={active} animated={false}
-    onChange={business => {
-      const query = business === "heart_delivery" ? "" : `?business=${business}`;
-      void navigate(businessPath + query);
-    }}
-    items={businessTabs.map(item => ({ ...item, children: item.key === active ? children : null }))} />;
+  const actionsInTabBar = desktop && businessPath === "/claim-board";
+  return <BoardActionSlot.Provider value={actionsInTabBar ? actions : undefined}>
+    <Tabs className="member-business-tabs" role="region" aria-label="业务类型" data-wide={wide || undefined} activeKey={active} animated={false}
+      tabBarExtraContent={actionsInTabBar ? { right: <div className="member-tab-actions" ref={setActions} /> } : undefined}
+      onChange={business => {
+        const query = business === "heart_delivery" ? "" : `?business=${business}`;
+        void navigate(businessPath + query);
+      }}
+      items={businessTabs.map(item => ({ ...item, children: item.key === active ? children : null }))} />
+  </BoardActionSlot.Provider>;
 }
 
 const storageKey = (userId: string, path: string) => `sky-club.employee.mobile-nav.v1:${userId}:${path}`;

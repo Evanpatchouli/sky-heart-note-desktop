@@ -107,8 +107,32 @@
 }
 .gift-live-candidates { display: flex; flex-direction: column; gap: 8px; }
 .gift-live-candidates p { margin: 0; }
-.gift-live-candidates ol { padding-inline: 24px 2px; margin: 0; overflow-y: auto; max-height: 55vh; }
+.gift-live-candidates ol { list-style: none; padding: 0 2px; margin: 0; overflow-y: auto; max-height: 55vh; }
 .gift-live-candidates li + li { margin-block-start: 6px; }
+.gift-live-candidate-row {
+  --candidate-bg: #f6f8fc;
+  --candidate-border: #d8e0ed;
+  --candidate-ink: #182846;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.gift-live-candidate-row[data-selected="true"] { --candidate-bg: #dfeaff; --candidate-border: #aac1f2; --candidate-ink: #234a9a; }
+.gift-live-candidate-row[data-unavailable="true"][data-selected="false"] { filter: grayscale(1); opacity: .68; }
+.gift-live-candidate__rank {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--candidate-border);
+  border-radius: 50%;
+  background: var(--candidate-bg);
+  color: var(--candidate-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .gift-live-candidate {
   display: inline-flex;
   flex-wrap: wrap;
@@ -118,10 +142,10 @@
   width: 100%;
   min-height: 38px;
   padding: 7px 12px;
-  border: 1px solid #d8e0ed;
+  border: 1px solid var(--candidate-border);
   border-radius: 999px;
-  background: #f6f8fc;
-  color: #182846;
+  background: var(--candidate-bg);
+  color: var(--candidate-ink);
   font: inherit;
   text-align: start;
   vertical-align: middle;
@@ -129,8 +153,6 @@
 button.gift-live-candidate:not(:disabled) { cursor: pointer; }
 button.gift-live-candidate:not(:disabled):hover { border-color: #6689d0; }
 button.gift-live-candidate:focus-visible { outline: 2px solid #3359ba; outline-offset: -3px; }
-.gift-live-candidate[data-selected="true"] { background: #dfeaff; border-color: #aac1f2; color: #234a9a; }
-.gift-live-candidate[data-unavailable="true"][data-selected="false"] { filter: grayscale(1); opacity: .68; }
 .gift-live-candidate__name { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .gift-live-candidate__amount, .gift-live-candidate__status { font-size: 12px; white-space: nowrap; }
 .gift-live-candidates .gift-live-actions { margin-top: auto; }
