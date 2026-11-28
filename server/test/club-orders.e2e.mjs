@@ -151,13 +151,25 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
   });
 
   await t.test('团员在两单中互换职责，可在同单兼任；客户只读本人订单', async () => {
-    direct = await post('employee', employeeOrders, dispatcher, {
+    const title = 'G18 100 心 日10';
+    const creation = {
       ...orderInput(50),
       existingCustomerUserId: owner.id,
-    });
+      title: `  ${title}  `,
+    };
+    for (const invalidTitle of ['   ', '字'.repeat(121), '🐦'.repeat(61), null, 100]) {
+      await post('employee', employeeOrders, dispatcher, { ...creation, title: invalidTitle }, 400);
+    }
+    direct = await post('employee', employeeOrders, dispatcher, creation);
+    assert.equal(direct.title, title);
+    assert.equal((await orders.findOne({ _id: mongoId(direct.id) })).title, title);
+    assert.equal((await post('employee', employeeOrders, dispatcher, { ...creation, title })).id, direct.id);
+    await post('employee', employeeOrders, dispatcher, { ...creation, title: '另一个标题' }, 409);
+    await post('client', clientOrders, owner, { ...orderInput(), title }, 400);
     assert.equal(direct.customerUserId, owner.id);
     assert.equal(direct.customerLinkStatus, 'verified');
     await get('employee', `${employeeOrders}/${direct.id}`, executor, 404);
+    assert.equal((await get('employee', `${employeeOrders}/${direct.id}`, dispatcher)).title, title);
     await get('employee', `${employeeOrders}/${selected.id}`, dispatcher, 404);
 
     // 用持久化份额走查读取授权。建单和客户绑定通过正式 HTTP 入口。
@@ -219,6 +231,7 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
       new Set([direct.id, random.id, selected.id]));
     for (const order of [direct, selected]) {
       const clientView = await get('client', `${clientOrders}/${order.id}`, owner);
+      assert.equal(clientView.title, order.id === direct.id ? title : undefined);
       assert.equal(clientView.customerLabel, undefined);
       assert.equal(clientView.shares, undefined);
       await get('client', `${clientOrders}/${order.id}`, stranger, 404);
@@ -273,6 +286,10 @@ test('共享订单生产入口按平台账号、俱乐部和当单职责读写',
     assert.ok(monitored.length > 0 && monitored.every((order) => order.clubId === 'club'));
     assert.ok([direct.id, selected.id, random.id].every((id) => monitored.some((order) => order.id === id)));
     const adminOrder = await adminGet(`${adminOrders}/${direct.id}`);
+    assert.equal(adminOrder.title, direct.title);
+    const supervision = await adminGet(`${adminClub}/supervision/orders?orderId=${direct.id}`);
+    assert.deepEqual(supervision.items.map(({ title }) => title), [direct.title]);
+    assert.equal((await adminGet(`${adminClub}/dashboard/orders/${direct.id}`)).title, direct.title);
     assert.equal(adminOrder.customerUserId, owner.id);
     assert.equal(adminOrder.shares.length, 1);
     assert.equal(adminOrder.shares[0].userId, executor.id);

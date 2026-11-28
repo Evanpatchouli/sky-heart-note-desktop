@@ -35,6 +35,7 @@ export type Order = {
   id: string;
   source: keyof typeof sources;
   dispatchStatus: keyof typeof statuses;
+  title?: string;
   recipientGameAccount: string;
   customerUserId?: string | null;
   customerLinkStatus?: "verified" | "pending_verification";
@@ -288,12 +289,13 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
             <span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{data.label}</span>
             <code className="club-order-number">{data.value}</code>
           </Flex>}
-          options={page.items.map(value => ({ value: value.id, label: `${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : value.giftPriceAdjustmentState ? giftChangeStatuses[value.giftPriceAdjustmentState] : value.priceAdjustmentState === "awaiting_customer" ? "待老板答复" : value.priceAdjustmentState === "awaiting_supplement" ? "待登记补款" : value.hasPriceReview ? "有改价核对记录" : statuses[value.dispatchStatus]}` }))} />
+          options={page.items.map(value => ({ value: value.id, label: `${value.title ? `${value.title} · ` : ""}${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : value.giftPriceAdjustmentState ? giftChangeStatuses[value.giftPriceAdjustmentState] : value.priceAdjustmentState === "awaiting_customer" ? "待老板答复" : value.priceAdjustmentState === "awaiting_supplement" ? "待登记补款" : value.hasPriceReview ? "有改价核对记录" : statuses[value.dispatchStatus]}` }))} />
           : <Empty description="本页没有你负责派发的订单" />
         : <Spin aria-label="加载订单" />}
       {page ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total} onChange={goTo} label="派发订单分页" /> : null}
     </Card>
     {order && (!error || exceptionOrder) ? <>
+      {order.title ? <Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>{order.title}</Typography.Title> : null}
       {order.source === "direct_dispatch" && order.customerLinkStatus ? <Typography.Text>
         {order.customerLinkStatus === "verified" ? `老板 · ${order.customerUserId}` : "老板归属待核"}
       </Typography.Text> : null}

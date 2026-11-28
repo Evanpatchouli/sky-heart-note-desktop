@@ -71,6 +71,7 @@ export function dashboardOrder(order: ClubOrder, facts: GiftDayFact[], legacyRep
     orderId: order._id.toHexString(), source: order.source, dispatcherUserId: order.dispatcherUserId ?? null,
     dispatcherNickname: null, customerUserId: order.customerUserId ?? order.selectedCustomerUserId ?? null,
     customerName: order.customerLabel ?? order.newCustomerNickname ?? null,
+    title: order.title,
     recipientGameAccount: order.recipientGameAccount, dispatchStatus: order.dispatchStatus, status,
     priceUnit: gift ? 'gift_times' : 'hearts',
     agreedGiftTimes: agreedGiftTimes === null ? null : dashboardNumber(agreedGiftTimes),

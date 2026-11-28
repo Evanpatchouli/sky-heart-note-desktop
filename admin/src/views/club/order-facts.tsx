@@ -29,7 +29,7 @@ export default function OrderFacts({ row, onRefresh, refreshing }: {
 
   return <Flex vertical gap="middle">
     <Flex vertical gap={4}>
-      <Flex wrap align="center" gap={8}><Typography.Title level={4} style={{ margin: 0 }}>{row.recipientGameAccount}</Typography.Title>{orderStatus(row)}</Flex>
+      <Flex wrap align="center" gap={8}><Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>{row.title || row.recipientGameAccount}</Typography.Title>{orderStatus(row)}</Flex>
       <Typography.Text type="secondary" copyable style={{ overflowWrap: "anywhere" }}>{row.orderId}</Typography.Text>
     </Flex>
     <Descriptions title={row.priceUnit === "gift_times" ? "总订单派发信息" : "派发信息"} bordered size="small" column={columns} items={[

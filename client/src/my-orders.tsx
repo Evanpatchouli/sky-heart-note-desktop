@@ -139,6 +139,7 @@ function OrderSummaryContent({ order }: { order: Order }) {
   const giftChange = isGiftOrderProgress(progress) ? progress.priceAdjustment : undefined;
   const giftRemaining = isGiftOrderProgress(progress) ? giftRemainingTimes(progress) : undefined;
   return <>
+    {order.title ? <strong style={{ overflowWrap: "anywhere" }}>{order.title}</strong> : null}
     <strong>{order.recipientGameAccount} · {order.requestedGiftTimes !== undefined
       ? `${hasContinuation ? "初次订购" : "订购"} ${order.requestedGiftTimes} 次`
       : `${order.pendingActivity ? "原订购" : "承诺"} ${order.fulfillmentHearts ?? order.requestedHearts} 颗`}</strong>

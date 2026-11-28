@@ -120,6 +120,12 @@ export class CreateDirectOrderDto extends CreateOrderDto {
   @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
+  @Matches(/^[\s\S]{1,120}$/, { message: '订单标题长度须为 1 至 120' })
+  title?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
   @Length(1, 80)
   customerLabel?: string;
 

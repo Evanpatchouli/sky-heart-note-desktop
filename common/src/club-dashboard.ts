@@ -28,6 +28,7 @@ export interface DashboardOrderRow {
   dispatcherNickname: string | null;
   customerUserId: string | null;
   customerName: string | null;
+  title?: string;
   recipientGameAccount: string;
   dispatchStatus: string;
   status: DashboardOrderStatus;

@@ -176,7 +176,8 @@ export default function OrderList({ canReadOrders, canReadFinance, metric, servi
 
 function OrderIdentity({ row }: { row: OrderRow }) {
   return <Flex vertical style={{ overflowWrap: "anywhere" }}>
-    <Typography.Text strong>{row.recipientGameAccount || "未登记游戏账号"}</Typography.Text>
+    <Typography.Text strong>{("title" in row && row.title) || row.recipientGameAccount || "未登记游戏账号"}</Typography.Text>
+    {"title" in row && row.title && row.recipientGameAccount ? <Typography.Text type="secondary">{row.recipientGameAccount}</Typography.Text> : null}
     <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.orderId}</Typography.Text>
   </Flex>;
 }

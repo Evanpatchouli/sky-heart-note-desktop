@@ -15,6 +15,7 @@ export type OrderSummary = {
   dispatcherUserId: string | null;
   dispatcherNickname: string | null;
   dispatcherAssignment: keyof typeof assignmentLabel | null;
+  title?: string;
   recipientGameAccount: string;
   requestedHearts?: number;
   requestedGiftTimes?: number;

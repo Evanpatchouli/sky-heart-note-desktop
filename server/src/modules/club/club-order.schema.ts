@@ -236,6 +236,9 @@ export class ClubOrder {
   @Prop({ type: String, maxlength: 100, immutable: true })
   newCustomerNickname?: string;
 
+  @Prop({ type: String, trim: true, minlength: 1, maxlength: 120 })
+  title?: string;
+
   @Prop({ type: String, required: true, trim: true, maxlength: 120 })
   recipientGameAccount: string;
 

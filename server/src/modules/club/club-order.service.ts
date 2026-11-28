@@ -151,6 +151,7 @@ function orderSummary(order: ClubOrder) {
     clubId: order.clubId,
     source: order.source,
     businessType: order.businessType,
+    title: order.title,
     recipientGameAccount: order.recipientGameAccount,
     ...(order.heartDelivery.requestedGiftTimes === undefined
       ? { requestedHearts: order.heartDelivery.requestedHearts }
@@ -1619,6 +1620,7 @@ export class ClubOrderService implements OnModuleInit {
         ? {
             dispatcherAssignment: 'creator',
             dispatchStatus: 'draft',
+            title: submission.input.title,
             customerLinkStatus: submission.input.existingCustomerUserId ? 'verified' : 'pending_verification',
             customerLabel: submission.input.customerLabel,
             customerUserId: submission.input.existingCustomerUserId,
@@ -1686,6 +1688,7 @@ export class ClubOrderService implements OnModuleInit {
     const matchesSourceFields =
       submission.source === 'direct_dispatch'
         ? order.customerLabel === submission.input.customerLabel &&
+          (submission.input.title === undefined || order.title === submission.input.title) &&
           order.selectedCustomerUserId === submission.input.existingCustomerUserId &&
           order.newCustomerNickname === submission.input.newCustomerNickname
         : chosenDispatcher === submission.input.dispatcherUserId && order.requestedPromotionCouponId === submission.input.platformCouponId;

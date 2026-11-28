@@ -7,6 +7,7 @@ import { employeeRequest } from "#/service/request";
 
 type CustomerCandidate = { userId: string; nickname: string | null };
 type DraftFields = {
+  title: string;
   recipientGameAccount: string;
   requestedGiftTimes: number;
   estimatedReceivedHearts?: number;
@@ -18,6 +19,7 @@ type DraftFields = {
 };
 type DraftRequest = {
   requestId: string;
+  title?: string;
   recipientGameAccount: string;
   requestedGiftTimes?: number;
   requestedHearts?: number;
@@ -120,6 +122,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
     }
     const fields = {
       requestId: crypto.randomUUID(),
+      title: values.title.trim(),
       recipientGameAccount: values.recipientGameAccount.trim(),
       requestedGiftTimes: suborderSummary?.giftTimes ?? values.requestedGiftTimes,
       estimatedReceivedHearts: values.estimatedReceivedHearts ?? undefined,
@@ -177,6 +180,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
       customerMode: pending?.newCustomerNickname ? "new" : "existing",
       customer: pending?.existingCustomerUserId ? { value: pending.existingCustomerUserId, label: pending.existingCustomerUserId } : undefined,
       newCustomerNickname: pending?.newCustomerNickname,
+      title: pending?.title,
       recipientGameAccount: pending?.recipientGameAccount,
       requestedGiftTimes: pending?.requestedGiftTimes,
       estimatedReceivedHearts: pending?.estimatedReceivedHearts,
@@ -197,6 +201,9 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
             notFoundContent={activeLookup?.error ?? (query ? activeLookup ? "没有匹配的用户" : "搜索中…" : "输入关键词搜索")}
             options={query ? activeLookup?.candidates.map(({ userId, nickname }) => ({ value: userId, label: `${nickname || "未设置昵称"} · ${userId}` })) : []} />
         </Form.Item>}
+      <Form.Item label="订单标题" name="title" rules={[{ required: true, whitespace: true, message: "请输入订单标题" }]}>
+        <Input maxLength={120} placeholder="例如 G18 100 心 日10" />
+      </Form.Item>
       <Form.Item label="接收爱心的游戏账号" name="recipientGameAccount" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       {pending?.requestedHearts !== undefined ? <p>上次提交的订购颗数 · {pending.requestedHearts} 颗</p> : <>
         {!customSuborders && <>
