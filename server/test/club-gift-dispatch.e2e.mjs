@@ -135,6 +135,7 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     const view = () => call(leader, 'gift:view', { id }).then(result => result.data);
     const apply = (socket, dailyGiftTimes, requestId = randomUUID()) => select(socket, { action: 'apply', dailyGiftTimes, requestId });
     assert.deepEqual((await call(first, 'gift:watch', { ids: [id, privateId] })).data, [id]);
+    await get(executor, claimPath(privateId) + '/candidates', 404);
     assert.deepEqual((await call(second, 'gift:watch', { ids: [privateId] })).data, [privateId]);
     const requestId = randomUUID();
     const signal = once(last, 'gift:changed');
@@ -165,6 +166,12 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
     assert.ok((await select(leader, confirm)).data);
     assert.ok((await select(leader, { action: 'select', revision: auto.revision, userId: executor.id, selected: false })).error);
     const after = await get(executor, claimPath(id));
+    const snapshot = await get(executor, claimPath(id) + '/candidates');
+    assert.equal(snapshot.segments[0].confirmed, true);
+    assert.equal(snapshot.segments[0].locked, true);
+    assert.deepEqual(snapshot.segments[0].applicants.map(item => [item.userId, item.selected, item.awardedDaily]), [
+      [executor.id, true, 5], [third.id, true, 1], [fourth.id, true, 4], [dispatcher.id, false, undefined],
+    ]);
     assert.equal(after.segments[0].shares[0].giftTimes, 50);
     assert.deepEqual(after.segments[0].shares[0].schedule, [{ startDate: firstDay, endDate: lastDay, dailyGiftTimes: 5 }]);
     assert.equal(after.segments[0].unreportedDailyGiftTimes, 0);

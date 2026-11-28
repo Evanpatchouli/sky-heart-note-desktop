@@ -58,6 +58,11 @@ export class ClubGiftDispatchController {
     return Resp.success(await this.dispatch.detail(CLUB_ID, user.id, orderId));
   }
 
+  @Get('gift-claims/:orderId/candidates')
+  async candidateSnapshot(@AuthUser() user: SessionUser, @Param('orderId') orderId: string) {
+    return Resp.success(await this.dispatch.selectionView(CLUB_ID, user.id, orderId));
+  }
+
   @Get('gift-claims/:orderId/receipts/:requestId')
   async receipt(@AuthUser() user: SessionUser, @Param('orderId') orderId: string,
     @Param('requestId', new ParseUUIDPipe({ version: '4' })) requestId: string) {

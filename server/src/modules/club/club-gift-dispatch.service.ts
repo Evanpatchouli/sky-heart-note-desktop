@@ -322,7 +322,7 @@ export class ClubGiftDispatchService {
     return { revision: order.fulfillmentRevision ?? 0, segments: stored.filter(segment => segment.openToClaim).map(segment => {
       const plan = segment.selectionRequestId ? undefined : planGiftApplicants(segment, quotes[segment.segmentIndex], false);
       const capacity = plan ? giftSegmentView(segment, quotes[segment.segmentIndex]).publicRemainingGiftTimes : 0;
-      return { index: segment.segmentIndex, capacity, closed: !segment.selectionRequestId && !acceptsGiftExecution(order),
+      return { index: segment.segmentIndex, capacity, confirmed: !!segment.selectionRequestId, closed: !segment.selectionRequestId && !acceptsGiftExecution(order),
         locked: !!segment.selectionRequestId || capacity === 0 || !acceptsGiftExecution(order),
         applicants: (segment.applicants ?? []).map(({ userId: id, selected, dailyGiftTimes }) => ({
           userId: id, nickname: names.get(id) ?? null, selected, dailyGiftTimes, awardedTotal: plan?.granted.get(id)?.total,

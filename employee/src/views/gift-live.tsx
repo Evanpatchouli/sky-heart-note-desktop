@@ -8,7 +8,7 @@ import { employeeRequest } from "#/service/request";
 type Message = { id: string; messageId: string; kind: "text" | "image"; content: string; userId: string; nickname: string; time: number };
 type Chat = { messages: Message[]; unread: Record<string, number> };
 type Candidate = { userId: string; nickname: string | null; selected: boolean; dailyGiftTimes: number; awardedDaily?: number; awardedTotal?: number };
-type Selection = { revision: number; segments: { index: number; locked: boolean; closed: boolean; capacity: number; applicants: Candidate[] }[] };
+type Selection = { revision: number; segments: { index: number; locked: boolean; confirmed: boolean; closed: boolean; capacity: number; applicants: Candidate[] }[] };
 
 const emptyChat = (): Chat => ({ messages: [], unread: {} });
 let chatDatabase: Promise<IDBDatabase> | undefined;
@@ -167,8 +167,11 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
   order: GiftClaimOrder; live: Live; userId: string; desktop: boolean;
   onLegacyClaim: (index: number, daily: number) => void; children: React.ReactNode;
 }) {
-  const [detail, setDetail] = useState<GiftClaimOrder>();
+  const [detailSnapshot, setDetailSnapshot] = useState<{ revision: number; data?: GiftClaimOrder }>();
+  const detail = detailSnapshot?.data;
   const [selection, setSelection] = useState<Selection>();
+  const [selectionError, setSelectionError] = useState("");
+  const [selectionAttempt, setSelectionAttempt] = useState(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [daily, setDaily] = useState<Record<number, number | null>>({});
@@ -180,13 +183,14 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
   const { revision, socket } = live;
   useEffect(() => {
     const controller = new AbortController();
-    let disposed = false;
     void employeeRequest<GiftClaimOrder>(`club/gift-claims/${id}`, "GET", undefined, controller.signal)
-      .then(data => { if (!disposed) setDetail(data); }, () => {});
-    if (socket && order.manualSelection) void ask<Selection>(socket, "gift:view", { id })
-      .then(data => { if (!disposed) setSelection(current => !current || data.revision >= current.revision ? data : current); }, () => {});
-    return () => { disposed = true; controller.abort(); };
-  }, [id, order.manualSelection, revision, socket]);
+      .then(data => {
+        if (!controller.signal.aborted) setDetailSnapshot({ revision, data });
+      }, () => {
+        if (!controller.signal.aborted) setDetailSnapshot({ revision });
+      });
+    return () => controller.abort();
+  }, [id, revision]);
 
   const publicParts = (detail ?? order).segments.filter(segment => segment.openToClaim);
   const index = publicParts.some(segment => segment.segmentIndex === part) ? part! : publicParts[0]?.segmentIndex;
@@ -197,9 +201,30 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
   const mine = state?.applicants.find(applicant => applicant.userId === userId);
   const isManual = order.manualSelection === true;
   const dispatcher = order.isDispatcher === true;
+  const summarizedSegment = order.segments.find(item => item.segmentIndex === index);
+  const confirmed = !!(state?.confirmed || summarizedSegment?.confirmed || segment?.confirmed);
+  const currentDetail = detailSnapshot?.revision === revision ? detail : undefined;
+  const currentSegment = currentDetail ? segment : summarizedSegment ?? segment;
+  const readOnly = confirmed || (currentDetail ?? order).acceptingClaims === false || currentSegment?.publicRemainingGiftTimes === 0;
+  const selectionSocket = readOnly || !detail ? undefined : socket;
+  const selectionRevision = readOnly ? 0 : revision;
+  const canLoadSelection = readOnly || detailSnapshot?.revision === revision;
+
+  useEffect(() => {
+    if (index === undefined || !isManual || !canLoadSelection) return;
+    const controller = new AbortController();
+    setSelectionError("");
+    const request = selectionSocket
+      ? ask<Selection>(selectionSocket, "gift:view", { id })
+      : employeeRequest<Selection>(`club/gift-claims/${id}/candidates`, "GET", undefined, controller.signal);
+    void request.then(data => {
+      if (!controller.signal.aborted) setSelection(current => !current || data.revision >= current.revision ? data : current);
+    }, () => { if (!controller.signal.aborted) setSelectionError("候选名单读取失败"); });
+    return () => controller.abort();
+  }, [id, index, isManual, canLoadSelection, selectionSocket, selectionRevision, selectionAttempt]);
 
   async function act(command: object) {
-    if (pending || index === undefined) return;
+    if (pending || readOnly || state?.locked || index === undefined) return;
     const fingerprint = JSON.stringify([index, command]);
     if (operation.current?.fingerprint !== fingerprint) operation.current = { fingerprint, requestId: crypto.randomUUID() };
     setPending(true);
@@ -210,10 +235,8 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
       operation.current = undefined;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "操作未完成");
-      if (socket?.connected) {
-        await ask<Selection>(socket, "gift:view", { id })
-          .then(data => setSelection(current => !current || data.revision >= current.revision ? data : current), () => {});
-      }
+      await employeeRequest<Selection>(`club/gift-claims/${id}/candidates`)
+        .then(data => setSelection(current => !current || data.revision >= current.revision ? data : current), () => {});
     }
     finally { setPending(false); }
   }
@@ -233,7 +256,7 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
           <h2>{order.requestedGiftTimes} <span>次送心</span>
             {order.promotionalGiftTimes ? <small>另赠 {order.promotionalGiftTimes} 次</small> : null}
           </h2>
-          {segment?.confirmed && <Tag color="blue">{mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
+          {confirmed && <Tag color="blue">{state?.confirmed && mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
           {desktop && <Button className="gift-live-summary__details" data-multiple={compactTerms || undefined}
             type="link" size="small" onClick={() => setTermsOpen(true)}>{compactTerms ? "查看全部分段" : "查看订单约定"}</Button>}
         </div>
@@ -253,7 +276,7 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
             <Tag color="gold" tabIndex={0}>{specialRequirements}</Tag>
           </Tooltip> : <Tag color="gold">{specialRequirements}</Tag>}</dd>
         </dl>}
-        {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
+        {segment && !readOnly && segment.publicRemainingGiftTimes > 0 && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
             event.preventDefault();
             if (!Number.isSafeInteger(amount) || !amount || amount <= (isManual ? 0 : segment.myPublicRequestedDailyGiftTimes ?? 0)) return;
@@ -280,10 +303,12 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
       {publicParts.length > 1 && <label>计价段 <select value={index} onChange={event => setPart(Number(event.target.value))}>
         {publicParts.map(item => <option key={item.segmentIndex} value={item.segmentIndex}>第 {item.segmentIndex + 1} 段</option>)}
       </select></label>}
-      {isManual && state ? <>
-        {state.locked && <p>{segment?.confirmed ? "分配已确认" : state.closed ? "接单已关闭" : "没有待分配的公开份额"}</p>}
+      {selectionError ? <Alert type="warning" title={selectionError}
+        action={<Button size="small" onClick={() => setSelectionAttempt(value => value + 1)}>重试</Button>} />
+      : isManual && state && (!confirmed || state.confirmed) ? <>
+        {state.locked && <p>{confirmed ? "分配已确认" : state.closed ? "接单已关闭" : "没有待分配的公开份额"}</p>}
         {state.applicants.length ? <ol>{state.applicants.map(applicant => {
-          const unavailable = state.locked || (!applicant.selected && remaining === 0);
+          const unavailable = readOnly || state.locked || (!applicant.selected && remaining === 0);
           const style = { className: "gift-live-candidate", "data-selected": applicant.selected, "data-unavailable": unavailable };
           const content = <>
             <span className="gift-live-candidate__name">{applicant.nickname || applicant.userId}</span>
@@ -299,7 +324,7 @@ export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, chi
             </button> : <div {...style}>{content}{applicant.selected && <span className="gift-live-candidate__status">已选</span>}</div>}
           </li>;
         })}</ol> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无人报数" />}
-        {dispatcher && !state.locked && <div className="gift-live-actions">
+        {dispatcher && !readOnly && !state.locked && <div className="gift-live-actions">
           <Button disabled={pending || !socket || !state.applicants.length} onClick={() => void act({ action: "auto", revision: selection!.revision })}>按顺序选够</Button>
           <Button type="primary" disabled={pending || !socket || remaining > 0 || !state.applicants.some(item => item.selected)}
             onClick={() => void act({ action: "confirm", revision: selection!.revision })}>确认分配</Button>
