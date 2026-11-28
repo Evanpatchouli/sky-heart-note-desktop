@@ -13,7 +13,6 @@ type BoardHeadingProps = {
 
 export function BoardHeading({ clubName, dispatchTo, onDispatch, children }: BoardHeadingProps) {
   return <header className="member-board-heading">
-    <h1>接单</h1>
     {clubName && <span className="member-board-heading__club">{clubName}</span>}
     <div className="member-board-heading__links">
       {children}

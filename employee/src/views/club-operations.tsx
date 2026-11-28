@@ -85,7 +85,6 @@ export default function ClubOperations() {
   return (
     <main style={{ flex: 1, overflow: "auto", padding: 16, width: "100%", boxSizing: "border-box" }}>
       <Flex vertical gap="middle" style={{ maxWidth: 820, marginInline: "auto" }}>
-        <Typography.Title level={3} style={{ margin: 0 }}>俱乐部运营</Typography.Title>
         {club.error ? <ReadError error={club.error} reload={club.reload} />
           : info === undefined ? <Spin aria-label="加载俱乐部" />
           : !info?.permissions.length && !info?.canManageAuthorizations ? <Empty description="当前账号没有俱乐部运营权限" />

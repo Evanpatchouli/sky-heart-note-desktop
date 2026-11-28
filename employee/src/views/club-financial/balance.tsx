@@ -38,7 +38,6 @@ function OrderLink({ entry }: { entry: ClubBalanceEntry }) {
 export default function MemberBalance() {
   const { token } = useAuthSession();
   return <main className="club-claim-page">
-    <Typography.Title level={2}>个人余额</Typography.Title>
     <BalanceEntries key={token} />
   </main>;
 }

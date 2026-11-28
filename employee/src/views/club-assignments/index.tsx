@@ -84,7 +84,6 @@ function AssignmentsPage({ userId }: { userId: string }) {
 
   if (!error && club) return <ClubOrders userId={userId} clubName={club.name} />;
   return <main className="club-claim-page assignment-page">
-    <Flex className="assignment-heading" align="center" justify="space-between" gap="small" wrap><h1>我的承接</h1></Flex>
     {error ? <Alert type="error" showIcon title={error}
       action={<Button onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</Button>} />
       : club === undefined ? <Spin aria-label="加载俱乐部" />
@@ -248,7 +247,6 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
         onScheduleSaved={schedule => saveSchedule(selectedId, schedule)} onReady={() => setDetailReady(selectedId)} />
     </div> : <>
       <Flex className="assignment-heading" align="center" justify="space-between" gap="small" wrap>
-        <h1>我的承接</h1>
         <span>{clubName}</span>
       </Flex>
       <Flex className="assignment-summary" align="center" justify="space-between" gap="small" wrap>

@@ -1,5 +1,6 @@
-import { Suspense, useEffect, useState } from "react";
-import { Link, Navigate, Outlet, useLocation } from "react-router";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import { Tabs } from "antd";
 import { useAuthSession } from "@sky-club/common/web-auth";
 import { NavigationIcon, useMobileViewport } from "@sky-club/common/mobile-navigation";
 import Header from "#/components/Header";
@@ -10,6 +11,40 @@ const tabs = [
   { path: "/claim-board", title: "接单", icon: "inbox" },
   { path: "/club/assignments", title: "我的", icon: "user" },
 ] as const;
+
+const businessTabs = [
+  { key: "heart_delivery", label: "送心" },
+  { key: "daily_run", label: "代跑" },
+  { key: "companionship", label: "陪玩" },
+] as const;
+
+const pageTitles: Readonly<Record<string, string>> = {
+  "/": "首页",
+  "/claim-board": "接单",
+  "/club/gift-claims": "接单",
+  "/club/heart-claims": "按颗接单",
+  "/club/dispatch": "派单准备",
+  "/club/assignments": "我的承接",
+  "/club/operations": "俱乐部运营",
+  "/club/financial-adjustments": "调整审批",
+  "/club/balance": "个人余额",
+};
+
+function BusinessTabs({ path, search, children }: { path: string; search: string; children: ReactNode }) {
+  const navigate = useNavigate();
+  const businessPath = ["/club/gift-claims", "/club/heart-claims"].includes(path) ? "/claim-board" : path;
+  if (!["/claim-board", "/club/assignments", "/club/dispatch"].includes(businessPath)) return children;
+
+  const requested = path === businessPath ? new URLSearchParams(search).get("business") : null;
+  const active = businessTabs.find(item => item.key === requested)?.key ?? "heart_delivery";
+  const wide = active === "heart_delivery" && ["/claim-board", "/club/gift-claims"].includes(path);
+  return <Tabs className="member-business-tabs" role="region" aria-label="业务类型" data-wide={wide || undefined} activeKey={active} animated={false}
+    onChange={business => {
+      const query = business === "heart_delivery" ? "" : `?business=${business}`;
+      void navigate(businessPath + query);
+    }}
+    items={businessTabs.map(item => ({ ...item, children: item.key === active ? children : null }))} />;
+}
 
 const storageKey = (userId: string, path: string) => `sky-club.employee.mobile-nav.v1:${userId}:${path}`;
 
@@ -59,8 +94,10 @@ export default function MemberNavigation() {
       </Link>)}
     </nav>
     <div className="member-main">
-      <Header />
-      <Suspense fallback={<p className="member-pending" role="status">加载中…</p>}><Outlet /></Suspense>
+      <Header title={pageTitles[current] ?? "团员端"} />
+      <BusinessTabs path={current} search={search}>
+        <Suspense fallback={<p className="member-pending" role="status">加载中…</p>}><Outlet /></Suspense>
+      </BusinessTabs>
     </div>
   </div>;
 }

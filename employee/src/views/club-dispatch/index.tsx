@@ -111,7 +111,6 @@ export default function ClubDispatch() {
   return (
     <main className="club-claim-page" {...scroll}>
       <Flex vertical gap="middle" style={{ maxWidth: 820, marginInline: "auto" }}>
-        <Typography.Title level={3} style={{ margin: 0 }}>派单准备</Typography.Title>
         {notification.error ? <Alert type="error" showIcon title={notification.error}
           action={<Button onClick={notification.retry}>重试</Button>} /> : null}
         {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />

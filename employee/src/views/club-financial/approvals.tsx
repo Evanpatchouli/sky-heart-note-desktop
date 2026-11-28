@@ -22,7 +22,6 @@ const adjustmentFields: ListFilterField<AdjustmentFilters>[] = [
 export default function AdjustmentApprovals() {
   const { token } = useAuthSession();
   return <main className="club-claim-page">
-    <Typography.Title level={2}>调整审批</Typography.Title>
     <Tabs key={token} items={[
       { key: "adjustments", label: "罚款与补偿", children: <PendingApprovals /> },
       { key: "settlements", label: "结单更正", children: <SettlementCorrectionApprovals /> },

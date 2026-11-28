@@ -8,7 +8,6 @@
 }
 
 .assignment-heading { margin-bottom: 4px; }
-.assignment-heading h1 { margin: 0; font-size: clamp(25px, 3.3vw, 34px); line-height: 1.22; }
 .assignment-summary { margin-bottom: 10px; }
 .assignment-summary p { margin: 0; color: var(--assignment-muted); font-size: 14px; }
 .assignment-surface {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { Alert, Avatar, Button, Dropdown } from "antd";
 import { DownOutlined, LogoutOutlined, UserOutlined } from "@ant-design/icons";
 import { appNames, useAppLinks, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
@@ -8,20 +8,8 @@ import { employeeRequest } from "#/service/request";
 import DispatchNotices from "./DispatchNotices";
 import Timenow from "./timenow";
 
-const businesses = [
-  { id: "", label: "送心" },
-  { id: "daily_run", label: "代跑" },
-  { id: "companionship", label: "陪玩" },
-] as const;
-
-export default function Header() {
-  const [params] = useSearchParams();
+export default function Header({ title }: { title: string }) {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
-  const currentPath = pathname.replace(/\/$/, "") || "/";
-  const businessPath = ["/club/gift-claims", "/club/heart-claims"].includes(currentPath) ? "/claim-board" : currentPath;
-  const supportsBusiness = ["/club/dispatch", "/claim-board", "/club/assignments"].includes(businessPath);
-  const business = currentPath === businessPath ? businesses.find(item => item.id === params.get("business"))?.id ?? "" : "";
   const [menuOpen, setMenuOpen] = useState(false);
   const user = useAuthSession();
   const appLinks = useAppLinks("employee", user.token);
@@ -44,11 +32,10 @@ export default function Header() {
   return (
     <header className="member-appbar">
       <div className="member-appbar__row">
-        <div className="member-appbar__brand"><MemberBrand compact /></div>
-        {supportsBusiness ? <nav aria-label="业务类型" className="member-business">
-          {businesses.map(({ id, label }) => <Link key={id} aria-current={id === business ? "page" : undefined}
-            to={id === business ? currentPath + search : businessPath + (id ? `?business=${id}` : "")}>{label}</Link>)}
-        </nav> : <span className="member-appbar__label">团员端</span>}
+        <div className="member-appbar__identity">
+          <div className="member-appbar__brand"><MemberBrand compact /></div>
+          <h1 className="member-appbar__title">{title}</h1>
+        </div>
         <div className="member-appbar__account">
           <Timenow />
           <DispatchNotices key={user.token} />
