@@ -20,9 +20,34 @@
 .gift-live-center { display: flex; flex-direction: column; overflow: hidden; }
 .gift-live-summary, .gift-live-candidates { padding: 16px; overflow-wrap: anywhere; }
 .gift-live-summary h2, .gift-live-chat h3, .gift-live-candidates h3 { margin: 0; }
-.gift-live-summary p { margin: 6px 0; }
+.gift-live-summary { container-type: inline-size; }
+.gift-live-summary__heading { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.gift-live-summary__heading h2 { font-size: clamp(21px, 2.35vw, 29px); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.gift-live-summary__heading h2 span { font-size: .72em; }
+.gift-live-summary__heading h2 small { margin-inline-start: 8px; color: #52637c; font-size: 12px; font-weight: 500; }
+.gift-live-summary__heading .ant-tag { margin-inline-end: 0; white-space: normal; }
+.gift-live-summary__people, .gift-live-summary__requirements { display: flex; gap: 4px 18px; flex-wrap: wrap; margin: 10px 0; }
+.gift-live-summary__people > div { display: flex; gap: 6px; align-items: baseline; }
+.gift-live-summary dt { color: #52637c; font-size: 12px; }
+.gift-live-summary dd { margin: 0; }
+.gift-live-summary__people dd { font-weight: 600; }
+.gift-live-summary__requirements { margin-block: 10px 0; align-items: baseline; gap: 4px 8px; }
+.gift-live-summary__requirements dd { flex: 1 1 120px; white-space: pre-wrap; }
+.gift-live-terms { border: 1px solid #e4ebf6; border-radius: 9px; background: #f4f7fc; }
+.gift-live-terms__segment { padding: 9px 12px; }
+.gift-live-terms__segment + .gift-live-terms__segment { border-block-start: 1px solid #e4ebf6; }
+.gift-live-terms__section { margin-block-end: 6px; font-size: 12px; font-weight: 600; }
+.gift-live-terms__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); gap: 8px 12px; margin: 0; }
+.gift-live-terms__facts dd { margin-block-start: 2px; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.gift-live-terms__facts dd small { color: #52637c; font-size: 12px; font-weight: 500; }
+.gift-live-terms__window dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; font-size: 13px; }
+.gift-live-terms__window time { white-space: nowrap; }
+@container (max-width: 410px) {
+  .gift-live-terms__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gift-live-terms__window { grid-column: 1 / -1; }
+}
 .gift-live-summary details { margin-top: 8px; }
-.gift-live-terms, .gift-live-apply, .gift-live-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gift-live-apply, .gift-live-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .gift-live-apply { margin-block: 10px; }
 .gift-live-chat { display: flex; flex-direction: column; min-height: 390px; flex: 1; border-top: 1px solid #d8e0ed; }
 .gift-live-chat > header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }

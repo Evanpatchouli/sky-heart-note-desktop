@@ -201,18 +201,34 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
   }
 
   const amount = index === undefined ? null : daily[index];
+  const visibleOrder = detail ?? order;
   return <>
     <section className="gift-live-center" aria-label="派单详情">
       <header className="gift-live-summary">
-        <h2>{order.requestedGiftTimes} 次送心 {order.promotionalGiftTimes ? <small>赠 {order.promotionalGiftTimes} 次</small> : null}</h2>
-        <p>派单人 {detail?.dispatcherNickname || order.dispatcherUserId} · 老板 {detail?.customerNickname || "未填写昵称"}</p>
-        <p>特殊要求：{(detail ?? order).specialRequirements || "无"}</p>
-        <div className="gift-live-terms">{(detail ?? order).segments.map(item => <span key={item.segmentIndex}>
-          {order.segments.length > 1 ? `第 ${item.segmentIndex + 1} 段 · 共 ${item.agreedGiftTimes ?? "—"} 次 · ` : ""}日 {item.agreedDailyGiftTimes ?? "—"} 次
-          {item.wageCents !== undefined ? ` · 报酬 ¥${formatCentsAsYuan(item.wageCents)}/次` : ""}
-          {item.openToClaim ? ` · ${item.startDate} 至 ${item.endDate}` : ""}
-        </span>)}</div>
-        {segment?.confirmed && <Tag color="blue">{mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
+        <div className="gift-live-summary__heading">
+          <h2>{order.requestedGiftTimes} <span>次送心</span>
+            {order.promotionalGiftTimes ? <small>另赠 {order.promotionalGiftTimes} 次</small> : null}
+          </h2>
+          {segment?.confirmed && <Tag color="blue">{mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
+        </div>
+        <dl className="gift-live-summary__people">
+          <div><dt>派单人</dt><dd>{detail?.dispatcherNickname || order.dispatcherUserId}</dd></div>
+          <div><dt>老板</dt><dd>{visibleOrder.customerNickname ?? (detail ? "未填写昵称" : "—")}</dd></div>
+        </dl>
+        {visibleOrder.segments.length > 0 && <div className="gift-live-terms" aria-label="送心约定">
+          {visibleOrder.segments.map(item => <div className="gift-live-terms__segment" key={item.segmentIndex}>
+            {visibleOrder.segments.length > 1 && <div className="gift-live-terms__section">第 {item.segmentIndex + 1} 段
+              {item.agreedGiftTimes === undefined ? "" : ` · 共 ${item.agreedGiftTimes} 次`}</div>}
+            <dl className="gift-live-terms__facts">
+              <div><dt>约定日量</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
+              <div><dt>送心报酬</dt><dd>{item.wageCents === undefined ? "—" : `¥${formatCentsAsYuan(item.wageCents)}`} <small>/次</small></dd></div>
+              <div className="gift-live-terms__window"><dt>执行日期</dt><dd>
+                <time dateTime={item.startDate}>{item.startDate}</time><span>至</span><time dateTime={item.endDate}>{item.endDate}</time>
+              </dd></div>
+            </dl>
+          </div>)}
+        </div>}
+        <dl className="gift-live-summary__requirements"><dt>特殊要求</dt><dd>{visibleOrder.specialRequirements || "无"}</dd></dl>
         {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
             event.preventDefault();
