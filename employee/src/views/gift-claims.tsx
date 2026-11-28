@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
@@ -31,6 +31,21 @@ const orderIdPattern = /^[a-f0-9]{24}$/i;
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type ClaimFilters = { kind: GiftClaimFilter };
 const defaultClaimFilters: ClaimFilters = { kind: "all" };
+
+function DirectedClaimActions({ order, compact, canClaim, onClaim }: {
+  order: GiftClaimOrder; compact: boolean; canClaim: (target: ClaimTarget) => boolean; onClaim: (target: ClaimTarget) => void;
+}) {
+  const options = order.segments.flatMap(segment => segment.offers.filter(offer => !offer.accepted).map(offer => ({
+    target: { orderId: order.id, segmentIndex: segment.segmentIndex, offer },
+    label: `${offer.transferredFromShareId ? "确认改派" : "接受指定"} · 第 ${segment.segmentIndex + 1} 段 · 日 ${offer.dailyGiftTimes}`,
+  })));
+  if (compact && options.length > 1) return <Dropdown trigger={["click"]} menu={{
+    items: options.map(({ target, label }) => ({ key: target.offer.id, label, disabled: !canClaim(target), onClick: () => onClaim(target) })),
+  }}><Button>查看 {options.length} 份指定承接</Button></Dropdown>;
+  return options.map(({ target, label }) => <Button key={target.offer.id} disabled={!canClaim(target)} onClick={() => onClaim(target)}>
+    {label}
+  </Button>);
+}
 const noticeMessages = {
   missing: "这条派单通知不存在或当前无法查看",
   unavailable: "当前无法查看这条通知对应的派单",
@@ -399,7 +414,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const live = useGiftLive(id, token, [...pageOrders.map(item => item.id), ...(located ? [located.id] : []),
     ...(shown ? [shown.id] : [])], shown?.id, refresh);
   const pagination = page && <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" />;
-  const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id}
+  const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id} desktop={desktop}
     onLegacyClaim={(segmentIndex, dailyGiftTimes) => {
       const segment = order.segments.find(item => item.segmentIndex === segmentIndex);
       if (!segment) return;
@@ -408,13 +423,8 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
         myGiftTimes: segment.shares.reduce((sum, share) => sum + share.netGiftTimes, 0),
         availableDaily: segment.publicDailyGiftTimes, remainingGiftTimes: segment.publicRemainingGiftTimes });
     }}>
-    {order.acceptingClaims !== false && !order.claimBlockReason && order.segments.flatMap(segment =>
-      segment.offers.filter(offer => !offer.accepted).map(offer => {
-        const target = { orderId: order.id, segmentIndex: segment.segmentIndex, offer };
-        return <Button key={offer.id} disabled={!canClaim(target)} onClick={() => select(target)}>
-          {offer.transferredFromShareId ? "确认改派" : "接受指定"} · 第 {segment.segmentIndex + 1} 段 · 日 {offer.dailyGiftTimes}
-        </Button>;
-      }))}
+    {order.acceptingClaims !== false && !order.claimBlockReason && <DirectedClaimActions order={order} compact={desktop}
+      canClaim={canClaim} onClaim={select} />}
   </GiftLiveOrder>;
 
   return <>
@@ -425,40 +435,50 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
       <Button onClick={onClearOrder}>返回接单列表</Button>
       {!desktop && orderId && <Button onClick={refresh} loading={detailLoading}>刷新派单</Button>}
     </Flex>}
-    {noticeId !== undefined && (noticeError
-      ? <Alert type="warning" showIcon title={noticeError} action={<Button onClick={refresh}>重试定位</Button>} />
-      : !notice ? (!desktop && <Spin aria-label="定位派单" />)
-        : notice.status !== "gift_located" && <Alert type="warning" showIcon
-          title={notice.status === "stopped" ? notice.reason : noticeMessages[notice.status]}
-          action={notice.status === "located" && legacyClaimPath
-            ? <Link to={{ pathname: legacyClaimPath, search: new URLSearchParams({ noticeId }).toString() }}>打开这笔按颗派单</Link>
-            : undefined} />)}
-    {pendingInView.length > 0 && <Card size="small" title="待确认的领取">
-      <Flex vertical gap="small">{pendingInView.map(entry => <Flex key={entry.input.requestId} justify="space-between" gap="small" wrap>
-        <Typography.Text className="gift-claim-text-wrap">订单 {entry.orderId} · 第 {entry.input.segmentIndex + 1} 段 · {
-          entry.input.kind === "public" ? `申报 ${entry.input.dailyGiftTimes} 次/日` : "定向承接"
-        }</Typography.Text>
-        <Button disabled={busy || loggingOut} onClick={() => void send(entry)}>重试本次领取</Button>
-      </Flex>)}</Flex>
-    </Card>}
-    {receiptsInView.map(({ orderId: receiptOrder, input, result }) => <Alert key={input.requestId} showIcon
-      type={result.giftTimes > 0 ? "success" : "info"}
-      title={result.giftTimes > 0 ? `${input.kind === "directed" ? "承接成功" : "抢单成功"} · 最高 ${result.dailyGiftTimes} 次/日，共 ${result.giftTimes} 次` : "本段已无可领余量，本次分得 0 次"}
-      description={<>
-        <div className="gift-claim-text-wrap">订单 {receiptOrder} · 第 {input.segmentIndex + 1} 段 · 申报 {result.requestedDailyGiftTimes} 次/日
-          {result.additionalRequestedDailyGiftTimes !== undefined ? ` · 本次新增申报 ${result.additionalRequestedDailyGiftTimes} 次/日` : ""}</div>
-        <GiftSchedule schedule={result.schedule} />
-      </>} />)}
-    {claimError && <Alert type="error" showIcon title={claimError} />}
+    {(noticeId !== undefined && (noticeError || !notice || notice.status !== "gift_located") ||
+      pendingInView.length > 0 || receiptsInView.length > 0 || claimError) && <div className="gift-claim-feedback">
+      {noticeId !== undefined && (noticeError
+        ? <Alert type="warning" showIcon title={noticeError} action={<Button onClick={refresh}>重试定位</Button>} />
+        : !notice ? (!desktop && <Spin aria-label="定位派单" />)
+          : notice.status !== "gift_located" && <Alert type="warning" showIcon
+            title={notice.status === "stopped" ? notice.reason : noticeMessages[notice.status]}
+            action={notice.status === "located" && legacyClaimPath
+              ? <Link to={{ pathname: legacyClaimPath, search: new URLSearchParams({ noticeId }).toString() }}>打开这笔按颗派单</Link>
+              : undefined} />)}
+      {pendingInView.length > 0 && <Card size="small" title="待确认的领取">
+        <Flex vertical gap="small">{pendingInView.map(entry => <Flex key={entry.input.requestId} justify="space-between" gap="small" wrap>
+          <Typography.Text className="gift-claim-text-wrap">订单 {entry.orderId} · 第 {entry.input.segmentIndex + 1} 段 · {
+            entry.input.kind === "public" ? `申报 ${entry.input.dailyGiftTimes} 次/日` : "定向承接"
+          }</Typography.Text>
+          <Button disabled={busy || loggingOut} onClick={() => void send(entry)}>重试本次领取</Button>
+        </Flex>)}</Flex>
+      </Card>}
+      {receiptsInView.map(({ orderId: receiptOrder, input, result }) => <Alert key={input.requestId} showIcon
+        type={result.giftTimes > 0 ? "success" : "info"}
+        title={result.giftTimes > 0 ? `${input.kind === "directed" ? "承接成功" : "抢单成功"} · 最高 ${result.dailyGiftTimes} 次/日，共 ${result.giftTimes} 次` : "本段已无可领余量，本次分得 0 次"}
+        description={<>
+          <div className="gift-claim-text-wrap">订单 {receiptOrder} · 第 {input.segmentIndex + 1} 段 · 申报 {result.requestedDailyGiftTimes} 次/日
+            {result.additionalRequestedDailyGiftTimes !== undefined ? ` · 本次新增申报 ${result.additionalRequestedDailyGiftTimes} 次/日` : ""}</div>
+          <GiftSchedule schedule={result.schedule} />
+        </>} />)}
+      {claimError && <Alert type="error" showIcon title={claimError} />}
+    </div>}
     {desktop ? <div className="gift-claim-layout">
       <GiftClaimQueue summaries={summaries} separateOrders={separateOrders} locatedId={located?.id} activeId={focusedOrder?.id}
         unread={live.chat.unread}
         total={page?.total} loading={queueLoading} error={queueError} emptyDescription={emptyDescription} filter={filter}
         onRefresh={refresh} onSelect={onSelect} onFilter={onFilter}>{pagination}</GiftClaimQueue>
-      {detailError ? <Alert type="error" showIcon title={detailError} action={<Button onClick={refresh}>重试</Button>} />
-          : focusedOrder ? renderOrder(focusedOrder)
-          : detailLoading || queueLoading || noticeLoading ? <Spin aria-label="加载派单详情" />
-          : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无派单详情" />}
+      {focusedOrder && !detailError ? renderOrder(focusedOrder) : <>
+        <section className="gift-live-center gift-claim-panel-status" aria-label="派单详情">
+          {detailError ? <Alert type="error" showIcon title={detailError} action={<Button onClick={refresh}>重试</Button>} />
+            : detailLoading || queueLoading || noticeLoading ? <Spin aria-label="加载派单详情" />
+            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无派单详情" />}
+        </section>
+        <aside className="gift-live-candidates" aria-label="接单候选人">
+          <h3>接单候选人</h3>
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无候选人" />
+        </aside>
+      </>}
     </div> : <>
       {queueError || detailError ? <Alert type="error" showIcon title={queueError ?? detailError} action={<Button onClick={refresh}>重试</Button>} />
         : ((!page && queueLoading) || (!direct && detailLoading)) ? <Spin aria-label="加载接单列表" />

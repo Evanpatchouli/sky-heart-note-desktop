@@ -14,7 +14,7 @@ export default function ServiceOrderPage({ scope }: { scope: ServiceOrderScope }
   const business = params.get("business") === "companionship" ? "companionship" : "daily_run";
   const orderId = params.get("serviceOrder");
 
-  return <main className="club-claim-page">
+  return <main className={scope === "board" && desktop ? "club-claim-page member-service-board" : "club-claim-page"}>
     <ServiceOrders key={`${id}:${scope}:${business}`} app="employee" userId={id} token={token} business={business} scope={scope}
       desktopBoard={desktop} orderId={orderId} renderBoardHeading={canDispatch => <ServiceBoardHeading key={orderId ?? ""}
         userId={id} token={token} business={business} canDispatch={canDispatch} />} onOpen={order => {

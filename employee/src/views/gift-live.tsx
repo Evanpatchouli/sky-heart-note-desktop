@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Empty, Input, InputNumber, Tag } from "antd";
+import { Alert, Button, Empty, Input, InputNumber, Modal, Popover, Tag, Tooltip } from "antd";
 import { ArrowUpOutlined, CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import { io, type Socket } from "socket.io-client";
 import { formatCentsAsYuan, type GiftClaimOrder } from "@sky-club/common";
@@ -147,8 +147,25 @@ export function useGiftLive(userId: string, token: string, ids: string[], focuse
 
 type Live = ReturnType<typeof useGiftLive>;
 
-export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: {
-  order: GiftClaimOrder; live: Live; userId: string; onLegacyClaim: (index: number, daily: number) => void; children: React.ReactNode;
+function GiftTerms({ segments, numbered }: { segments: GiftClaimOrder["segments"]; numbered: boolean }) {
+  return <div className="gift-live-terms" aria-label="送心约定">
+    {segments.map(item => <div className="gift-live-terms__segment" key={item.segmentIndex}>
+      {numbered && <div className="gift-live-terms__section">第 {item.segmentIndex + 1} 段
+        {item.agreedGiftTimes === undefined ? "" : ` · 共 ${item.agreedGiftTimes} 次`}</div>}
+      <dl className="gift-live-terms__facts">
+        <div><dt>日出要求</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
+        <div><dt>送心报酬</dt><dd>{item.wageCents === undefined ? "—" : `¥${formatCentsAsYuan(item.wageCents)}`} <small>/次</small></dd></div>
+        <div className="gift-live-terms__window"><dt>预计周期</dt><dd>
+          <time dateTime={item.startDate}>{item.startDate}</time><span>至</span><time dateTime={item.endDate}>{item.endDate}</time>
+        </dd></div>
+      </dl>
+    </div>)}
+  </div>;
+}
+
+export function GiftLiveOrder({ order, live, userId, desktop, onLegacyClaim, children }: {
+  order: GiftClaimOrder; live: Live; userId: string; desktop: boolean;
+  onLegacyClaim: (index: number, daily: number) => void; children: React.ReactNode;
 }) {
   const [detail, setDetail] = useState<GiftClaimOrder>();
   const [selection, setSelection] = useState<Selection>();
@@ -157,6 +174,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
   const [daily, setDaily] = useState<Record<number, number | null>>({});
   const [received, setReceived] = useState<Record<number, number | null>>({});
   const [part, setPart] = useState<number>();
+  const [termsOpen, setTermsOpen] = useState(false);
   const operation = useRef<{ fingerprint: string; requestId: string }>(undefined);
   const id = order.id;
   const { revision, socket } = live;
@@ -203,6 +221,11 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
   const amount = index === undefined ? null : daily[index];
   const visibleOrder = detail ?? order;
   const specialRequirements = visibleOrder.specialRequirements?.trim();
+  const multipleSegments = visibleOrder.segments.length > 1;
+  const compactTerms = desktop && multipleSegments;
+  const terms = compactTerms ? [segment ?? visibleOrder.segments[0]] : visibleOrder.segments;
+  const observedHeartsInput = segment && <InputNumber aria-label="接单实际实收爱心（颗）" min={0} max={Number.MAX_SAFE_INTEGER} precision={0}
+    value={received[segment.segmentIndex]} onChange={value => setReceived(current => ({ ...current, [segment.segmentIndex]: value }))} />;
   return <>
     <section className="gift-live-center" aria-label="派单详情">
       <header className="gift-live-summary">
@@ -211,27 +234,24 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             {order.promotionalGiftTimes ? <small>另赠 {order.promotionalGiftTimes} 次</small> : null}
           </h2>
           {segment?.confirmed && <Tag color="blue">{mine?.selected ? `分配已确认 · 你获分日 ${mine.awardedDaily ?? 0}` : "分配已确认"}</Tag>}
+          {desktop && <Button className="gift-live-summary__details" data-multiple={compactTerms || undefined}
+            type="link" size="small" onClick={() => setTermsOpen(true)}>{compactTerms ? "查看全部分段" : "查看订单约定"}</Button>}
         </div>
         <dl className="gift-live-summary__people">
           <div><dt>派单人</dt><dd>{detail?.dispatcherNickname || order.dispatcherUserId}</dd></div>
           <div><dt>老板</dt><dd>{visibleOrder.customerNickname ?? (detail ? "未填写昵称" : "—")}</dd></div>
         </dl>
-        {visibleOrder.segments.length > 0 && <div className="gift-live-terms" aria-label="送心约定">
-          {visibleOrder.segments.map(item => <div className="gift-live-terms__segment" key={item.segmentIndex}>
-            {visibleOrder.segments.length > 1 && <div className="gift-live-terms__section">第 {item.segmentIndex + 1} 段
-              {item.agreedGiftTimes === undefined ? "" : ` · 共 ${item.agreedGiftTimes} 次`}</div>}
-            <dl className="gift-live-terms__facts">
-              <div><dt>日出要求</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
-              <div><dt>送心报酬</dt><dd>{item.wageCents === undefined ? "—" : `¥${formatCentsAsYuan(item.wageCents)}`} <small>/次</small></dd></div>
-              <div className="gift-live-terms__window"><dt>预计周期</dt><dd>
-                <time dateTime={item.startDate}>{item.startDate}</time><span>至</span><time dateTime={item.endDate}>{item.endDate}</time>
-              </dd></div>
-            </dl>
-          </div>)}
-        </div>}
+        {terms.length > 0 && <GiftTerms segments={terms} numbered={multipleSegments} />}
+        {termsOpen && desktop && <Modal open title="订单约定" footer={null} onCancel={() => setTermsOpen(false)}
+          styles={{ body: { maxHeight: "65dvh", overflowY: "auto" } }}>
+          <GiftTerms segments={visibleOrder.segments} numbered={multipleSegments} />
+          {specialRequirements && <dl className="gift-live-summary__requirements"><dt>特殊要求</dt><dd>{specialRequirements}</dd></dl>}
+        </Modal>}
         {specialRequirements && <dl className="gift-live-summary__requirements">
           <dt>特殊要求</dt>
-          <dd><Tag color="gold">{specialRequirements}</Tag></dd>
+          <dd>{desktop ? <Tooltip title={specialRequirements} trigger={["hover", "focus"]}>
+            <Tag color="gold" tabIndex={0}>{specialRequirements}</Tag>
+          </Tooltip> : <Tag color="gold">{specialRequirements}</Tag>}</dd>
         </dl>}
         {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
@@ -245,10 +265,9 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
                 placeholder={isManual && hasAssignment ? "额外日量" : "报日量"} min={1} precision={0} value={amount}
                 onChange={value => setDaily(current => ({ ...current, [segment.segmentIndex]: value }))} />
               <Button type="primary" htmlType="submit" disabled={!amount || pending || (isManual && !socket)}>抢单</Button>
-              {isManual && <details><summary>接单观察（选填）</summary>
-                <InputNumber aria-label="接单实际实收爱心（颗）" min={0} max={Number.MAX_SAFE_INTEGER} precision={0}
-                  value={received[segment.segmentIndex]} onChange={value => setReceived(current => ({ ...current, [segment.segmentIndex]: value }))} />
-              </details>}
+              {isManual && (desktop ? <Popover title="接单实际实收爱心（颗）" trigger="click" content={observedHeartsInput}>
+                <Button type="text" size="small">接单观察（选填）</Button>
+              </Popover> : <details><summary>接单观察（选填）</summary>{observedHeartsInput}</details>)}
             </>}
           </form>}
         {error && <Alert type="error" showIcon title={error} />}
@@ -319,11 +338,13 @@ function GiftChat({ id, live, userId }: { id: string; live: Live; userId: string
   return <section className="gift-live-chat" aria-label="订单聊天">
     <header><h3>订单聊天</h3><small>{ready ? "记录仅保存在此浏览器" : "实时聊天连接中"}</small></header>
     <div className="gift-live-messages" ref={scroll} role="log">
-      {!messages.length && <p className="gift-live-empty">暂无消息</p>}
-      {messages.map(message => <div className="gift-live-message" key={`${message.userId}:${message.messageId}`} data-mine={message.userId === userId}>
-        <small>{message.nickname} · {new Date(message.time).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</small>
-        {message.kind === "image" ? <img src={message.content} alt="聊天图片" loading="lazy" /> : <p>{message.content}</p>}
-      </div>)}
+      <div className="gift-live-messages__content">
+        {!messages.length && <p className="gift-live-empty">暂无消息</p>}
+        {messages.map(message => <div className="gift-live-message" key={`${message.userId}:${message.messageId}`} data-mine={message.userId === userId}>
+          <small>{message.nickname} · {new Date(message.time).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</small>
+          {message.kind === "image" ? <img src={message.content} alt="聊天图片" loading="lazy" /> : <p>{message.content}</p>}
+        </div>)}
+      </div>
     </div>
     <form className="gift-live-compose" onSubmit={event => { event.preventDefault(); void send(); }}>
       {live.storageError && <small role="status">浏览器存储不可用，刷新后可能丢失本地记录。</small>}

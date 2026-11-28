@@ -8,7 +8,7 @@ import { employeeRequest } from "#/service/request";
 import DispatchNotices from "./DispatchNotices";
 import Timenow from "./timenow";
 
-export default function Header({ title }: { title: string }) {
+export default function Header({ title, description }: { title: string; description?: string }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const user = useAuthSession();
@@ -35,6 +35,7 @@ export default function Header({ title }: { title: string }) {
         <div className="member-appbar__identity">
           <div className="member-appbar__brand"><MemberBrand compact /></div>
           <h1 className="member-appbar__title">{title}</h1>
+          {description && <span className="member-appbar__description" title={description}>{description}</span>}
         </div>
         <div className="member-appbar__account">
           <Timenow />

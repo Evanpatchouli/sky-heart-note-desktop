@@ -3,17 +3,16 @@ import { PlusOutlined } from "@ant-design/icons";
 import { Button } from "antd";
 import { Link, useNavigate } from "react-router";
 import NewDirectDraft from "../club-dispatch/new-direct-draft";
+import { useMemberPageDescription } from "../member-page-description";
 
 type BoardHeadingProps = {
-  clubName?: string;
   dispatchTo?: string;
   onDispatch?: () => void;
   children?: ReactNode;
 };
 
-export function BoardHeading({ clubName, dispatchTo, onDispatch, children }: BoardHeadingProps) {
+export function BoardHeading({ dispatchTo, onDispatch, children }: BoardHeadingProps) {
   return <header className="member-board-heading">
-    {clubName && <span className="member-board-heading__club">{clubName}</span>}
     <div className="member-board-heading__links">
       {children}
       {dispatchTo && <Link to={dispatchTo}>派单管理</Link>}
@@ -29,8 +28,9 @@ export function GiftBoardHeading({ clubName, children }: {
 }) {
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
+  useMemberPageDescription(clubName);
   return <>
-    <BoardHeading clubName={clubName} dispatchTo={clubName ? "/club/dispatch" : undefined}
+    <BoardHeading dispatchTo={clubName ? "/club/dispatch" : undefined}
       onDispatch={clubName ? () => setCreating(true) : undefined}>
       {children}
     </BoardHeading>

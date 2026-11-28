@@ -1,10 +1,11 @@
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { Tabs } from "antd";
 import { useAuthSession } from "@sky-club/common/web-auth";
 import { NavigationIcon, useMobileViewport } from "@sky-club/common/mobile-navigation";
 import Header from "#/components/Header";
 import MemberBrand from "#/components/MemberBrand";
+import { MemberPageDescriptionContext, type MemberPageDescription } from "./member-page-description";
 
 const tabs = [
   { path: "/", title: "首页", icon: "home" },
@@ -62,6 +63,9 @@ export default function MemberNavigation() {
   const { id } = useAuthSession();
   const { pathname, search } = useLocation();
   const current = pathname.replace(/\/$/, "") || "/";
+  const pageScope = `${id}:${current}:${new URLSearchParams(search).get("business") ?? ""}`;
+  const [pageDescription, setPageDescription] = useState<MemberPageDescription>();
+  const descriptionContext = useMemo(() => ({ scope: pageScope, set: setPageDescription }), [pageScope]);
   const active = current === "/" ? "/" : ["/claim-board", "/club/gift-claims", "/club/heart-claims", "/club/dispatch"].includes(current)
     ? "/claim-board" : "/club/assignments";
   const [previousOwner, setPreviousOwner] = useState(() => {
@@ -94,10 +98,12 @@ export default function MemberNavigation() {
       </Link>)}
     </nav>
     <div className="member-main">
-      <Header title={pageTitles[current] ?? "团员端"} />
-      <BusinessTabs path={current} search={search}>
-        <Suspense fallback={<p className="member-pending" role="status">加载中…</p>}><Outlet /></Suspense>
-      </BusinessTabs>
+      <Header title={pageTitles[current] ?? "团员端"} description={pageDescription?.scope === pageScope ? pageDescription.text : undefined} />
+      <MemberPageDescriptionContext.Provider value={descriptionContext}>
+        <BusinessTabs path={current} search={search}>
+          <Suspense fallback={<p className="member-pending" role="status">加载中…</p>}><Outlet /></Suspense>
+        </BusinessTabs>
+      </MemberPageDescriptionContext.Provider>
     </div>
   </div>;
 }

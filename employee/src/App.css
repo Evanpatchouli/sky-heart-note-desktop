@@ -59,7 +59,8 @@
 }
 .member-appbar__brand { display: none; }
 .member-appbar__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.member-appbar__title { margin: 0; color: var(--member-ink); font-size: 20px; line-height: 1.2; overflow-wrap: anywhere; }
+.member-appbar__title { flex: none; margin: 0; color: var(--member-ink); font-size: 20px; line-height: 1.2; }
+.member-appbar__description { min-width: 0; color: var(--member-muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-business-tabs.ant-tabs { flex: 1; min-width: 0; min-height: 0; }
 .member-business-tabs > .ant-tabs-nav {
   flex: none;
@@ -173,7 +174,6 @@
   gap: 8px 16px;
   margin-block-end: 22px;
 }
-.member-board-heading__club { color: var(--member-muted); font-size: 13px; overflow-wrap: anywhere; }
 .member-board-heading__links { display: flex; align-items: center; gap: 16px; margin-inline-start: auto; }
 .member-board-heading__links a { display: inline-flex; align-items: center; min-height: 40px; color: var(--member-muted); font-size: 13px; }
 .member-board-heading__links a:hover { color: var(--member-blue); text-decoration: underline; }
@@ -184,6 +184,25 @@
   font-weight: 600;
   box-shadow: none;
 }
+.member-service-board { display: flex; flex-direction: column; overflow: hidden; }
+.member-service-board > .member-board-heading { flex: none; margin-block-end: 12px; }
+.member-service-board > .service-orders--board {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  margin-block: 0;
+}
+.member-service-board .service-board-queue { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.member-service-board .service-board-queue .service-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+}
+.member-service-board .service-board-queue > :not(.service-list) { flex: none; }
+.member-service-board .service-board-queue .sky-list-pagination { margin-block-start: auto; }
+.member-service-board .service-board-detail { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .club-claim-layout {
   display: grid;
   grid-template-columns: minmax(250px, 2fr) minmax(0, 3fr);

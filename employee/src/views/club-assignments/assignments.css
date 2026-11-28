@@ -7,7 +7,6 @@
   color: var(--assignment-ink);
 }
 
-.assignment-heading { margin-bottom: 4px; }
 .assignment-summary { margin-bottom: 10px; }
 .assignment-summary p { margin: 0; color: var(--assignment-muted); font-size: 14px; }
 .assignment-surface {

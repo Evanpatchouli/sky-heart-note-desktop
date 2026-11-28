@@ -7,6 +7,7 @@ import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
 import { ListFilterBar, type ListFilterField } from "@sky-club/common/list-filters";
 import { employeeRequest } from "#/service/request";
 import { useWorkspaceScroll } from "../workspace-scroll";
+import { useMemberPageDescription } from "../member-page-description";
 import AssignmentDetail from "./assignment-detail";
 import { AssignmentDates, businessToday } from "./date-views";
 import PersonalScheduleDialog from "./personal-schedule";
@@ -82,7 +83,8 @@ function AssignmentsPage({ userId }: { userId: string }) {
     return () => controller.abort();
   }, [attempt]);
 
-  if (!error && club) return <ClubOrders userId={userId} clubName={club.name} />;
+  useMemberPageDescription(!error ? club?.name : undefined);
+  if (!error && club) return <ClubOrders userId={userId} />;
   return <main className="club-claim-page assignment-page">
     {error ? <Alert type="error" showIcon title={error}
       action={<Button onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</Button>} />
@@ -91,7 +93,7 @@ function AssignmentsPage({ userId }: { userId: string }) {
   </main>;
 }
 
-function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) {
+function ClubOrders({ userId }: { userId: string }) {
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const navigate = useNavigate();
@@ -246,9 +248,6 @@ function ClubOrders({ userId, clubName }: { userId: string; clubName: string }) 
       <AssignmentDetail key={selectedId} route={`${route}/${encodeURIComponent(selectedId)}`} onSaved={reload}
         onScheduleSaved={schedule => saveSchedule(selectedId, schedule)} onReady={() => setDetailReady(selectedId)} />
     </div> : <>
-      <Flex className="assignment-heading" align="center" justify="space-between" gap="small" wrap>
-        <span>{clubName}</span>
-      </Flex>
       <Flex className="assignment-summary" align="center" justify="space-between" gap="small" wrap>
         {counts ? <p>{counts.allOrders} 笔承接{counts.giftOrders > 0 && <>
           {" · "}本人已送 <strong>{String(counts.delivered)} / {String(counts.accepted)}</strong> 次
