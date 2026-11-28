@@ -228,7 +228,10 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             </dl>
           </div>)}
         </div>}
-        <dl className="gift-live-summary__requirements"><dt>特殊要求</dt><dd>{visibleOrder.specialRequirements || "无"}</dd></dl>
+        <dl className="gift-live-summary__requirements">
+          <dt>特殊要求</dt>
+          <dd><Tag color={visibleOrder.specialRequirements ? "gold" : undefined}>{visibleOrder.specialRequirements || "无"}</Tag></dd>
+        </dl>
         {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
             event.preventDefault();

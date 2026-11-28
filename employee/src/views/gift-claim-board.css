@@ -32,7 +32,13 @@
 .gift-live-summary dd { margin: 0; }
 .gift-live-summary__people dd { font-weight: 600; }
 .gift-live-summary__requirements { margin-block: 10px 0; align-items: baseline; gap: 4px 8px; }
-.gift-live-summary__requirements dd { flex: 1 1 120px; white-space: pre-wrap; }
+.gift-live-summary__requirements dd { flex: 1 1 120px; min-inline-size: 0; }
+.gift-live-summary__requirements .ant-tag {
+  max-inline-size: 100%;
+  margin-inline-end: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .gift-live-terms { border: 1px solid #e4ebf6; border-radius: 9px; background: #f4f7fc; }
 .gift-live-terms__segment { padding: 9px 12px; }
 .gift-live-terms__segment + .gift-live-terms__segment { border-block-start: 1px solid #e4ebf6; }
