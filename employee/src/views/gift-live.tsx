@@ -202,6 +202,7 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
 
   const amount = index === undefined ? null : daily[index];
   const visibleOrder = detail ?? order;
+  const specialRequirements = visibleOrder.specialRequirements?.trim();
   return <>
     <section className="gift-live-center" aria-label="派单详情">
       <header className="gift-live-summary">
@@ -228,10 +229,10 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             </dl>
           </div>)}
         </div>}
-        <dl className="gift-live-summary__requirements">
+        {specialRequirements && <dl className="gift-live-summary__requirements">
           <dt>特殊要求</dt>
-          <dd><Tag color={visibleOrder.specialRequirements ? "gold" : undefined}>{visibleOrder.specialRequirements || "无"}</Tag></dd>
-        </dl>
+          <dd><Tag color="gold">{specialRequirements}</Tag></dd>
+        </dl>}
         {segment && segment.publicRemainingGiftTimes > 0 && !segment.confirmed && !order.claimBlockReason && (isManual ? state && !state.locked : true) &&
           <form className="gift-live-apply" onSubmit={event => {
             event.preventDefault();
