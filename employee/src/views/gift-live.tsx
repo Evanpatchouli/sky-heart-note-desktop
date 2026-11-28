@@ -220,9 +220,9 @@ export function GiftLiveOrder({ order, live, userId, onLegacyClaim, children }: 
             {visibleOrder.segments.length > 1 && <div className="gift-live-terms__section">第 {item.segmentIndex + 1} 段
               {item.agreedGiftTimes === undefined ? "" : ` · 共 ${item.agreedGiftTimes} 次`}</div>}
             <dl className="gift-live-terms__facts">
-              <div><dt>约定日量</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
+              <div><dt>日出要求</dt><dd>{item.agreedDailyGiftTimes ?? "—"} <small>次/日</small></dd></div>
               <div><dt>送心报酬</dt><dd>{item.wageCents === undefined ? "—" : `¥${formatCentsAsYuan(item.wageCents)}`} <small>/次</small></dd></div>
-              <div className="gift-live-terms__window"><dt>执行日期</dt><dd>
+              <div className="gift-live-terms__window"><dt>预计周期</dt><dd>
                 <time dateTime={item.startDate}>{item.startDate}</time><span>至</span><time dateTime={item.endDate}>{item.endDate}</time>
               </dd></div>
             </dl>
