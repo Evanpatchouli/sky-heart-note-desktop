@@ -171,10 +171,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px 16px;
   margin-block-end: 22px;
 }
-.member-board-heading__links { display: flex; align-items: center; gap: 16px; margin-inline-start: auto; }
+.member-board-heading__links { display: flex; align-items: center; gap: 16px; }
 .member-board-heading__links a { display: inline-flex; align-items: center; min-height: 40px; color: var(--member-muted); font-size: 13px; }
 .member-board-heading__links a:hover { color: var(--member-blue); text-decoration: underline; }
 .member-board-heading__dispatch.ant-btn {

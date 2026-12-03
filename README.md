@@ -51,7 +51,7 @@ pnpm --dir server club:configure init-leader 00A1
 
 Docker 部署使用 `docker compose exec server node dist/src/commands/club.js init-leader 00A1`。同一账号重复执行可核对初始化，另一账号会被拒绝。
 
-团长登录团员端，从右上角「账户菜单 → 俱乐部运营」修改本团名称、加入已有团员账号并授予或收回运营权限。有效团员可在「派单准备」生成入团邀请。客户打开客户端「下单」即可提交本团订单。[俱乐部运营 API](docs/club-orders.md#俱乐部运营权限)
+团长登录团员端，从右上角「账户菜单 → 俱乐部运营」修改本团名称、加入已有团员账号并授予或收回运营权限。有效团员可在「派单」生成入团邀请。客户打开客户端「下单」即可提交本团订单。[俱乐部运营 API](docs/club-orders.md#俱乐部运营权限)
 
 ## 安装管理端、团员端和客户端
 

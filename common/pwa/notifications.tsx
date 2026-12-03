@@ -174,7 +174,7 @@ export function NotificationBell({ app, token, icon, className }: {
       {notice.orderId ? <code>{notice.orderId}</code> : null}
       <time dateTime={notice.publishedAt}>{date.format(new Date(notice.publishedAt))}</time>
       <div className="sky-notice-actions">
-        {notice.href ? <a href={notice.href}>{notice.target === "claim-board" ? "前往接单区" : "前往派单准备"}</a> : null}
+        {notice.href ? <a href={notice.href}>{notice.target === "claim-board" ? "前往接单区" : "前往派单"}</a> : null}
         {notice.readAt === null ? <button type="button" disabled={!!marking} onClick={() => void markRead(notice)}>标为已读</button> : null}
       </div>
     </>;

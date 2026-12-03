@@ -12,6 +12,7 @@ import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 const tabs = [
   { path: "/", title: "首页", icon: "home" },
   { path: "/claim-board", title: "接单", icon: "inbox" },
+  { path: "/club/dispatch", title: "派单", icon: "send" },
   { path: "/club/assignments", title: "我的", icon: "user" },
 ] as const;
 
@@ -26,7 +27,7 @@ const pageTitles: Readonly<Record<string, string>> = {
   "/claim-board": "接单",
   "/club/gift-claims": "接单",
   "/club/heart-claims": "按颗接单",
-  "/club/dispatch": "派单准备",
+  "/club/dispatch": "派单",
   "/club/assignments": "我的承接",
   "/club/operations": "俱乐部运营",
   "/club/financial-adjustments": "调整审批",
@@ -74,8 +75,8 @@ export default function MemberNavigation() {
   const pageScope = `${id}:${current}:${new URLSearchParams(search).get("business") ?? ""}`;
   const [pageDescription, setPageDescription] = useState<MemberPageDescription>();
   const descriptionContext = useMemo(() => ({ scope: pageScope, set: setPageDescription }), [pageScope]);
-  const active = current === "/" ? "/" : ["/claim-board", "/club/gift-claims", "/club/heart-claims", "/club/dispatch"].includes(current)
-    ? "/claim-board" : "/club/assignments";
+  const active = tabs.find(({ path }) => path === current)?.path ??
+    (["/club/gift-claims", "/club/heart-claims"].includes(current) ? "/claim-board" : "/club/assignments");
   const [previousOwner, setPreviousOwner] = useState(() => {
     try { return sessionStorage.getItem(navigationOwnerKey); } catch { return null; }
   });

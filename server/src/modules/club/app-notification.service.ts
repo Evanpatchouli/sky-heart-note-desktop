@@ -183,7 +183,7 @@ export class AppNotificationService implements OnModuleInit, OnModuleDestroy {
       await this.publish({
         eventKey: `club.order.assigned:${order._id}`, type: 'important', targetApp: 'employee', clubId: order.clubId,
         recipientUserIds: [order.dispatcherUserId], occurredAt: order.intakeNoticePendingAt,
-        title: '有新的客户端订单', body: '请前往派单准备处理本单。',
+        title: '有新的客户端订单', body: '请前往「派单」处理本单。',
         target: 'client-order-assigned', objectId: order._id.toHexString(),
       });
       await this.orders.updateOne({ _id: order._id, intakeNoticePendingAt: order.intakeNoticePendingAt },

@@ -34,7 +34,7 @@ function ServiceBoardHeading({ userId, token, business, canDispatch }: {
   const navigate = useNavigate();
   const dispatchTo = `/club/dispatch?${new URLSearchParams({ business })}`;
   return <>
-    <BoardHeading onDispatch={canDispatch ? () => setDispatching(true) : undefined} dispatchTo={canDispatch ? dispatchTo : undefined} />
+    <BoardHeading onDispatch={canDispatch ? () => setDispatching(true) : undefined} />
     <Modal open={dispatching} title={`为客户代录${serviceBusinessLabels[business]}订单`}
       className="service-create-modal" footer={null} destroyOnHidden closable={!saving} keyboard={!saving} mask={{ closable: !saving }}
       onCancel={() => { if (!saving) setDispatching(false); }}>
