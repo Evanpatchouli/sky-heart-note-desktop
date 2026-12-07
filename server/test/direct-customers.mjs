@@ -200,6 +200,8 @@ export async function checkDirectCustomers(t, { db, base, api, seedClub, registe
     assert.ok((await visible(dispatcher)).includes(original.id));
     assert.ok(!(await visible(dispatcher)).includes(followUp.id));
     assert.ok(!(await visible(dispatcher)).includes(existing.id));
+    assert.equal((await get('employee', `${employeeRoute}/${original.id}`, dispatcher)).customerActivationAvailable, true);
+    assert.equal((await get('employee', `${employeeRoute}/${followUp.id}`, dispatcher)).customerActivationAvailable, undefined);
     await issue(undefined, original.id, 401);
     await issue(owner, original.id, 403);
     await issue(outsider, original.id, 403);

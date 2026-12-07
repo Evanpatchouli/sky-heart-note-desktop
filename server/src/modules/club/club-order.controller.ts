@@ -34,6 +34,7 @@ import {
   ClubOrderQuery,
   CreateClientOrderDto,
   CreateDirectOrderDto,
+  DispatchWorkspaceQuery,
   EmployeeClubOrderQuery,
   OrderCustomerQuery,
   OrderRequestDto,
@@ -183,6 +184,11 @@ export class EmployeeClubOrderController {
     return Resp.success(
       await this.orders.listFulfillmentExceptions(CLUB_ID, user.id, query),
     );
+  }
+
+  @Get('dispatch-workspace')
+  async dispatchWorkspace(@AuthUser() user: SessionUser, @Query() query: DispatchWorkspaceQuery) {
+    return Resp.success(await this.orders.listDispatchWorkspace(CLUB_ID, user.id, query));
   }
 
   @Get(':orderId/fulfillment')

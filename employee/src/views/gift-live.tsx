@@ -364,8 +364,8 @@ function GiftChat({ id, live, userId }: { id: string; live: Live; userId: string
     finally { setSending(false); }
   }
 
-  return <section className="gift-live-chat" aria-label="订单聊天">
-    <header><h3>订单聊天</h3>{!ready && <small>实时聊天连接中</small>}</header>
+  return <section className="gift-live-chat" aria-label="聊天沟通">
+    <header><h3>聊天沟通</h3>{!ready && <small>实时聊天连接中</small>}</header>
     <div className="gift-live-messages" ref={scroll} role="log">
       <div className="gift-live-messages__content">
         {!messages.length && <p className="gift-live-empty">暂无消息</p>}

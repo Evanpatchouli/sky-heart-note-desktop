@@ -37,12 +37,13 @@ export function giftDayFacts(
   return giftFactsForOrderIds(collection, [order._id], shareIds, userId, through, included ? [pending] : []);
 }
 
-export function giftFactsForOrders(collection: Collection, orders: ClubOrder[]) {
+export function giftFactsForOrders(collection: Collection, orders: ClubOrder[], through?: string) {
   const giftOrders = orders.filter(order => order.dispatchPricing?.priceUnit === 'gift_times');
   const shareIds = giftOrders.flatMap(order => (order.giftDispatch?.segments ?? [])
     .flatMap(segment => segment.shares.map(share => new Types.ObjectId(share.id))));
-  const admitted = giftOrders.flatMap(order => order.settlementClose && order.pendingDailyReport ? [order.pendingDailyReport] : []);
-  return giftFactsForOrderIds(collection, giftOrders.map(order => order._id), shareIds, undefined, undefined, admitted);
+  const admitted = giftOrders.flatMap(order => order.settlementClose && order.pendingDailyReport &&
+    (!through || order.pendingDailyReport.businessDate <= through) ? [order.pendingDailyReport] : []);
+  return giftFactsForOrderIds(collection, giftOrders.map(order => order._id), shareIds, undefined, through, admitted);
 }
 
 function giftFactsForOrderIds(

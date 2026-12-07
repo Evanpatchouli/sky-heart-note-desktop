@@ -8,7 +8,7 @@ import { ClubDirectoryService } from './club-directory.service';
 import { activeGiftSegments, giftSchedule, type StoredGiftShare } from './club-gift-allocation';
 import {
   addCounts, addGiftPerformance, eligiblePromotionalFacts, emptyCounts, emptyGiftPerformance, factCounts, giftDayFacts,
-  giftFactsByShare, giftPerformanceView, giftSharePerformance, receivedHearts, type GiftDayFact,
+  giftFactsByShare, giftFactsForOrders, giftPerformanceView, giftSharePerformance, receivedHearts, type GiftDayFact,
 } from './club-gift-delivery';
 import { acceptsGiftExecution, acceptsGiftSuborderExecution } from './club-gift-execution.service';
 import { customerGiftPriceAdjustment, giftPaidAmounts, giftPriceAmendmentView, giftPriceSegments } from './club-gift-price-basis';
@@ -247,6 +247,13 @@ export function isGiftExceptionDay(day: GiftSupervisionDay) {
   return day.status === 'missing' || day.status === 'reported_zero' || day.status === 'short';
 }
 
+function hasGiftExceptions(order: ClubOrder, segments: GiftDispatchSupervision['segments']) {
+  return acceptsGiftExecution(order) && segments.some(segment =>
+    segment.fulfillmentStatus !== 'stopped' && (segment.overdueUnclaimedGiftTimes ||
+      segment.members.some(member => member.shares.some(share => share.overdueGiftTimes || share.days.some(isGiftExceptionDay)))),
+  );
+}
+
 export function giftExceptionScope(through: string) {
   return {
     'dispatchPricing.priceUnit': 'gift_times', dispatchStatus: 'published' as const, closedAt: null,
@@ -285,14 +292,30 @@ export class ClubGiftSupervision {
     const segments = result.segments
       .filter(({ customer }) => index === undefined || customer.segmentIndex === index)
       .map(({ customer, dispatch }) => ({ ...customer, ...dispatch }));
-    const hasExceptions = !!through && acceptsGiftExecution(order) && segments.some(segment =>
-      segment.fulfillmentStatus !== 'stopped' && (segment.overdueUnclaimedGiftTimes ||
-        segment.members.some(member => member.shares.some(share => share.overdueGiftTimes || share.days.some(isGiftExceptionDay)))),
-    );
+    const hasExceptions = !!through && hasGiftExceptions(order, segments);
     const basis = promotionBasis(order, result.customer.segments);
     const { priceAdjustment: _amendment, priceAdjustmentHistory: _history, ...customer } = result.customer;
     return { ...customer, ...result.amendments, termination: result.termination, through: through ?? null, hasExceptions, segments,
       ...(basis ? { promotionBasis: basis } : {}) };
+  }
+
+  async exceptionOrderIds(orders: ClubOrder[], through: string) {
+    const open = orders.filter(acceptsGiftExecution);
+    await Promise.all(open.filter(order => order.pendingDailyReport).map(order => this.dailyReports.flushPendingReport(order)));
+    const facts = await giftFactsForOrders(this.orders.db.collection('club_daily_reports'), open, through);
+    const byOrder = new Map<string, GiftDayFact[]>();
+    for (const fact of facts) {
+      const id = fact._id.orderId.toHexString();
+      if (!byOrder.has(id)) byOrder.set(id, []);
+      byOrder.get(id)!.push(fact);
+    }
+    // Request dispatcher schedules without looking up nicknames for the queue.
+    const names = new Map<string, string>();
+    return open.flatMap(order => {
+      const id = order._id.toHexString();
+      const { segments } = giftSupervision(order, byOrder.get(id) ?? [], names, through);
+      return hasGiftExceptions(order, segments.map(({ customer, dispatch }) => ({ ...customer, ...dispatch }))) ? [id] : [];
+    });
   }
 
   async exceptions(order: ClubOrder, through: string) {

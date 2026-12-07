@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Form, Input, Select, Spin, Tag, Typography } from "antd";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Collapse, Drawer, Empty, Flex, Form, Input, Spin, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { RequestError, useAuthSession } from "@sky-club/common/web-auth";
-import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
-import { ListFilterBar } from "@sky-club/common/list-filters";
+import { parsePage, parsePageSize } from "@sky-club/common/pagination";
 import {
   commissionBasisLabel, commissionUnit, deliveryPeriodPreferenceLabel, formatCentsAsYuan, parseYuanAsCents, paymentStatusLabel, quoteHeartCounts,
   type CommissionReview, type CommissionRule, type CustomerQuote, type DeliveryPeriodPreference, type DispatchPricing, type OrderPricing,
@@ -15,7 +15,7 @@ import { employeeRequest } from "#/service/request";
 import PersonalSettlementCard from "../club-assignments/personal-settlement";
 import GiftSettlementCard from "../club-assignments/gift-settlement";
 import OrderAdjustments from "../club-financial/order-adjustments";
-import { FulfillmentQueue, OrderFulfillment } from "./fulfillment";
+import { OrderFulfillment } from "./fulfillment";
 import NewDirectDraft from "./new-direct-draft";
 import CustomerActivation from "./customer-activation";
 import GiftDispatchPricing from "./gift-dispatch-pricing";
@@ -27,13 +27,16 @@ import { useDispatchNotificationTarget } from "./dispatch-notification-target";
 import PublishDispatch, { AllocationResult, type DispatchAllocation } from "./publish-dispatch";
 
 import { useWorkspaceScroll } from "../workspace-scroll";
+import { useDesktopClaimBoard } from "../claim-board/use-desktop-board";
+import { useMemberPageDescription } from "../member-page-description";
+import { DispatchWorkspace, dispatchSources, dispatchStages, type WorkspaceFilters, type WorkspaceResult } from "./workspace";
 
 const orderIdPattern = /^[a-f0-9]{24}$/i;
 const dispatchQueueId = "dispatch-order-queue";
 
 export type Order = {
   id: string;
-  source: keyof typeof sources;
+  source: keyof typeof dispatchSources;
   dispatchStatus: keyof typeof statuses;
   title?: string;
   recipientGameAccount: string;
@@ -65,21 +68,7 @@ type Preparation = {
   allocation?: DispatchAllocation;
 };
 type ReceiptResult = { receipt: OrderReceipt; paymentStatus: PaymentStatus };
-type Page = { items: Order[]; page: number; total: number };
-
-const statuses = { draft: "直接派单草稿", pending: "待派发", published: "已派发" };
-const giftChangeStatuses = {
-  awaiting_decision: "待老板答复", awaiting_supplement: "待登记补款", continuing: "已补款",
-  stopped: "已停送", needs_requote: "待重新核对改价", superseded: "改价已失效",
-};
-const sources = { direct_dispatch: "直接派单", client_order: "客户端下单" };
-const dispatchFilters = [
-  { value: "all", label: "全部" },
-  { value: "pending", label: "待派发" },
-  { value: "change", label: "改价" },
-] as const;
-type DispatchFilters = { status: (typeof dispatchFilters)[number]["value"]; source?: Order["source"] };
-const defaultDispatchFilters: DispatchFilters = { status: "all" };
+const statuses = { draft: "直接派单草稿", pending_assignment: "待分配", pending: "待派发", published: "已派发", cancelled: "已取消" };
 const periods = { normal: "普通期", double: "双倍期" };
 
 function requestError(err: unknown) {
@@ -89,14 +78,20 @@ function requestError(err: unknown) {
 export default function ClubDispatch() {
   const notification = useDispatchNotificationTarget();
   const clientOrders = useClientOrderNotices(true);
+  const desktop = useDesktopClaimBoard();
   const { id, token } = useAuthSession();
   const [params] = useSearchParams();
-  const context = JSON.stringify([id, "dispatch", params.get("after"), params.get("orderId"), params.get("through"), params.get("filter"), params.get("source"), params.get("page"), params.get("pageSize")]);
+  const workspaceParams = new URLSearchParams(params);
+  workspaceParams.delete("detailThrough");
+  workspaceParams.delete("notificationId");
+  if (desktop) workspaceParams.delete("orderId");
+  const context = JSON.stringify([id, "dispatch", workspaceParams.toString()]);
   const [readyContext, setReadyContext] = useState<string>();
   const scroll = useWorkspaceScroll(context, readyContext === context);
   const [club, setClub] = useState<EmployeeClub | null>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  useMemberPageDescription(club?.name);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,12 +106,13 @@ export default function ClubDispatch() {
 
   return (
     <main className="club-claim-page" {...scroll}>
-      <Flex vertical gap="middle" style={{ maxWidth: 820, marginInline: "auto" }}>
+      <Flex vertical gap="middle">
         {notification.error ? <Alert type="error" showIcon title={notification.error}
           action={<Button onClick={notification.retry}>重试</Button>} /> : null}
         {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
           : club === undefined ? <Spin aria-label="加载俱乐部" />
-          : club ? <>
+          : club ? notification.loading ? <Spin aria-label="定位客户端订单" />
+            : <ClubOrders key={id} canAssign={club.canAssignPendingOrders} onReady={() => setReadyContext(context)} tools={<Flex vertical gap="small">
             <Flex align="center" wrap gap="middle">
               <Typography.Text strong>{club.name}</Typography.Text>
               <Typography.Text copyable={{ text: club.orderUrl, tooltips: ["复制客户端下单链接", "已复制"] }}>
@@ -131,83 +127,81 @@ export default function ClubDispatch() {
               </Link>
               <ClientOrderNoticeList {...clientOrders} />
             </details>
-            {notification.loading ? <Spin aria-label="定位客户端订单" />
-              : <ClubOrders key={id} canAssign={club.canAssignPendingOrders} onReady={() => setReadyContext(context)} />}
-          </> : <Empty description="当前账号尚无有效团员身份" />}
+            </Flex>} /> : <Empty description="当前账号尚无有效团员身份" />}
       </Flex>
     </main>
   );
 }
 
-function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () => void }) {
-  const route = "club/orders";
+function ClubOrders({ canAssign, onReady, tools }: { canAssign?: boolean; onReady: () => void; tools: ReactNode }) {
+  const desktop = useDesktopClaimBoard();
   const [params, setParams] = useSearchParams();
   const { hash, key: locationKey } = useLocation();
-  const readId = (name: string) => {
-    const value = params.get(name);
-    return value && orderIdPattern.test(value) ? value : undefined;
-  };
-  const after = readId("after");
-  const pageNumber = parsePage(params.get("page"));
-  const pageSize = parsePageSize(params.get("pageSize"));
-  const selectedId = readId("orderId");
-  const filter = dispatchFilters.find(option => option.value === params.get("filter"))?.value ?? defaultDispatchFilters.status;
+  const selectedId = params.get("orderId");
+  const orderId = selectedId && orderIdPattern.test(selectedId) ? selectedId : undefined;
+  const rawStage = params.get("stage");
   const rawSource = params.get("source");
-  const source = rawSource === "direct_dispatch" || rawSource === "client_order" ? rawSource : undefined;
-  const rawDate = params.get("through");
-  const through = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
-  const [loadedPage, setPage] = useState<Page>();
-  const [loadedPageKey, setLoadedPageKey] = useState<string>();
-  const pageKey = `${filter}:${source ?? ""}:${after ?? ""}:${pageNumber}:${pageSize}`;
-  const page = loadedPageKey === pageKey ? loadedPage : undefined;
-  const [exceptionOrder, setExceptionOrder] = useState<Order>();
-  const [fulfillmentRevision, setFulfillmentRevision] = useState(0);
-  const [settledOrderId, setSettledOrderId] = useState<string>();
-  const fulfillmentPanel = useRef<HTMLDivElement>(null);
-  const dispatchQueue = useRef<HTMLDivElement>(null);
-  const showDispatchQueue = hash === `#${dispatchQueueId}` && !!page;
-  const [error, setError] = useState("");
+  const rawFilter = params.get("filter");
+  const through = params.get("through") || undefined;
+  const detailThrough = params.get("detailThrough") ?? through;
+  const filters: WorkspaceFilters = {
+    search: params.get("q") || undefined,
+    source: rawSource === "direct_dispatch" || rawSource === "client_order" ? rawSource : undefined,
+    stage: rawStage && Object.hasOwn(dispatchStages, rawStage) ? rawStage as WorkspaceFilters["stage"] : undefined,
+    filter: rawFilter === "pending" || rawFilter === "change" ? rawFilter : undefined,
+    through,
+  };
+  const requestedView = params.get("view");
+  const view = requestedView === "board" || requestedView === "list" ? requestedView :
+    desktop && !filters.stage && !filters.filter && !params.has("after") ? "board" : "list";
+  const pageSize = parsePageSize(params.get("pageSize"));
   const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [linkedOrder, setLinkedOrder] = useState<Order>();
-  const [linkError, setLinkError] = useState("");
-  const pageOrder = page?.items.find(value => value.id === selectedId);
-  const order = selectedId ? pageOrder ?? (exceptionOrder?.id === selectedId ? exceptionOrder : undefined)
-    ?? (linkedOrder?.id === selectedId ? linkedOrder : undefined) : page?.items[0];
-  const linkedId = selectedId && !pageOrder ? selectedId : undefined;
+  const dispatchQueue = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState<{ key: string; data?: WorkspaceResult; error?: string }>();
+  const query = new URLSearchParams({ view, page: String(parsePage(params.get("page"))), pageSize: String(pageSize) });
+  if (view === "board") {
+    query.set("exceptionPage", String(parsePage(params.get("exceptionPage"))));
+    query.set("closedPage", String(parsePage(params.get("closedPage"))));
+  } else {
+    if (filters.stage) query.set("stage", filters.stage);
+    const after = params.get("after");
+    if (after && orderIdPattern.test(after)) query.set("after", after);
+  }
+  if (filters.search) query.set("search", filters.search);
+  if (filters.source) query.set("source", filters.source);
+  if (filters.through) query.set("through", filters.through);
+  if (filters.filter) query.set("dispatchFilter", filters.filter);
+  const queryKey = query.toString();
+  const showWorkspace = desktop || !orderId;
+  const result = loaded?.key === queryKey ? loaded : undefined;
 
   useEffect(() => {
-    if (!linkedId) return;
-    setLinkError("");
+    if (!showWorkspace) return;
     const controller = new AbortController();
-    employeeRequest<Order>(`${route}/${encodeURIComponent(linkedId)}`, "GET", undefined, controller.signal).then(value => {
-      if (!controller.signal.aborted) setLinkedOrder(value);
-    }).catch(err => {
-      if (!controller.signal.aborted) setLinkError(requestError(err));
+    employeeRequest<WorkspaceResult>("club/orders/dispatch-workspace?" + queryKey, "GET", undefined, controller.signal).then(data => {
+      if (!controller.signal.aborted) setLoaded({ key: queryKey, data });
+    }).catch(error => {
+      if (!controller.signal.aborted) setLoaded({ key: queryKey, error: requestError(error) });
     });
     return () => controller.abort();
-  }, [linkedId, route, attempt]);
+  }, [queryKey, attempt, showWorkspace]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    setError("");
-    setLoading(true);
-    const query = new URLSearchParams({ responsibility: "dispatcher", page: String(pageNumber), pageSize: String(pageSize) });
-    if (after) query.set("after", after);
-    if (source) query.set("source", source);
-    if (filter !== "all") query.set("dispatchFilter", filter);
-    employeeRequest<Page>(`${route}?${query}`, "GET", undefined, controller.signal).then(data => {
-      if (!controller.signal.aborted) { setPage(data); setLoadedPageKey(pageKey); }
-    }).catch(err => {
-      if (!controller.signal.aborted) setError(requestError(err));
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [route, after, filter, source, pageKey, pageNumber, pageSize, attempt]);
+    if (!showWorkspace || !result) return;
+    onReady();
+  }, [onReady, result, showWorkspace]);
 
-  function setContext(changes: { after?: string; orderId?: string; through?: string; filter?: string; source?: string; page?: string; pageSize?: string }) {
+  useEffect(() => {
+    if (!showWorkspace || !result || hash !== "#" + dispatchQueueId) return;
+    const frame = requestAnimationFrame(() => {
+      dispatchQueue.current?.focus({ preventScroll: true });
+      dispatchQueue.current?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hash, locationKey, result, showWorkspace]);
+
+  function setContext(changes: Record<string, string | undefined>, replace = false) {
     setParams(previous => {
       const next = new URLSearchParams(previous);
       for (const [name, value] of Object.entries(changes)) {
@@ -215,133 +209,142 @@ function ClubOrders({ canAssign, onReady }: { canAssign?: boolean; onReady: () =
         else next.set(name, value);
       }
       return next;
-    });
+    }, { replace, preventScrollReset: true });
   }
 
-  function selectOrder(id: string) {
-    setContext({ orderId: id });
-  }
-
-  function goTo(page: number, pageSize: number) {
-    setPage(undefined);
-    setExceptionOrder(undefined);
-    setContext({ after: undefined, orderId: undefined, page: String(page), pageSize: String(pageSize) });
-  }
-
-  function applyFilters({ status, source }: DispatchFilters) {
-    setExceptionOrder(undefined);
-    setContext({ filter: status === "all" ? undefined : status, source, after: undefined, orderId: undefined, page: undefined });
+  function refreshWorkspace() {
+    setLoaded(undefined);
     setAttempt(value => value + 1);
   }
 
-  function setThrough(date?: string) {
-    setContext({ through: date });
+  function closeOrder() {
+    setContext({ orderId: undefined, detailThrough: undefined }, true);
   }
+
+  function openOrder(id: string, date = "") {
+    setContext({ orderId: id, detailThrough: date });
+  }
+
+  function applyFilters(next: WorkspaceFilters) {
+    setContext({ q: next.search?.trim() || undefined, stage: next.stage, source: next.source, through: next.through || undefined,
+      filter: next.filter, after: undefined, page: undefined, exceptionPage: undefined, closedPage: undefined });
+    refreshWorkspace();
+  }
+
+  function showPending() {
+    setContext({ view: "list", stage: "pending", filter: undefined, after: undefined, page: undefined, exceptionPage: undefined, closedPage: undefined });
+  }
+
+  const detail = orderId ? <DispatchOrderDetail key={orderId} orderId={orderId} through={detailThrough || undefined}
+    onShowCurrent={() => setContext({ detailThrough: "" }, true)} onChanged={() => setAttempt(value => value + 1)}
+    onReady={onReady} /> : null;
+
+  if (!showWorkspace) return <Flex vertical gap="middle" className="dispatch-order-detail-page">
+    <Button icon={<ArrowLeftOutlined />} onClick={closeOrder}>返回派单</Button>
+    {detail}
+  </Flex>;
+
+  return <>
+    <div id={dispatchQueueId} ref={dispatchQueue} tabIndex={-1}>
+      <DispatchWorkspace view={view} filters={filters} result={result?.data} error={result?.error} pageSize={pageSize}
+        onView={next => setContext({ view: next, stage: undefined, filter: undefined, after: undefined, page: undefined,
+          exceptionPage: undefined, closedPage: undefined })}
+        onFilters={applyFilters} onReload={refreshWorkspace} onCreate={() => setCreating(true)} onPending={showPending}
+        onPage={(page, size, column) => setContext(column === "exception" ? { exceptionPage: String(page) }
+          : column === "closed" ? { closedPage: String(page) }
+            : { after: undefined, page: String(page), pageSize: String(size) })}
+        onOpen={order => openOrder(order.id, order.exception === "履约异常" ? result?.data?.through : undefined)} />
+    </div>
+    <Collapse size="small" items={[
+      ...(canAssign ? [{ key: "assignment", label: "待分配订单", children: <PendingAssignment onAssigned={id => {
+        openOrder(id);
+        refreshWorkspace();
+      }} /> }] : []),
+      { key: "tools", label: "接待与邀请", children: tools },
+    ]} />
+    {desktop ? <Drawer open={!!detail} onClose={closeOrder} title="派单详情" size="large" placement="right">
+      {detail}
+    </Drawer> : null}
+    {creating ? <NewDirectDraft onClose={() => setCreating(false)} onCreated={id => {
+      setCreating(false);
+      openOrder(id);
+      refreshWorkspace();
+    }} /> : null}
+  </>;
+}
+
+function DispatchOrderDetail({ orderId, through, onShowCurrent, onChanged, onReady }: {
+  orderId: string;
+  through?: string;
+  onShowCurrent: () => void;
+  onChanged: () => void;
+  onReady: () => void;
+}) {
+  const { id: dispatcherId } = useAuthSession();
+  const route = "club/orders/" + orderId;
+  const [order, setOrder] = useState<Order>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [fulfillmentRevision, setFulfillmentRevision] = useState(0);
+  const [settlementClosed, setSettlementClosed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    employeeRequest<Order & { dispatcherUserId: string | null }>(route, "GET", undefined, controller.signal).then(value => {
+      if (controller.signal.aborted) return;
+      if (value.dispatcherUserId === dispatcherId) setOrder(value);
+      else setError("这笔订单不在你的派单范围内");
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(requestError(error));
+    });
+    return () => controller.abort();
+  }, [route, attempt, dispatcherId]);
+
+  useEffect(() => {
+    if (order || error) onReady();
+  }, [error, order, onReady]);
 
   function refreshFulfillment() {
     setFulfillmentRevision(value => value + 1);
+    onChanged();
   }
 
-  function openException(selected: Order) {
-    selectOrder(selected.id);
-    setExceptionOrder(selected);
-    requestAnimationFrame(() => {
-      fulfillmentPanel.current?.focus({ preventScroll: true });
-      fulfillmentPanel.current?.scrollIntoView({ block: "start" });
-    });
-  }
+  if (error) return <Alert type="error" showIcon title={error} action={<Button onClick={() => {
+    setError("");
+    setAttempt(value => value + 1);
+  }}>重试</Button>} />;
+  if (!order) return <Spin aria-label="加载派单详情" />;
 
-  useEffect(() => {
-    if (page && (!selectedId || order || linkError)) onReady();
-  }, [page, selectedId, order, linkError, onReady]);
-
-  useEffect(() => {
-    if (!showDispatchQueue) return;
-    const frame = requestAnimationFrame(() => {
-      dispatchQueue.current?.focus({ preventScroll: true });
-      dispatchQueue.current?.scrollIntoView({ block: "start" });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [showDispatchQueue, locationKey]);
-
-  return <>
-    {canAssign ? <PendingAssignment onAssigned={id => {
-      setContext({ orderId: id, after: undefined, page: undefined });
-      setAttempt(value => value + 1);
-    }} /> : null}
-    <FulfillmentQueue route={route} through={through} revision={fulfillmentRevision} onOpen={openException}
-      onCheck={date => { setThrough(date); refreshFulfillment(); }} onRefresh={refreshFulfillment} />
-    <Card id={dispatchQueueId} ref={dispatchQueue} tabIndex={-1} size="small"
-      title="我负责派发的订单" extra={<Button onClick={() => setCreating(true)}>新建直接派单草稿</Button>}>
-      <ListFilterBar<DispatchFilters> label="筛选派发记录" values={{ status: filter, source }} defaults={defaultDispatchFilters} fields={[
-        { name: "status", label: "派发状态", width: 132, control: <Select options={[...dispatchFilters]} /> },
-        { name: "source", label: "订单来源", width: 144, control: <Select allowClear placeholder="全部来源"
-          options={Object.entries(sources).map(([value, label]) => ({ value, label }))} /> },
-      ]} onSearch={applyFilters} onClear={() => applyFilters(defaultDispatchFilters)}
-        onRefresh={() => setAttempt(value => value + 1)} refreshing={loading} />
-      {linkError && selectedId === linkedId && <Alert type="error" showIcon title={linkError}
-        action={<Button onClick={() => { setLinkError(""); setAttempt(value => value + 1); }}>重试</Button>} />}
-      {error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setAttempt(value => value + 1)}>重试</Button>} />
-        : page ? page.items.length ? <Select aria-label="我负责派发的订单" style={{ width: "100%" }}
-          value={page.items.some(item => item.id === order?.id) ? order?.id : undefined}
-          placeholder="选择本页订单" onChange={id => { setExceptionOrder(undefined); selectOrder(id); }}
-          optionRender={({ data }) => <Flex vertical>
-            <span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{data.label}</span>
-            <code className="club-order-number">{data.value}</code>
-          </Flex>}
-          options={page.items.map(value => ({ value: value.id, label: `${value.title ? `${value.title} · ` : ""}${value.recipientGameAccount} · ${value.requestedGiftTimes === undefined ? `${value.fulfillmentHearts ?? value.requestedHearts} 颗` : `${value.requestedGiftTimes} 次`} · ${sources[value.source]} · ${value.stoppedAt ? "已停送" : value.giftPriceAdjustmentState ? giftChangeStatuses[value.giftPriceAdjustmentState] : value.priceAdjustmentState === "awaiting_customer" ? "待老板答复" : value.priceAdjustmentState === "awaiting_supplement" ? "待登记补款" : value.hasPriceReview ? "有改价核对记录" : statuses[value.dispatchStatus]}` }))} />
-          : <Empty description="本页没有你负责派发的订单" />
-        : <Spin aria-label="加载订单" />}
-      {page ? <ListPagination page={page.page ?? pageNumber} pageSize={pageSize} total={page.total} onChange={goTo} label="派发订单分页" /> : null}
-    </Card>
-    {order && (!error || exceptionOrder) ? <>
-      {order.title ? <Typography.Title level={4} style={{ margin: 0, overflowWrap: "anywhere" }}>{order.title}</Typography.Title> : null}
-      {order.source === "direct_dispatch" && order.customerLinkStatus ? <Typography.Text>
-        {order.customerLinkStatus === "verified" ? `老板 · ${order.customerUserId}` : "老板归属待核"}
-      </Typography.Text> : null}
-      {order.customerActivationAvailable && <CustomerActivation key={order.id} route={`${route}/${order.id}`} />}
-      {order.requestedGiftTimes !== undefined ? <>
-      {order.dispatchStatus === "published" && <div ref={fulfillmentPanel} tabIndex={-1}>
-        <GiftSupervisionCard key={order.id} route={`${route}/${order.id}`} through={through}
-          orderLabel={`接收号 ${order.recipientGameAccount} · 订单 ${order.id.slice(-6)}`}
-          revision={fulfillmentRevision} onRefresh={refreshFulfillment} onShowCurrent={() => setThrough(undefined)} />
-      </div>}
-      {order.dispatchStatus === "published" ?
-        <GiftSettlementCard key={`settlement:${order.id}`} route={`${route}/${order.id}`} revision={fulfillmentRevision} role="dispatcher"
-          showTerminationEvidence={false} onClosed={() => { setSettledOrderId(order.id); refreshFulfillment(); }} /> : null}
-      {order.dispatchStatus === "published" ? <OrderAdjustments key={`adjustments:${order.id}`} orderRoute={`${route}/${order.id}`}
-        onChanged={refreshFulfillment} settlementClosed={settledOrderId === order.id} /> : null}
-      <GiftDispatchPricing key={`pricing:${order.id}`} route={`${route}/${order.id}`} order={order} onFulfillmentChanged={refreshFulfillment}
-        fulfillmentRevision={fulfillmentRevision} settlementClosed={settledOrderId === order.id}
-        onPublished={() => {
-          setLinkedOrder(previous => previous?.id === order.id ? { ...previous, dispatchStatus: "published" } : previous);
-          setPage(previous => previous && {
-            ...previous, items: previous.items.map(item => item.id === order.id ? { ...item, dispatchStatus: "published" } : item),
-          });
-        }} /></> : <>
-      <div ref={fulfillmentPanel} tabIndex={-1}>
-        <OrderFulfillment key={order.id} route={`${route}/${order.id}`} order={order} through={through}
-          revision={fulfillmentRevision} onRefresh={refreshFulfillment} onShowCurrent={() => setThrough(undefined)} />
-      </div>
-      {order.dispatchStatus === "published" ?
-        <PersonalSettlementCard key={order.id} route={`${route}/${order.id}`} revision={fulfillmentRevision} role="dispatcher" /> : null}
-      <OrderPricingForm key={order.id} route={`${route}/${order.id}`} order={order}
-        onPublished={fulfillmentHearts => {
-          setPage(previous => previous && {
-            ...previous,
-            items: previous.items.map(item => item.id === order.id ? { ...item, fulfillmentHearts, dispatchStatus: "published" } : item),
-          });
-          refreshFulfillment();
-        }} />
-      </>}
-    </> : null}
-    {creating ? <NewDirectDraft onClose={() => setCreating(false)} onCreated={id => {
-      setCreating(false);
-      setExceptionOrder(undefined);
-      setContext({ orderId: id, after: undefined, page: undefined });
-      setAttempt(value => value + 1);
-    }} /> : null}
-  </>;
+  const published = order.dispatchStatus === "published";
+  return <Flex vertical gap="middle" className="dispatch-detail-content">
+    <div>
+      <Typography.Title level={4} style={{ margin: 0 }}>{order.title || order.recipientGameAccount}</Typography.Title>
+      <Typography.Text className="club-order-number" type="secondary">订单号 {order.id}</Typography.Text>
+    </div>
+    {order.source === "direct_dispatch" && order.customerLinkStatus ? <Typography.Text>
+      {order.customerLinkStatus === "verified" ? "老板 · " + order.customerUserId : "老板归属待核"}
+    </Typography.Text> : null}
+    {order.customerActivationAvailable ? <CustomerActivation route={route} /> : null}
+    {order.requestedGiftTimes !== undefined ? <>
+      {published ? <>
+        <GiftSupervisionCard route={route} through={through} orderLabel={"接收号 " + order.recipientGameAccount + " · 订单 " + order.id.slice(-6)}
+          revision={fulfillmentRevision} onRefresh={refreshFulfillment} onShowCurrent={onShowCurrent} />
+        <GiftSettlementCard route={route} revision={fulfillmentRevision} role="dispatcher" showTerminationEvidence={false}
+          onClosed={() => { setSettlementClosed(true); refreshFulfillment(); }} />
+        <OrderAdjustments orderRoute={route} onChanged={refreshFulfillment} settlementClosed={settlementClosed} />
+      </> : null}
+      <GiftDispatchPricing route={route} order={order} onFulfillmentChanged={refreshFulfillment}
+        fulfillmentRevision={fulfillmentRevision} settlementClosed={settlementClosed}
+        onPublished={() => { setOrder({ ...order, dispatchStatus: "published" }); refreshFulfillment(); }} />
+    </> : <>
+      <OrderFulfillment route={route} order={order} through={through} revision={fulfillmentRevision} onRefresh={refreshFulfillment} onShowCurrent={onShowCurrent} />
+      {published ? <PersonalSettlementCard route={route} revision={fulfillmentRevision} role="dispatcher" /> : null}
+      <OrderPricingForm route={route} order={order} onPublished={fulfillmentHearts => {
+        setOrder({ ...order, fulfillmentHearts, dispatchStatus: "published" });
+        refreshFulfillment();
+      }} />
+    </>}
+  </Flex>;
 }
 
 function OrderPricingForm({ route, order, onPublished }: { route: string; order: HistoricalOrder; onPublished: (fulfillmentHearts: number) => void }) {
@@ -377,7 +380,7 @@ function OrderPricingForm({ route, order, onPublished }: { route: string; order:
 
   return <Card title="订单报价" extra={<Tag>{preparation?.allocation?.stoppedAt || order.stoppedAt ? "已停送" : statuses[preparation?.dispatchStatus ?? order.dispatchStatus]}</Tag>}>
     <Typography.Paragraph className="club-order-number">订单号 {order.id}</Typography.Paragraph>
-    <Typography.Paragraph>{sources[order.source]} · {order.recipientGameAccount} · 原订购 {order.requestedHearts} 颗</Typography.Paragraph>
+    <Typography.Paragraph>{dispatchSources[order.source]} · {order.recipientGameAccount} · 原订购 {order.requestedHearts} 颗</Typography.Paragraph>
     {order.deliveryPeriodPreference ? <Typography.Paragraph>
       客户期望时段 · {deliveryPeriodPreferenceLabel[order.deliveryPeriodPreference]}
     </Typography.Paragraph> : null}
@@ -416,7 +419,7 @@ function OrderPricingForm({ route, order, onPublished }: { route: string; order:
       </section> : null}
     </> : null}
     {publishing && canPublish && rule && quote && receipt && effectiveCommission ? <PublishDispatch route={route} fulfillmentHearts={fulfillmentHearts}
-      summary={`${sources[order.source]} · ${order.recipientGameAccount} · 交付 ${fulfillmentHearts} 颗`}
+      summary={`${dispatchSources[order.source]} · ${order.recipientGameAccount} · 交付 ${fulfillmentHearts} 颗`}
       receivedAmountCents={receipt.receivedAmountCents} quoteAmountCents={quote.totalAmountCents} pricingRevision={quote.revision}
       ruleVersion={rule.version} commissionReviewRevision={preparation?.commissionReview?.revision ?? 0}
       basis={rule.basis} dispatchFeeCents={effectiveCommission.dispatchFeeCents} clubFeeCents={rule.clubFeeCents}

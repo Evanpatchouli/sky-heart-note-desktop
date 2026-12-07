@@ -318,6 +318,16 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   const unreported = queueItems.find(item => item.order.id === continuationOrder.id);
   assert.equal(unreported.fulfillment.segments[0].members[0].shares[0].days[0].status, 'missing');
   assert.deepEqual((await ep(queue, member)).items, []);
+  const workspace = `${employee}/orders/dispatch-workspace`;
+  const workbenchOrder = `${workspace}?view=board&search=${order.id}`;
+  const withMissingReport = await ep(`${workbenchOrder}&through=${date[0]}`, operator);
+  assert.deepEqual(withMissingReport.columns.exception.items.map(({ id, exception }) => [id, exception]), [[order.id, '履约异常']], JSON.stringify(withMissingReport));
+  assert.equal(withMissingReport.columns.active.total, 0);
+  const beforeWindow = await ep(`${workbenchOrder}&through=2026-11-19`, operator);
+  assert.deepEqual(beforeWindow.columns.active.items.map(({ id }) => id), [order.id]);
+  assert.equal(beforeWindow.columns.exception.total, 0);
+  assert.equal((await ep(workbenchOrder, member)).total, 0);
+  await ep(`${workspace}?view=board&through=2099-01-01`, operator, undefined, 'GET', 400);
   await ep(`${order.path}/fulfillment?through=2026-02-30`, operator, undefined, 'GET', 400);
   assert.deepEqual(await giftProgress(order), {
     priceUnit: 'gift_times', agreedGiftTimes: 8, deliveredGiftTimes: 2, remainingGiftTimes: 6, actualReceivedHearts: null,
@@ -504,6 +514,13 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   assert.deepEqual(await cp(customerPath + '/continuation-requests', owner, requested), request);
   assert.equal((await paid()).segmentIndex, 1);
   await orders.updateOne({ _id: objectId(order.id) }, { $set: { closedAt } });
+  const closedBoard = await ep(`${workspace}?view=board&through=${date[0]}&pageSize=1&closedPage=2`, operator);
+  assert.equal(closedBoard.columns.closed.total, 2);
+  assert.equal(closedBoard.columns.closed.page, 2);
+  assert.equal(closedBoard.columns.closed.items[0].closedAt, closedAt.toISOString());
+  assert.equal(closedBoard.columns.exception.items.some(row => row.id === order.id || row.id === continuationOrder.id), false);
+  const closedList = await ep(`${workspace}?view=list&stage=closed&search=${order.id}`, operator);
+  assert.deepEqual(closedList.list.items.map(({ id, stage }) => [id, stage]), [[order.id, 'closed']]);
   await ep(correctPath, member, { ...correction, requestId: randomUUID(), expectedVersion: 2 }, 'POST', 409);
   assert.equal((await ep(correctPath, member, correction)).version, 2);
   assert.equal((await ep(order.path + '/daily-reports', member)).giftProgress.canCorrectReports, false);

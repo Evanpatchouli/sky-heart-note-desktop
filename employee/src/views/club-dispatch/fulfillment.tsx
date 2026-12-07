@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Alert, Button, Card, Empty, Flex, Input, Modal, Select, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Flex, Input, Modal, Spin, Tag, Typography } from "antd";
 import {
-  type AgreedReportDay, type DispatchFulfillment, type GiftDispatchSupervision, type ShareFulfillment,
+  type AgreedReportDay, type DispatchFulfillment, type ShareFulfillment,
 } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
 import { DEFAULT_PAGE_SIZE, ListPagination } from "@sky-club/common/pagination";
-import { ListFilterBar } from "@sky-club/common/list-filters";
 import { employeeRequest } from "#/service/request";
 import ClubDeliveryPeriods, { actualPeriodLabels } from "#/components/ClubDeliveryPeriods";
 import ReportFilters, { reportHistoryQuery, type ReportFilterValues } from "#/components/ReportFilters";
@@ -13,14 +12,6 @@ import type { ReportRecord } from "../club-assignments/types";
 import type { Order } from "./index";
 import DeliveryPrice from "./delivery-price";
 import DispatchTerminationPanel from "./termination";
-import { GiftSupervisionFacts } from "./gift-supervision";
-
-type ExceptionPage = {
-  items: { order: Order; fulfillment: (DispatchFulfillment & { priceUnit?: "received_hearts" }) | GiftDispatchSupervision }[];
-  page: number;
-  total: number;
-};
-type ExceptionFilters = { through?: string; source?: Order["source"] };
 
 function errorMessage(error: unknown) {
   return error instanceof RequestError ? error.message : "请求失败，请检查网络连接后重试";
@@ -39,69 +30,6 @@ function useFulfillmentRead<T>(path: string | undefined, revision: number) {
     return () => controller.abort();
   }, [path, revision]);
   return result?.path === path && result?.revision === revision ? result : undefined;
-}
-
-export function FulfillmentQueue({ route, through, revision, onCheck, onRefresh, onOpen }: {
-  route: string;
-  through?: string;
-  revision: number;
-  onCheck: (value?: string) => void;
-  onRefresh: () => void;
-  onOpen: (order: Order) => void;
-}) {
-  const [source, setSource] = useState<Order["source"]>();
-  const [position, setPosition] = useState<{ through?: string; page: number }>({ through, page: 1 });
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const pageNumber = position.through === through ? position.page : 1;
-  const path = through ? `${route}/fulfillment-exceptions?${new URLSearchParams({
-    through, page: String(pageNumber), pageSize: String(pageSize), ...(source ? { source } : {}),
-  })}` : undefined;
-  const result = useFulfillmentRead<ExceptionPage>(path, revision);
-
-  function applyFilters(values: ExceptionFilters) {
-    const date = values.through || undefined;
-    setPosition({ through: date, page: 1 });
-    setSource(values.source);
-    onCheck(date);
-  }
-
-  return <Card size="small" title="履约异常队列">
-    <Flex vertical gap="small">
-      <Typography.Text type="secondary">选择已结束的业务日，查看本人负责的订单中逾期份额、未报日期和待核对申请。</Typography.Text>
-      <ListFilterBar<ExceptionFilters> label="筛选履约异常" values={{ through, source }} fields={[
-        { name: "through", label: "核对至业务日", width: 148,
-          control: <Input type="date" min="0001-01-01" max="9999-12-31" />,
-          rules: [{ required: true, message: "请选择已结束业务日" }] },
-        { name: "source", label: "订单来源", width: 144, control: <Select allowClear placeholder="全部来源" options={[
-          { value: "direct_dispatch", label: "直接派单" }, { value: "client_order", label: "客户端下单" },
-        ]} /> },
-      ]} onSearch={applyFilters} onClear={() => applyFilters({})} onRefresh={onRefresh}
-        refreshing={!!path && !result} refreshDisabled={!path} />
-      {through ? <Typography.Text>核对至 {through}（含当日）</Typography.Text> : null}
-      {through && !result ? <Spin aria-label="核对履约异常" /> : null}
-      {result?.error ? <Alert type="error" showIcon title={result.error} action={<Button onClick={onRefresh}>重试</Button>} /> : null}
-      {result?.data ? <>
-        {result.data.items.length ? <ul className="club-share-list dispatch-fulfillment-list">
-          {result.data.items.map(({ order, fulfillment }) => <li key={order.id}>
-            <Flex wrap justify="space-between" align="center" gap="small">
-              <div>
-                <Typography.Text strong>{order.recipientGameAccount}</Typography.Text>
-                <div className="club-order-number">订单号 {order.id}</div>
-              </div>
-              <Button aria-label={`查看 ${order.recipientGameAccount} 的履约`} onClick={() => onOpen(order)} style={{ minHeight: 44 }}>查看履约</Button>
-            </Flex>
-            {fulfillment.priceUnit === "gift_times" ? <GiftSupervisionFacts progress={fulfillment} compact /> : <>
-            {fulfillment.overdue ? <Typography.Text type="danger">约定截止 {fulfillment.agreedDeadline} · 剩余 {fulfillment.remainingHearts} 颗
-              {fulfillment.unclaimedHearts ? `（其中 ${fulfillment.unclaimedHearts} 颗未承接）` : ""}</Typography.Text> : null}
-            <ShareList shares={fulfillment.shares} />
-            </>}
-          </li>)}
-        </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本期未发现履约异常" />}
-        <ListPagination page={result.data.page} pageSize={pageSize} total={result.data.total} label="履约异常分页"
-          onChange={(page, size) => { setPosition({ through, page }); setPageSize(size); }} />
-      </> : null}
-    </Flex>
-  </Card>;
 }
 
 export function OrderFulfillment({ route, order, through, revision, onRefresh, onShowCurrent }: {

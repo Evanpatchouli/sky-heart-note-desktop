@@ -75,6 +75,7 @@ import type {
   CreateClientOrderDto,
   CreateDirectOrderDto,
   DispatchPricingQuery,
+  DispatchWorkspaceQuery,
   EmployeeClubOrderQuery,
   PendingAssignmentQuery,
 } from './club-order.dto';
@@ -87,6 +88,7 @@ import type { StoredOrderReceipt } from './club-pricing.schema';
 import { ClubPromotionService } from './club-promotion.service';
 import { activityQuantities, calculateCustomerQuote, pendingQuoteActivity } from './club-order-pricing';
 import { ClubOrder, incompleteCustomerLink, type PendingAssignmentDecision } from './club-order.schema';
+import { beijingDate } from './club-service-order-schedule';
 
 const clientOrderScope = {
   source: 'client_order',
@@ -94,6 +96,13 @@ const clientOrderScope = {
 } as const;
 
 const PRE_DISPATCH_STATUSES = ['draft', 'pending'];
+
+type DispatchStage = NonNullable<DispatchWorkspaceQuery['stage']>;
+type DispatchWorkspaceRow = ReturnType<typeof orderSummary> & {
+  stage: DispatchStage;
+  closedAt?: Date;
+  exception?: string;
+};
 
 type Submission =
   | { source: 'direct_dispatch'; input: CreateDirectOrderDto }
@@ -143,6 +152,20 @@ const pendingChildDispatch = { $expr: { $anyElementTrue: [{ $map: {
   ] },
 } }] } };
 
+function dispatchOrderFilter(filter: EmployeeClubOrderQuery['dispatchFilter']): QueryFilter<ClubOrder> {
+  return filter === 'pending'
+      ? { giftTermination: null, termination: null, closedAt: null, dispatchWithdrawnAt: null,
+        giftPriceAdjustmentState: { $in: [null, 'continuing', 'superseded'] },
+        $or: [
+          { dispatchStatus: { $in: PRE_DISPATCH_STATUSES }, 'giftSuborderTerminations.0': { $exists: false } },
+          { dispatchStatus: { $in: [...PRE_DISPATCH_STATUSES, 'published'] }, ...pendingChildDispatch },
+        ] }
+      : filter === 'change'
+        ? { $or: [{ 'giftPriceAdjustments.0': { $exists: true } }, { priceAdjustment: { $exists: true } },
+          { 'priceAdjustmentHistory.0': { $exists: true } }, { 'priceAdjustmentReviews.0': { $exists: true } }] }
+        : {};
+}
+
 function orderSummary(order: ClubOrder) {
   const { deliveryPeriodPreference } = order.heartDelivery;
   const stoppedAt = deliveryStoppedAt(order);
@@ -169,6 +192,20 @@ function orderSummary(order: ClubOrder) {
     createdAt: order.createdAt,
     ...(stoppedAt ? { stoppedAt } : {}),
   };
+}
+
+function dispatchException(order: ClubOrder) {
+  if (order.giftTermination || deliveryStoppedAt(order) || order.giftPriceAdjustmentState === 'stopped') return '已停送';
+  if (order.giftSuborderTerminations?.length) return '子订单已停送';
+  if (order.dispatchWithdrawnAt) return '已撤回派发';
+  if (order.dispatchStatus === 'cancelled') return '已取消';
+  if (order.giftPriceAdjustmentState === 'awaiting_decision' || order.priceAdjustment?.state === 'awaiting_customer') return '待老板确认改价';
+  if (order.giftPriceAdjustmentState === 'awaiting_supplement' || order.priceAdjustment?.state === 'awaiting_supplement') return '待登记补款';
+  if (order.giftPriceAdjustmentState === 'needs_requote') return '待重新核对改价';
+}
+
+function isReportException(day: DispatchFulfillment['shares'][number]['days'][number]) {
+  return day.status === 'missing' || day.supplementPending || day.correctionPending;
 }
 
 function paymentStatus(receipt?: StoredOrderReceipt): PaymentStatus {
@@ -627,17 +664,7 @@ export class ClubOrderService implements OnModuleInit {
         : query.responsibility === 'executor'
           ? personalAssignmentScope(clubId, userId)
           : this.employeeScope(clubId, userId);
-    const dispatchFilter: QueryFilter<ClubOrder> = query.responsibility !== 'dispatcher' ? {} : query.dispatchFilter === 'pending'
-      ? { giftTermination: null, termination: null, closedAt: null, dispatchWithdrawnAt: null,
-        giftPriceAdjustmentState: { $in: [null, 'continuing', 'superseded'] },
-        $or: [
-          { dispatchStatus: { $in: PRE_DISPATCH_STATUSES }, 'giftSuborderTerminations.0': { $exists: false } },
-          { dispatchStatus: { $in: [...PRE_DISPATCH_STATUSES, 'published'] }, ...pendingChildDispatch },
-        ] }
-      : query.dispatchFilter === 'change'
-        ? { $or: [{ 'giftPriceAdjustments.0': { $exists: true } }, { priceAdjustment: { $exists: true } },
-          { 'priceAdjustmentHistory.0': { $exists: true } }, { 'priceAdjustmentReviews.0': { $exists: true } }] }
-        : {};
+    const dispatchFilter = query.responsibility === 'dispatcher' ? dispatchOrderFilter(query.dispatchFilter) : {};
     const { orders, ...pagination } = await this.list({ ...scope, ...dispatchFilter }, query);
     const claimedOrderIds = orders
       .filter((order) => order.shares.some((share) => share.userId === userId))
@@ -752,10 +779,15 @@ export class ClubOrderService implements OnModuleInit {
     await this.directory.requireMember(clubId, userId);
     const scope = this.employeeScope(clubId, userId);
     const order = await this.get(orderId, scope);
-    if (!order.shares.some((share) => share.userId === userId))
-      return employeeView(order, userId);
-    const review = summarizeDeliveryPeriods(order, await this.delivery.periodRows(order), userId);
-    return employeeView(order, userId, review.totals, review);
+    const [rows, activationOrders] = await Promise.all([
+      order.shares.some(share => share.userId === userId) ? this.delivery.periodRows(order) : undefined,
+      this.customerActivationOrders([order], userId),
+    ]);
+    const review = rows ? summarizeDeliveryPeriods(order, rows, userId) : undefined;
+    return {
+      ...employeeView(order, userId, review?.totals, review),
+      ...(activationOrders.has(order._id.toHexString()) ? { customerActivationAvailable: true } : {}),
+    };
   }
 
   async getPersonalAssignment(clubId: string, userId: string, orderId: string) {
@@ -868,6 +900,64 @@ export class ClubOrderService implements OnModuleInit {
     });
   }
 
+  async listDispatchWorkspace(clubId: string, userId: string, query: DispatchWorkspaceQuery) {
+    await this.directory.requireMember(clubId, userId);
+    const latestThrough = beijingDate(new Date(Date.now() - 86_400_000));
+    const through = query.through ?? latestThrough;
+    if (through > latestThrough) throw new BadRequestException('请选择已结束的北京业务日');
+
+    const { search, source, stage, view } = query;
+    const pageSize = query.pageSize ?? 10;
+    const page = (pageNumber = 1, after?: string) => collectFilteredPage<DispatchWorkspaceRow>(
+      { page: pageNumber, pageSize, after }, pageSize, row => row.id,
+    );
+    const columns = { active: page(query.page), exception: page(query.exceptionPage), closed: page(query.closedPage) };
+    const list = page(query.page, query.after);
+    const scope: QueryFilter<ClubOrder> = { clubId, dispatcherUserId: userId, ...dispatchOrderFilter(query.dispatchFilter) };
+    if (search) {
+      const pattern = substringPattern(search);
+      scope.$and = [{ $or: [{ title: pattern }, { recipientGameAccount: pattern },
+        ...(isObjectIdOrHexString(search) ? [{ _id: new Types.ObjectId(search) }] : [])] }];
+    }
+    let total = 0;
+    let pending = 0;
+    let after: string | undefined;
+    do {
+      const { orders, nextCursor } = await this.list(scope, { after, source, limit: 25 });
+      const reasons = new Map(orders.filter(order => !order.closedAt).map(order => [order._id.toHexString(), dispatchException(order)]));
+      const candidates = orders.filter(order => !order.closedAt && !reasons.get(order._id.toHexString()));
+      const historical = candidates.filter(order => order.heartDelivery.requestedGiftTimes === undefined &&
+        ((order.heartDelivery.agreedDeadline && order.heartDelivery.agreedDeadline <= through) ||
+          order.shares.some(share => share.agreedReportDates?.some(date => date <= through))));
+      const gift = candidates.filter(order => order.dispatchPricing?.priceUnit === 'gift_times' && order.dispatchStatus === 'published' &&
+        (order.giftDispatch?.segments.some(segment => segment.startDate <= through) ||
+          order.continuationQuotes?.some(quote => quote.receipt && quote.window && quote.window.startDate <= through)));
+      const [historicalViews, giftExceptions] = await Promise.all([
+        this.dispatchProgress(historical, through),
+        this.giftSupervision.exceptionOrderIds(gift, through),
+      ]);
+      historicalViews.forEach((entry, index) => {
+        if (entry.overdue || entry.shares.some(share => share.overdue || share.days.some(isReportException))) {
+          reasons.set(historical[index]._id.toHexString(), '履约异常');
+        }
+      });
+      for (const id of giftExceptions) reasons.set(id, '履约异常');
+      for (const order of orders) {
+        const exception = reasons.get(order._id.toHexString());
+        const rowStage = order.closedAt ? 'closed' : exception ? 'exception' : order.dispatchStatus === 'published' ? 'active' : 'pending';
+        const row: DispatchWorkspaceRow = { ...orderSummary(order), stage: rowStage, closedAt: order.closedAt, exception };
+        total++;
+        if (rowStage === 'pending') pending++;
+        if (view === 'list') {
+          if (!stage || rowStage === stage) list.add(row);
+        } else if (rowStage !== 'pending') columns[rowStage].add(row);
+      }
+      after = nextCursor ?? undefined;
+    } while (after);
+    return { through, latestThrough, total, pending, ...(view === 'list' ? { list: list.result() }
+      : { columns: { active: columns.active.result(), exception: columns.exception.result(), closed: columns.closed.result() } }) };
+  }
+
   async listFulfillmentExceptions(
     clubId: string,
     userId: string,
@@ -907,9 +997,7 @@ export class ClubOrderService implements OnModuleInit {
         }
         const view = byId.get(order._id.toHexString())!;
         const shares = view.shares.flatMap((share) => {
-          const days = share.days.filter(
-            (day) => day.status === 'missing' || day.supplementPending || day.correctionPending,
-          );
+          const days = share.days.filter(isReportException);
           return share.overdue || days.length ? [{ ...share, days }] : [];
         });
         if (!view.overdue && !shares.length) continue;
@@ -924,6 +1012,7 @@ export class ClubOrderService implements OnModuleInit {
   }
 
   private async dispatchProgress(orders: readonly ClubOrder[], through?: string) {
+    if (!orders.length) return [];
     const memberIds = new Set(
       orders.flatMap(({ shares }) => shares.map(({ userId }) => userId)),
     );

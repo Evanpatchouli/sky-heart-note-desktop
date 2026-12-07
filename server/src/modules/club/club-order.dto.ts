@@ -256,6 +256,44 @@ export class EmployeeClubOrderQuery extends ClubOrderQuery {
   assignmentDirection?: 'asc' | 'desc';
 }
 
+export class DispatchWorkspaceQuery extends ClubOrderQuery {
+  @IsIn(['board', 'list'])
+  view: 'board' | 'list';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['pending', 'change'])
+  dispatchFilter?: 'pending' | 'change';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['active', 'exception', 'closed', 'pending'])
+  stage?: 'active' | 'exception' | 'closed' | 'pending';
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(1, 120)
+  search?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(BUSINESS_DATE_PATTERN)
+  @IsISO8601({ strict: true })
+  through?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  exceptionPage?: number;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  closedPage?: number;
+}
+
 export class ClaimBoardQuery extends ClubOrderQuery {
   @ValidateIf((_, value) => value !== undefined)
   @IsIn(['public', 'directed'])
