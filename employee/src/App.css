@@ -186,6 +186,7 @@
   box-shadow: none;
 }
 .member-tab-actions .member-board-heading { flex-wrap: nowrap; gap: 8px 12px; margin-block: 0; }
+.member-tab-actions .member-board-heading__dispatch.ant-btn { min-height: 0; }
 .member-service-board { display: flex; flex-direction: column; overflow: hidden; }
 .member-service-board > .member-board-heading { flex: none; margin-block-end: 12px; }
 .member-service-board > .service-orders--board {
