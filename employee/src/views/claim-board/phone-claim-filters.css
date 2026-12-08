@@ -1,0 +1,43 @@
+.phone-claim-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.phone-claim-filter-bar__value { color: var(--member-muted); }
+
+.phone-claim-filter-sheet {
+  box-sizing: border-box;
+  border-radius: 16px 16px 0 0;
+  padding: 4px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  max-height: min(80dvh, 420px);
+  overflow-y: auto;
+}
+
+.phone-claim-filter-sheet__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+}
+
+.phone-claim-filter-sheet__header h2 { margin: 0; color: var(--adm-color-text); font-size: 18px; }
+.phone-claim-filter-sheet__choices > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 4px;
+  border: 0;
+  border-top: 1px solid var(--phone-filter-divider);
+  background: transparent;
+  color: var(--adm-color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.phone-claim-filter-sheet__choices > button[aria-pressed="true"] { color: var(--adm-color-primary); font-weight: 600; }
+.phone-claim-filter-sheet__choices > button:focus-visible { outline: 2px solid var(--adm-color-primary); outline-offset: -2px; }

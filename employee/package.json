@@ -16,6 +16,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@sky-club/common": "workspace:*",
     "antd": "^6.7.3",
+    "antd-mobile": "^5.43.0",
     "classnames": "^2.5.1",
     "dayjs": "^1.11.19",
     "nanoid": "^5.1.6",

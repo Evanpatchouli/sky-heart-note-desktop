@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Typography, type ListyScrollToConfig } from "antd";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
 import { ListFilterBar } from "@sky-club/common/list-filters";
+import { usePhoneWidth } from "@sky-club/common/mobile-navigation";
 import type { GiftClaimFilter, GiftClaimNoticeTarget, GiftClaimOrder, GiftClaimResult } from "@sky-club/common";
 import { dispatchNoticeReadEvent, dispatchNoticeRoute } from "#/service/dispatch-notices";
 import { employeeRequest } from "#/service/request";
@@ -29,6 +30,7 @@ type PendingClaim = { orderId: string; input: ClaimInput };
 type ClaimReceipt = PendingClaim & { result: GiftClaimResult };
 
 const ordersRoute = "club/gift-claims";
+const PhoneClaimFilters = lazy(() => import("./claim-board/phone-claim-filters"));
 const orderIdPattern = /^[a-f0-9]{24}$/i;
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type ClaimFilters = { kind: GiftClaimFilter };
@@ -208,6 +210,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
 }) {
   const { id, token } = useAuthSession();
   const { loggingOut } = useSessionActions();
+  const phone = usePhoneWidth();
   const { emit } = useEmitter();
   const prefix = `sky-club.employee.gift-claim.v1:${id}:`;
   const [loadedPage, setLoadedPage] = useState<PageResult>();
@@ -437,7 +440,9 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   </GiftLiveOrder>;
 
   return <>
-    {!desktop && !orderId ? <ListFilterBar<ClaimFilters> label="筛选已发布派单" values={{ kind: filter }} defaults={defaultClaimFilters} fields={[
+    {!desktop && !orderId ? phone ? <Suspense fallback={null}>
+      <PhoneClaimFilters value={filter} onChange={kind => applyFilters({ kind })} onRefresh={refresh} refreshing={queueLoading} />
+    </Suspense> : <ListFilterBar<ClaimFilters> label="筛选已发布派单" values={{ kind: filter }} defaults={defaultClaimFilters} fields={[
       { name: "kind", label: "派单范围", width: 144, control: <Select options={[...giftClaimFilters]} /> },
     ]} onSearch={applyFilters} onClear={() => applyFilters(defaultClaimFilters)} onRefresh={refresh} refreshing={queueLoading} /> : null}
     {(orderId || noticeId !== undefined || !desktop && selectedId) && <Flex gap="small" wrap>
