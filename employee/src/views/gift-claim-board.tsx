@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Alert, Badge, Button, Empty, Spin, Tag } from "antd";
+import { Alert, Badge, Button, Empty, Spin, Tag, type BadgeProps } from "antd";
 import { ReloadOutlined, RightOutlined } from "@ant-design/icons";
 import type { GiftClaimFilter, GiftClaimOrder, GiftOffer } from "@sky-club/common";
 import "./gift-claim-board.css";
@@ -39,6 +39,11 @@ export function summarizeGiftOrder(order: GiftClaimOrder) {
 
 type GiftOrderSummary = ReturnType<typeof summarizeGiftOrder>;
 
+const publicClaimBadgeStyles = {
+  root: { display: "block" },
+  indicator: { top: 5, insetInlineStart: 5, insetInlineEnd: "auto", transform: "none", pointerEvents: "none" },
+} satisfies BadgeProps["styles"];
+
 function giftOrderDailyLabel(order: GiftClaimOrder) {
   return order.segments.flatMap(segment => {
     if (segment.agreedDailyGiftTimes === undefined) return [];
@@ -74,17 +79,20 @@ export function GiftClaimMobileRow({ order, unread, onSelect }: {
 }) {
   const title = order.title?.trim() || "未命名订单";
   const gap = giftOrderGapLabel(order);
+  const summary = summarizeGiftOrder(order);
   return <div role="listitem" data-mobile-claim-order={order.id}>
-    <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
-      <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
-      <span className="gift-claim-mobile-row__conditions">
-        {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
-        <span className="gift-claim-mobile-row__status">
-          <OrderStatus summary={summarizeGiftOrder(order)} showEmpty />
-          {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
+    <Badge dot={summary.available > 0 && summary.directed === 0} styles={publicClaimBadgeStyles}>
+      <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
+        <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
+        <span className="gift-claim-mobile-row__conditions">
+          {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
+          <span className="gift-claim-mobile-row__status">
+            <OrderStatus summary={summary} showEmpty />
+            {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
+          </span>
         </span>
-      </span>
-    </Button>
+      </Button>
+    </Badge>
   </div>;
 }
 
@@ -100,19 +108,21 @@ function OrderRow({ summary, activeId, locatedId, unread, onSelect }: {
   const amount = giftOrderGapLabel(order) ?? (directed > 0 ? `指定 ${directed} 次` : undefined);
   const daily = giftOrderDailyLabel(order);
   return <li>
-    <button type="button" className="gift-claim-row" aria-current={active || undefined} data-gift-claim-row={order.id}
-      onClick={() => { if (!active) onSelect(order.id); }}>
-      <span className="gift-claim-row__line">
-        <code className="club-order-number">{order.id}</code>
-        <span><OrderStatus summary={summary} /> <Badge count={unread} aria-label={unread ? `${unread} 条未读聊天` : undefined} /></span>
-      </span>
-      <strong>{order.requestedGiftTimes} 次送心{order.promotionalGiftTimes ? ` · 赠 ${order.promotionalGiftTimes} 次` : ""}
-        {daily ? ` · ${daily}` : ""}</strong>
-      <span className="gift-claim-row__line gift-claim-row__meta">
-        <span>{order.id === locatedId ? "通知定位 · " : ""}{sources[order.source]} · {order.dispatcherUserId}</span>
-        <span className="gift-claim-row__amount" data-available={directed > 0 || available > 0}>{amount}<RightOutlined /></span>
-      </span>
-    </button>
+    <Badge dot={available > 0 && directed === 0} styles={publicClaimBadgeStyles}>
+      <button type="button" className="gift-claim-row" aria-current={active || undefined} data-gift-claim-row={order.id}
+        onClick={() => { if (!active) onSelect(order.id); }}>
+        <span className="gift-claim-row__line">
+          <code className="club-order-number">{order.id}</code>
+          <span><OrderStatus summary={summary} /> <Badge count={unread} aria-label={unread ? `${unread} 条未读聊天` : undefined} /></span>
+        </span>
+        <strong>{order.requestedGiftTimes} 次送心{order.promotionalGiftTimes ? ` · 赠 ${order.promotionalGiftTimes} 次` : ""}
+          {daily ? ` · ${daily}` : ""}</strong>
+        <span className="gift-claim-row__line gift-claim-row__meta">
+          <span>{order.id === locatedId ? "通知定位 · " : ""}{sources[order.source]} · {order.dispatcherUserId}</span>
+          <span className="gift-claim-row__amount" data-available={directed > 0 || available > 0}>{amount}<RightOutlined /></span>
+        </span>
+      </button>
+    </Badge>
   </li>;
 }
 

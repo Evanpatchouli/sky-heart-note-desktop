@@ -119,13 +119,15 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const desktop = useDesktopClaimBoard();
+  const phone = usePhoneWidth();
   const noticeId = params.get("noticeId") ?? undefined;
   const orderId = noticeId === undefined ? params.get("orderId")?.toLowerCase() : undefined;
   const selected = params.get("selectedOrderId");
   const selectedId = selected && orderIdPattern.test(selected) ? selected.toLowerCase() : undefined;
   const savedQueue = params.has("filter") ? undefined : readQueue(id);
   const rawFilter = params.get("filter") ?? savedQueue?.get("filter");
-  const filter = rawFilter === "public" || rawFilter === "directed" ? rawFilter : "all";
+  const defaultFilter = phone ? "public" : "all";
+  const filter = rawFilter === "all" || rawFilter === "public" || rawFilter === "directed" ? rawFilter : defaultFilter;
   const cursor = params.get("after") ?? savedQueue?.get("after");
   const after = cursor && orderIdPattern.test(cursor) ? cursor : undefined;
   const pageNumber = parsePage(params.get("page") ?? savedQueue?.get("page") ?? null);
@@ -182,7 +184,7 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
           setError("");
           setAttempt(value => value + 1);
         }}>重试</Button>} /> : club === undefined ? <Spin aria-label="加载俱乐部" /> : club ?
-          <Orders desktop={desktop} noticeId={noticeId} legacyClaimPath={legacyClaimPath} orderId={orderId} selectedId={selectedId}
+          <Orders desktop={desktop} phone={phone} noticeId={noticeId} legacyClaimPath={legacyClaimPath} orderId={orderId} selectedId={selectedId}
             filter={filter} pageKey={pageKey} pageSize={pageSize}
             onFilter={kind => setParams(queueSearch(kind, 1, pageSize))} onPage={goToPage} onReady={markReady} onSelect={selectOrder}
             onClearOrder={() => setParams(new URLSearchParams(pageKey), { replace: true })} />
@@ -192,9 +194,10 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
   </main>;
 }
 
-function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filter, pageKey, pageSize,
+function Orders({ desktop, phone, orderId, selectedId, noticeId, legacyClaimPath, filter, pageKey, pageSize,
   onFilter, onPage, onReady, onSelect, onClearOrder }: {
   desktop: boolean;
+  phone: boolean;
   orderId?: string;
   selectedId?: string;
   noticeId?: string;
@@ -210,7 +213,6 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
 }) {
   const { id, token } = useAuthSession();
   const { loggingOut } = useSessionActions();
-  const phone = usePhoneWidth();
   const { emit } = useEmitter();
   const prefix = `sky-club.employee.gift-claim.v1:${id}:`;
   const [loadedPage, setLoadedPage] = useState<PageResult>();
