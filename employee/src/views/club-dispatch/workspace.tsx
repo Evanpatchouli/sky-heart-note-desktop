@@ -99,7 +99,7 @@ export function DispatchWorkspace({ view, filters, result, error, pageSize, onVi
       <p role="status">{result ? `${rows?.total ?? result.total} 笔派单` : "我负责派发的订单"}</p>
       <div className="dispatch-workspace-actions">
         <Button onClick={onPending}>待派发{result ? `（${result.pending}）` : ""}</Button>
-        <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>新建直接派单草稿</Button>
+        <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>派单</Button>
       </div>
     </div>
     <section className="dispatch-workspace" aria-label="送心派单视图">

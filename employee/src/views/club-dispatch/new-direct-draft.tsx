@@ -173,7 +173,7 @@ export default function NewDirectDraft({ onClose, onCreated }: { onClose: () => 
     }
   }
 
-  return <Modal title="新建直接派单草稿" open onCancel={onClose} onOk={() => pending ? void submit(pending) : form.submit()}
+  return <Modal title="新增订单" open onCancel={onClose} onOk={() => pending ? void submit(pending) : form.submit()}
     okText={pending ? "重试本次提交" : "创建草稿"} cancelText={pending ? "关闭" : "取消"}
     confirmLoading={submitting} cancelButtonProps={{ disabled: submitting }} closable={!submitting} keyboard={!submitting} mask={{ closable: !submitting }}>
     <Form form={form} layout="vertical" initialValues={{

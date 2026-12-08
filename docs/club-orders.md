@@ -130,7 +130,7 @@
 | 方法 | 路由 | 可执行的操作 |
 | --- | --- | --- |
 | `GET` | `/api/employee/club/order-customers?q=关键词` | 有效团员按用户名、昵称或四位 ID 搜索可进入客户端的启用账号，最多返回 20 条 `{ userId, nickname }`。完整 ID 优先，其次是完整用户名、昵称。 |
-| `POST` | `/api/employee/club/orders` | 有效团员新建直接派单草稿，选择已有用户或填写新老板昵称，可提交总单标题 `title`。创建人与本单派单人均为当前团员。 |
+| `POST` | `/api/employee/club/orders` | 有效团员派单，选择已有用户或填写新老板昵称，可提交总单标题 `title`。创建人与本单派单人均为当前团员。 |
 | `POST` | `/api/employee/club/orders/:orderId/customer-activation` | 原建档订单的当单派单人生成客户端一次性激活链接，返回 `activationUrl` 和毫秒时间戳 `expiresAt`。 |
 | `POST` | `/api/user/activate-dispatch-customer` | 客户端来源提交 JSON `{ token, username, password }`，为链接对应的原客户账号设置首次登录凭据。 |
 | `POST` | `/api/client/orders` | 登录客户按赠送次数提交本人订单。可填 `dispatcherUserId` 指定合格派单人，省略时随机选人。无候选时创建待分配订单。 |
@@ -185,7 +185,7 @@
 
 两个建单入口都可填 `deliveryPeriodPreference`，取 `normal`、`double` 或 `split`。若未填写 `estimatedReceivedHearts`，普通期按赠送次数记预计颗数，双倍期按两倍记。混合时段可另填 `doubleGiftTimes`，为小于订购总次数的正整数，系统按总次数加双倍期次数估算。时段未填或混合数量未确认时可保留未知。建单预计一经保存，后续报价和登记实收沿用原值。
 
-团员在「派单」点击「新建直接派单草稿」，选择「已有用户」并用昵称和四位 ID 核对搜索结果，或选择「新老板」填写 1 至 100 字昵称。请求传 `"existingCustomerUserId": "00A1"` 或 `"newCustomerNickname": "青禾"`。已选账号须处于启用状态且拥有客户端准入角色。新老板获得平台分配的独立四位 ID 与普通客户角色，同名时仍建独立账号。成功响应的 `customerUserId` 表示老板归属，`recipientGameAccount` 记录接收爱心的游戏账号。
+团员在「派单」点击「派单」，选择「已有用户」并用昵称和四位 ID 核对搜索结果，或选择「新老板」填写 1 至 100 字昵称。请求传 `"existingCustomerUserId": "00A1"` 或 `"newCustomerNickname": "青禾"`。已选账号须处于启用状态且拥有客户端准入角色。新老板获得平台分配的独立四位 ID 与普通客户角色，同名时仍建独立账号。成功响应的 `customerUserId` 表示老板归属，`recipientGameAccount` 记录接收爱心的游戏账号。
 
 团员端新建草稿时须手填「订单标题」，例如 `G18 100 心 日10`。服务端去掉标题两端空白，提交的标题须为 1 至 120 字。标题保存在送心总单，派单、订单监管和客户订单均可查看。历史订单、客户自助下单和旧版直接建单请求可省略 `title`。带标题的请求重试时，应沿用原标题和提交标识。
 
