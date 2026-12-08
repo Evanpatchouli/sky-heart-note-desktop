@@ -333,6 +333,7 @@
   .ant-modal-footer .ant-btn { min-height: 44px; }
   .club-claim-page { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
   .club-claim-page .ant-btn, .club-claim-page .ant-select { min-height: 44px; }
+  .club-claim-page .sky-list-filter-row :is(.ant-btn, .ant-select) { min-height: 0; }
 }
 @media (max-width: 360px) {
   .member-appbar__row { padding-inline: 8px; }
