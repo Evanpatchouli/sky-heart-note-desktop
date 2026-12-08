@@ -40,7 +40,7 @@ export function summarizeGiftOrder(order: GiftClaimOrder) {
 type GiftOrderSummary = ReturnType<typeof summarizeGiftOrder>;
 
 const publicClaimBadgeStyles = {
-  root: { display: "block" },
+  root: { display: "block", width: "100%" },
   indicator: { top: 5, insetInlineStart: 5, insetInlineEnd: "auto", transform: "none", pointerEvents: "none" },
 } satisfies BadgeProps["styles"];
 
