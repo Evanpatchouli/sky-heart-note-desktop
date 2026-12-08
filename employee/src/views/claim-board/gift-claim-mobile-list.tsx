@@ -20,6 +20,7 @@ export function GiftClaimMobileList({ orders, unread, onSelect, onWatch, positio
   const scroller = useRef<HTMLElement>(null);
   const restored = useRef(false);
   const [height, setHeight] = useState(0);
+  const canLoadMore = hasMore && !error && !refreshing && !loadingMore;
 
   useLayoutEffect(() => {
     const element = viewport.current!;
@@ -40,6 +41,16 @@ export function GiftClaimMobileList({ orders, unread, onSelect, onWatch, positio
     restored.current = true;
     list.current.scrollTo(position.current);
   }, [height, position]);
+
+  useLayoutEffect(() => {
+    if (!height || !canLoadMore) return;
+    // A short batch can fit in the viewport without producing any scroll events.
+    const frame = requestAnimationFrame(() => {
+      const holder = viewport.current?.querySelector<HTMLElement>(".ant-listy-holder");
+      if (holder && holder.scrollHeight <= holder.clientHeight + 1) onLoadMore();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [height, orders.length, canLoadMore, onLoadMore]);
 
   function openOrder(id: string) {
     const element = scroller.current;
@@ -66,13 +77,13 @@ export function GiftClaimMobileList({ orders, unread, onSelect, onWatch, positio
         onScroll={event => {
           scroller.current = event.currentTarget;
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
-          if (hasMore && !error && !refreshing && !loadingMore && scrollHeight - scrollTop - clientHeight < 140) onLoadMore();
+          if (canLoadMore && scrollHeight - scrollTop - clientHeight < 140) onLoadMore();
         }} /> : null}
     </div>
-    {hasMore ? <div className="gift-claim-mobile-feed__footer">
+    {hasMore && (loadingMore || error) ? <div className="gift-claim-mobile-feed__footer">
       {error ? <span role="alert">{error}</span> : null}
       {loadingMore ? <Spin size="small" aria-label="加载更多派单" /> : <Button type="text" size="small" disabled={refreshing}
-        onClick={onLoadMore}>{error ? "重试加载" : "加载更多"}</Button>}
+        onClick={onLoadMore}>重试加载</Button>}
     </div> : null}
   </div>;
 }
