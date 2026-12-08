@@ -1,4 +1,4 @@
-body { background: #f4f6f5; }
+body { margin: 0; background: #f4f6f5; }
 
 .client-orders {
   box-sizing: border-box;
@@ -144,7 +144,6 @@ summary.client-orders__summary span { margin-inline-start: 18px; }
 @media (width < 600px) {
   html { scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   html[data-mobile-keyboard] { scroll-padding-bottom: 12px; }
-  body:has(.client-orders) { margin: 0; }
   .sky-session, .client-orders__header > nav, .client-orders__brand span { display: none; }
   .client-orders {
     padding: 0 max(14px, env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));

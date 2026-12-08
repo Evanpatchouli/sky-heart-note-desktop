@@ -13,7 +13,6 @@ export function registerPwa(app: WebApp) {
   const refresh = document.createElement("button");
   refresh.type = "button";
   refresh.className = "pwa-status__refresh";
-  refresh.textContent = "刷新";
   status.append(message, refresh);
   document.body.prepend(status);
 
@@ -30,15 +29,20 @@ export function registerPwa(app: WebApp) {
 
   function renderStatus() {
     let text = "";
+    let state = "update";
     const ready = navigator.onLine && !!initialController && (!!registration?.waiting || controllerChanged());
     if (!navigator.onLine) {
-      text = "当前网络已断开。请在恢复连接后核对业务状态，再重试未确认的操作。";
+      state = "offline";
+      text = "网络已断开，恢复后请核对操作结果。";
     } else if (updating) {
       text = "正在更新…";
     } else if (ready) {
-      text = updateFailed ? "暂未完成更新，请重试。" : "新版本已准备就绪。请先提交或保存当前内容，刷新即可更新。";
+      text = updateFailed ? "更新未完成" : "有新版本，请先保存";
     }
     if (message.textContent !== text) message.textContent = text;
+    status.dataset.state = state;
+    const action = updateFailed ? "重试" : "刷新";
+    if (refresh.textContent !== action) refresh.textContent = action;
     status.hidden = !text;
     refresh.hidden = !ready && !updating;
     refresh.disabled = !navigator.onLine || updating;

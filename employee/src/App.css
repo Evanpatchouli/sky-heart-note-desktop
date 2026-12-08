@@ -332,7 +332,6 @@
   .member-board-heading { gap: 4px 8px; margin-block-end: 12px; }
   .member-board-heading__links { gap: 12px; }
   [data-mobile-keyboard] .member-navigation { display: none; }
-  [data-mobile-keyboard] #root { height: var(--mobile-viewport-height, 100dvh); }
   [data-mobile-keyboard] .ant-modal-wrap { max-height: var(--mobile-viewport-height, 100dvh); }
   .ant-modal-wrap .ant-modal { top: 12px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .club-claim-page { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }

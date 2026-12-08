@@ -37,16 +37,14 @@ body {
   flex-direction: column;
 }
 
-@media (min-width: 900px) {
-  body:has(.member-shell) {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-  }
-  body:has(.member-shell) > #root { flex: 1; height: auto; min-height: 0; }
-  body:has(.member-shell) > .pwa-status { flex: none; }
+body:has(.member-shell) {
+  display: flex;
+  flex-direction: column;
+  height: var(--mobile-viewport-height, 100dvh);
+  min-height: 0;
+  overflow: hidden;
 }
+body:has(.member-shell) > #root { flex: 1; height: auto; min-height: 0; }
+body:has(.member-shell) > .pwa-status { flex: none; }
 
 .member-pending { margin: auto; color: #52677c; }
