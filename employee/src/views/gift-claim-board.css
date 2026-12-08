@@ -164,7 +164,7 @@ button.gift-live-candidate:focus-visible { outline: 2px solid #3359ba; outline-o
 .gift-live-mobile-list { list-style: none; padding: 0; margin: 0; }
 .gift-live-mobile-list .gift-claim-mobile-row.ant-btn {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 6px;
   min-height: var(--member-action-height, 44px);
@@ -182,8 +182,8 @@ button.gift-live-candidate:focus-visible { outline: 2px solid #3359ba; outline-o
   overflow-wrap: anywhere;
   font-weight: 600;
 }
-.gift-claim-mobile-row__facts { min-width: 0; color: var(--member-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
-.gift-claim-mobile-row__status { display: grid; justify-items: end; gap: 3px; }
+.gift-claim-mobile-row__gap { max-inline-size: 8rem; color: var(--member-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
+.gift-claim-mobile-row__status { grid-column: 3; display: grid; justify-items: end; gap: 3px; }
 .gift-claim-mobile-row__status .ant-tag { margin-inline-end: 0; }
 
 @media (min-width: 900px) {

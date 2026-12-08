@@ -73,11 +73,11 @@ export function GiftClaimMobileRow({ order, unread, onSelect }: {
   onSelect: (orderId: string) => void;
 }) {
   const title = order.title?.trim() || "未命名订单";
+  const gap = giftOrderGapLabel(order);
   return <li>
     <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
       <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
-      <span className="gift-claim-mobile-row__facts">{[`${order.requestedGiftTimes} 次送心`, giftOrderDailyLabel(order),
-        giftOrderGapLabel(order), order.id.slice(-6)].filter(Boolean).join(" · ")}</span>
+      {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
       <span className="gift-claim-mobile-row__status">
         <OrderStatus summary={summarizeGiftOrder(order)} showEmpty />
         {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
