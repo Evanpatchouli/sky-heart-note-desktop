@@ -120,7 +120,7 @@ export default function DispatchTerminationPanel({ route, termination, mayRecord
             rules={onlyPriorPosting ? [{ required: true, whitespace: true }] : []}>
             <Input maxLength={240} />
           </Form.Item> : null}
-          <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>{onlyPriorPosting ? "保存待核依据" : stopped ? "提交停送变更" : "确认登记线下停送"}</Button>
+          <Button type="primary" htmlType="submit" className="member-desktop-action">{onlyPriorPosting ? "保存待核依据" : stopped ? "提交停送变更" : "确认登记线下停送"}</Button>
         </Form>
       </details> : null}
       {canRefund && !historical ? <details>
@@ -150,7 +150,7 @@ export default function DispatchTerminationPanel({ route, termination, mayRecord
           <Form.Item name="confirmed" valuePropName="checked" rules={[{
             validator: (_, value) => value ? Promise.resolve() : Promise.reject(new Error("请核对实退事实")),
           }]}><Checkbox>已核对该笔款项实际退给客户</Checkbox></Form.Item>
-          <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>确认登记实际退款</Button>
+          <Button type="primary" htmlType="submit" className="member-desktop-action">确认登记实际退款</Button>
         </Form>
       </details> : null}
     </Flex>

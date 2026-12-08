@@ -14,7 +14,6 @@ const theme = {
     colorTextSecondary: "#52677c",
     colorBorder: "#bdcad6",
     borderRadius: 8,
-    controlHeightLG: 40,
     fontFamily: '"Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
   },
 };

@@ -44,7 +44,7 @@ function BusinessTabs({ path, search, children }: { path: string; search: string
   const requested = path === businessPath ? new URLSearchParams(search).get("business") : null;
   const active = businessTabs.find(item => item.key === requested)?.key ?? "heart_delivery";
   const wide = active === "heart_delivery" && ["/claim-board", "/club/gift-claims"].includes(path);
-  const actionsInTabBar = desktop && businessPath === "/claim-board";
+  const actionsInTabBar = businessPath === "/claim-board" && (desktop || path !== "/club/heart-claims");
   return <BoardActionSlot.Provider value={actionsInTabBar ? actions : undefined}>
     <Tabs className="member-business-tabs" role="region" aria-label="业务类型" data-wide={wide || undefined} activeKey={active} animated={false}
       tabBarExtraContent={actionsInTabBar ? { right: <div className="member-tab-actions" ref={setActions} /> } : undefined}

@@ -215,7 +215,7 @@ function AdjustmentDetails({ adjustment, archived = false, stopped = false, disa
         <Form.Item label={kind === "supplement" ? "实际补款时间" : "实际退款时间"} name="time" rules={[{ required: true, message: "请选择实际发生时间" }]}>
           <Input type="datetime-local" step={1} />
         </Form.Item>
-        <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>{title}</Button>
+        <Button type="primary" htmlType="submit" className="member-desktop-action">{title}</Button>
       </Form> : null}
     </Flex>
   </Card>;
@@ -257,7 +257,7 @@ function ReasonForm({ name, title, description, disabled, onSubmit }: {
       <Input.TextArea maxLength={240} rows={3} />
     </Form.Item>
     <Typography.Paragraph>{description}</Typography.Paragraph>
-    <Button type="primary" htmlType="submit" style={{ minHeight: 44 }}>{title}</Button>
+    <Button type="primary" htmlType="submit" className="member-desktop-action">{title}</Button>
   </Form>;
 }
 
@@ -329,7 +329,7 @@ function RemainingPreview({ route, segments, disabled, onPropose, onReview }: {
       ]}>
         <Input inputMode="decimal" />
       </Form.Item>
-      <Button type="primary" htmlType="submit" loading={saving} style={{ minHeight: 44 }}>计算拟价差</Button>
+      <Button type="primary" htmlType="submit" loading={saving} className="member-desktop-action">计算拟价差</Button>
     </Form>
     {error ? <Alert type="error" showIcon title={error} /> : null}
     {result?.proposal ? <Proposal proposal={result.proposal} /> : null}

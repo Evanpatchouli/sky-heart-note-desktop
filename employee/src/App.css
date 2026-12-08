@@ -136,7 +136,6 @@
   align-items: center;
   min-width: 0;
   max-width: 170px;
-  height: 42px;
   gap: 8px;
   padding-inline: 4px;
   color: #213f54;
@@ -179,11 +178,14 @@
 .member-board-heading__links a { display: inline-flex; align-items: center; min-height: 40px; color: var(--member-muted); font-size: 13px; }
 .member-board-heading__links a:hover { color: var(--member-blue); text-decoration: underline; }
 .member-board-heading__dispatch.ant-btn {
-  min-height: 44px;
-  padding-inline: 18px;
   border-radius: 8px;
   font-weight: 600;
   box-shadow: none;
+}
+@media (width >= 600px) {
+  .member-desktop-action { min-height: 44px; }
+  .member-appbar__account .member-appbar__user { height: 42px; }
+  .member-board-heading__dispatch.ant-btn { min-height: 44px; padding-inline: 18px; }
 }
 .member-tab-actions .member-board-heading { flex-wrap: nowrap; gap: 8px 12px; margin-block: 0; }
 .member-tab-actions .member-board-heading__dispatch.ant-btn { min-height: 0; }
@@ -283,6 +285,10 @@
 }
 
 @media (width < 600px) {
+  :root { --sky-service-touch-control-height: var(--member-action-height); }
+  .member-business-tabs > .ant-tabs-nav .ant-tabs-tab { padding-block: 8px; }
+  .member-appbar__notices.sky-notice-bell { width: var(--member-action-height); height: var(--member-action-height); }
+  .member-appbar__account .member-appbar__user { padding-inline: 0; aspect-ratio: 1; }
   .member-shell { display: flex; flex-direction: column; background: #fff; }
   .member-main { flex: 1; }
   .member-appbar__row {
@@ -299,7 +305,6 @@
   .member-appbar .member-clock { display: none; }
   .member-business-tabs > .ant-tabs-nav { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
   .member-business-tabs > .ant-tabs-nav::before { inset-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
-  .member-appbar__account .member-appbar__user { height: 44px; min-width: 44px; }
   .member-appbar__name, .member-appbar__chevron { display: none; }
   .member-navigation {
     flex-direction: row;
@@ -330,20 +335,17 @@
   [data-mobile-keyboard] #root { height: var(--mobile-viewport-height, 100dvh); }
   [data-mobile-keyboard] .ant-modal-wrap { max-height: var(--mobile-viewport-height, 100dvh); }
   .ant-modal-wrap .ant-modal { top: 12px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-  .ant-modal-footer .ant-btn { min-height: 44px; }
   .club-claim-page { padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right)); }
-  .club-claim-page .ant-btn, .club-claim-page .ant-select { min-height: 44px; }
-  .club-claim-page .sky-list-filter-row :is(.ant-btn, .ant-select) { min-height: 0; }
+  .member-shell .sky-list-pagination .sky-pagination-controls button { min-width: var(--member-compact-control); }
 }
 @media (max-width: 360px) {
   .member-appbar__row { padding-inline: 8px; }
 }
 @media (pointer: coarse) {
-  .member-business-tabs > .ant-tabs-nav .ant-tabs-tab, .member-board-heading__links a { min-height: 44px; }
+  .member-business-tabs > .ant-tabs-nav .ant-tabs-tab, .member-board-heading__links a { min-height: var(--member-action-height, 44px); }
 }
 
 @media (width < 600px) {
   .member-diary-modal :is(input, textarea) { font-size: 16px; }
-  .member-diary-modal .ant-btn { min-height: 44px; }
   .member-diary-modal .ant-card-head-title { white-space: normal; }
 }

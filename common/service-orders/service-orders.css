@@ -111,5 +111,5 @@
 .service-create-modal .service-form :is(input, textarea) { max-width: none; }
 
 @media (pointer: coarse) {
-  .service-orders button:not(:where(.sky-list-filter *, .sky-list-filter-popup *)), .service-form input, .service-business-switch :is(a, button), .service-create-modal .service-form button[type="submit"] { min-height: 44px; }
+  .service-orders button:not(:where(.sky-list-filter *, .sky-list-filter-popup *)), .service-form input, .service-business-switch :is(a, button), .service-create-modal .service-form button[type="submit"] { min-height: var(--sky-service-touch-control-height, 44px); }
 }

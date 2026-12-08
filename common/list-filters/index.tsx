@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
-import { Badge, Button, ConfigProvider, Form, Popover, Tooltip, type FormItemProps } from "antd";
+import { Badge, Button, ConfigProvider, Form, Popover, Tooltip, theme, type FormItemProps } from "antd";
 import { ClearOutlined, DownOutlined, ReloadOutlined, SearchOutlined, UpOutlined } from "@ant-design/icons";
 import "./list-filters.css";
 
@@ -26,12 +26,11 @@ type Props<T extends object> = {
 };
 
 const fieldGap = 10;
-const buttonSize = 32;
 const buttonGap = 6;
 const rowGap = 12;
 const widthOf = (field: { width?: number }) => field.width ?? 160;
 
-function visibleFields<T extends object>(fields: ListFilterField<T>[], width: number) {
+function visibleFields<T extends object>(fields: ListFilterField<T>[], width: number, buttonSize: number) {
   const primary = fields.filter(field => !field.advanced);
   const fieldsWidth = primary.reduce((sum, field, i) => sum + widthOf(field) + (i ? fieldGap : 0), 0);
   if (width === 0 || (primary.length === fields.length && fieldsWidth + rowGap + 3 * buttonSize + 2 * buttonGap <= width)) {
@@ -72,6 +71,9 @@ export function ListFilterBar<T extends object>(props: Props<T>) {
 }
 
 function FilterForm<T extends object>({ label, fields, values, defaults, onSearch, onClear, onRefresh, refreshing, refreshDisabled }: Props<T>) {
+  const { token } = theme.useToken();
+  const { componentSize } = ConfigProvider.useConfig();
+  const buttonSize = componentSize === "small" ? token.controlHeightSM : componentSize === "large" ? token.controlHeightLG : token.controlHeight;
   const [form] = Form.useForm<T>();
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(0);
@@ -91,7 +93,7 @@ function FilterForm<T extends object>({ label, fields, values, defaults, onSearc
     return () => observer.disconnect();
   }, []);
 
-  const primary = visibleFields(fields, width);
+  const primary = visibleFields(fields, width, buttonSize);
   const more = fields.filter(field => !primary.includes(field));
   const expanded = open && more.length > 0;
   if (open && more.length === 0) setOpen(false);

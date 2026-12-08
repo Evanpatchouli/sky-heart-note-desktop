@@ -84,12 +84,10 @@
 .gift-live-composer:focus-within { border-color: #6689d0; }
 .gift-live-composer textarea.gift-live-composer__input { padding: 5px 7px 0; resize: none; }
 .gift-live-composer__toolbar { display: flex; justify-content: space-between; align-items: center; }
-.gift-live-composer__toolbar .gift-live-composer__send, .gift-live-attach {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-}
 .gift-live-attach {
+  width: var(--member-compact-control, 36px);
+  min-width: var(--member-compact-control, 36px);
+  height: var(--member-compact-control, 36px);
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -102,7 +100,10 @@
 .gift-live-attach:focus-within { outline: 2px solid #3359ba; outline-offset: -2px; }
 .gift-live-composer__preview { display: flex; align-items: flex-start; gap: 4px; padding: 4px 7px; }
 .gift-live-composer__preview img { max-width: 108px; max-height: 72px; object-fit: contain; border-radius: 8px; }
-@media (pointer: coarse) {
+@media (width >= 600px) {
+  .gift-live-composer__toolbar .gift-live-composer__send { width: 36px; min-width: 36px; height: 36px; }
+}
+@media (width >= 600px) and (pointer: coarse) {
   .gift-live-composer__toolbar .gift-live-composer__send, .gift-live-attach { width: 44px; min-width: 44px; height: 44px; }
 }
 .gift-live-candidates { display: flex; flex-direction: column; gap: 8px; }
@@ -161,7 +162,7 @@ button.gift-live-candidate:focus-visible { outline: 2px solid #3359ba; outline-o
 .gift-live-mobile .gift-live-summary, .gift-live-mobile .gift-live-chat { background: white; border: 1px solid #d8e0ed; border-radius: 12px; overflow: hidden; }
 .gift-live-mobile .gift-live-candidates { grid-row: 2; }
 .gift-live-mobile-list { list-style: none; padding: 0; margin: 0; }
-.gift-live-mobile-list .ant-btn { min-height: 44px; height: auto; flex-wrap: wrap; white-space: normal; }
+.gift-live-mobile-list .ant-btn { min-height: var(--member-action-height, 44px); height: auto; flex-wrap: wrap; white-space: normal; }
 
 @media (min-width: 900px) {
   .club-claim-page.gift-claim-page {

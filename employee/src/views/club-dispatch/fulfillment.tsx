@@ -44,7 +44,7 @@ export function OrderFulfillment({ route, order, through, revision, onRefresh, o
   const result = useFulfillmentRead<DispatchFulfillment>(path, revision);
   const [editing, setEditing] = useState<"deadline" | ShareFulfillment>();
   const progress = result?.data;
-  return <Card size="small" title="履约监督" extra={<Button onClick={onRefresh} style={{ minHeight: 44 }}>刷新履约</Button>}>
+  return <Card size="small" title="履约监督" extra={<Button onClick={onRefresh} className="member-desktop-action">刷新履约</Button>}>
     <Flex vertical gap="small">
       <div>
         <Typography.Text strong>{order.recipientGameAccount}</Typography.Text>
@@ -55,11 +55,11 @@ export function OrderFulfillment({ route, order, through, revision, onRefresh, o
       {progress ? <>
         <Flex wrap align="center" gap="small">
           <Typography.Text>客户约定截止业务日 · {progress.agreedDeadline ?? "未约定"}</Typography.Text>
-          {!progress.agreedDeadline && !progress.termination ? <Button onClick={() => setEditing("deadline")} style={{ minHeight: 44 }}>登记客户约定</Button> : null}
+          {!progress.agreedDeadline && !progress.termination ? <Button onClick={() => setEditing("deadline")} className="member-desktop-action">登记客户约定</Button> : null}
           {progress.overdue ? <Tag color="red">逾期未完成</Tag> : null}
         </Flex>
         <Typography.Text type="secondary">{through ? `实绩截至 ${through}（含当日）` : "当前累计实绩"}</Typography.Text>
-        {through ? <Button onClick={onShowCurrent} style={{ alignSelf: "start", minHeight: 44 }}>查看当前分期实绩</Button> : null}
+        {through ? <Button onClick={onShowCurrent} className="member-desktop-action" style={{ alignSelf: "start" }}>查看当前分期实绩</Button> : null}
         <Flex wrap gap="middle">
           <span>承诺 <strong>{progress.creditedHearts + progress.remainingHearts}</strong> 颗</span>
           <span>实际到账 <strong>{progress.observedHearts}</strong> 颗</span>
@@ -166,7 +166,7 @@ function ShareList({ shares, onSetDates }: {
         {share.days.map(day => <li key={day.date}><time dateTime={day.date}>{day.date}</time><ReportDay day={day} /></li>)}
       </ul> : onSetDates ? <Flex wrap align="center" gap="small">
         <Typography.Text type="secondary">份额日报未排期</Typography.Text>
-        <Button aria-label={`登记份额 ${share.id} 的约定日报日期`} onClick={() => onSetDates(share)} style={{ minHeight: 44 }}>登记约定日报日期</Button>
+        <Button aria-label={`登记份额 ${share.id} 的约定日报日期`} onClick={() => onSetDates(share)} className="member-desktop-action">登记约定日报日期</Button>
       </Flex> : null}
     </li>)}
   </ul>;
@@ -230,11 +230,11 @@ function AgreementModal({ route, share, onClose, onRecorded }: {
           <Flex vertical gap={4}>
             <label htmlFor={`${inputId}-${index}`}>{share ? `约定日报日期 ${index + 1}` : "截止业务日"}</label>
             <Input id={`${inputId}-${index}`} type="date" required value={date} disabled={saving}
-              onChange={event => setDates(dates.map((value, i) => i === index ? event.target.value : value))} style={{ minHeight: 44 }} />
+              onChange={event => setDates(dates.map((value, i) => i === index ? event.target.value : value))} className="member-desktop-action" />
           </Flex>
-          {dates.length > 1 ? <Button aria-label={`移除日期 ${index + 1}`} onClick={() => setDates(dates.filter((_, i) => i !== index))} disabled={saving} style={{ minHeight: 44 }}>移除</Button> : null}
+          {dates.length > 1 ? <Button aria-label={`移除日期 ${index + 1}`} onClick={() => setDates(dates.filter((_, i) => i !== index))} disabled={saving} className="member-desktop-action">移除</Button> : null}
         </Flex>)}
-        {share ? <Button onClick={() => setDates([...dates, ""])} disabled={saving} style={{ alignSelf: "start", minHeight: 44 }}>添加日期</Button> : null}
+        {share ? <Button onClick={() => setDates([...dates, ""])} disabled={saving} className="member-desktop-action" style={{ alignSelf: "start" }}>添加日期</Button> : null}
       </Flex>
     </form>
     {error ? <Alert type="error" showIcon title={error} /> : null}

@@ -223,9 +223,11 @@
 
 @media (width < 600px) {
   .assignment-tabs { padding-inline: 3px; }
-  .assignment-tabs button { flex: 1; gap: 3px; padding-inline: 2px; font-size: 13px; }
+  .assignment-tabs button { flex: 1; gap: 3px; padding-inline: 2px; font-size: 13px; min-height: var(--member-action-height); }
   .assignment-filter { padding-inline: 8px; }
   .assignment-form-dates input { font-size: 16px; }
+  .assignment-form-dates input, .assignment-date-toolbar :is(button, input) { min-height: var(--member-action-height); }
+  .assignment-date-toolbar button { min-width: var(--member-action-height); }
   .assignment-date-toolbar h2 { flex: 1 1 125px; }
   .assignment-date-toolbar label { order: 2; }
   .assignment-timeline { --assignment-name-width: 131px; }
