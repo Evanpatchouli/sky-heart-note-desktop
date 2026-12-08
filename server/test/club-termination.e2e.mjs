@@ -291,8 +291,8 @@ test('按次停送、锁价退款和优惠券返还', { timeout: 160_000 }, asyn
     await claim(order, 0, 1, 404);
     assert.deepEqual(await claim(order, 0, 100, 201, recorded.claimId), recorded.receipt);
     await claim(order, 0, 99, 409, recorded.claimId);
-    assert.ok(!(await e('/employee/club/orders/fulfillment-exceptions?through=2026-11-23')).items
-      .some(item => item.order.id === order.id));
+    const exception = await e(`/employee/club/orders/dispatch-workspace?view=list&stage=exception&through=2026-11-23&search=${order.id}`);
+    assert.deepEqual(exception.list.items.map(item => item.exception), ['已停送']);
     assert.deepEqual(await e(recorded.path, recorded.body), recorded.report);
     await e(recorded.path, { ...recorded.body, requestId: randomUUID() }, 'POST', 409);
     await refund(order, refundInput(stopped, 100), 409);

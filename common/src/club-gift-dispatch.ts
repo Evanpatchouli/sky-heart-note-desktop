@@ -127,6 +127,7 @@ export interface GiftClaimOrder {
   customerNickname?: string | null;
   specialRequirements?: string;
   id: string;
+  title?: string;
   source: 'direct_dispatch' | 'client_order';
   dispatcherUserId: string;
   requestedGiftTimes: number;

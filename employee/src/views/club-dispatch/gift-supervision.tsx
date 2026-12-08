@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, Button, Card, Flex, Input, Spin, Typography } from "antd";
+import { Alert, Button, Card, Flex, Spin, Typography } from "antd";
 import { formatCentsAsYuan, giftRemainingTimes, type GiftDispatchSupervision, type GiftSupervisionDay } from "@sky-club/common";
 import { RequestError } from "@sky-club/common/web-auth";
 import { GiftPeriodFacts, giftHearts as hearts, giftMoney, giftPeriodLabels as periodLabels } from "#/components/GiftPeriodFacts";
@@ -153,48 +153,4 @@ export function GiftSupervisionFacts({ progress, compact = false, through, order
       {renderActions?.(segment)}
     </section>)}
   </>;
-}
-
-export type GiftQueueOrder = { id: string; recipientGameAccount: string; requestedGiftTimes?: number };
-
-export function GiftExceptionQueue<Order extends GiftQueueOrder>({ route, through, revision, onCheck, onOpen }: {
-  route: string;
-  through?: string;
-  revision: number;
-  onCheck: (date: string) => void;
-  onOpen: (order: Order) => void;
-}) {
-  const [date, setDate] = useState("");
-  const [after, setAfter] = useState<string>();
-  const [error, setError] = useState("");
-  const [page, setPage] = useState<{ items: { order: Order; fulfillment: GiftDispatchSupervision }[]; nextCursor: string | null }>();
-  useEffect(() => {
-    if (!through) return;
-    const controller = new AbortController();
-    const query = new URLSearchParams({ through, ...(after ? { after } : {}) });
-    setError("");
-    setPage(undefined);
-    employeeRequest<NonNullable<typeof page>>(`${route}/fulfillment-exceptions?${query}`, "GET", undefined, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setPage(value); })
-      .catch(err => { if (!controller.signal.aborted) setError(err instanceof RequestError ? err.message : "异常队列读取失败"); });
-    return () => controller.abort();
-  }, [after, route, through, revision]);
-  return <Card size="small" title="履约异常队列">
-    <form onSubmit={event => { event.preventDefault(); if (date) { setAfter(undefined); onCheck(date); } }}>
-      <Flex align="end" gap="small" wrap>
-        <label>已结束业务日 <Input type="date" value={date} onChange={event => setDate(event.target.value)} required /></label>
-        <Button htmlType="submit" disabled={!date}>核对异常</Button>
-      </Flex>
-    </form>
-    {!through ? null : error ? <Alert type="error" showIcon title={error} /> : !page ? <Spin aria-label="加载履约异常" /> : <>
-      {page.items.length ? <ul>{page.items.map(({ order, fulfillment }) => <li key={order.id}>
-        <Button type="link" onClick={() => onOpen(order)}>查看 {order.recipientGameAccount} 的履约监督</Button>
-        <GiftSupervisionFacts progress={fulfillment} compact />
-      </li>)}</ul> : <p>截至 {through} 未查到异常。</p>}
-      {after || page.nextCursor ? <Flex gap="small">
-        <Button disabled={!after} onClick={() => setAfter(undefined)}>返回首页</Button>
-        <Button disabled={!page.nextCursor} onClick={() => setAfter(page.nextCursor ?? undefined)}>下一页</Button>
-      </Flex> : null}
-    </>}
-  </Card>;
 }

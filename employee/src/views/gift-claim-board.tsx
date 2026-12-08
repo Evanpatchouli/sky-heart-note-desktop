@@ -39,7 +39,7 @@ export function summarizeGiftOrder(order: GiftClaimOrder) {
 
 type GiftOrderSummary = ReturnType<typeof summarizeGiftOrder>;
 
-export function giftOrderDailyLabel(order: GiftClaimOrder) {
+function giftOrderDailyLabel(order: GiftClaimOrder) {
   return order.segments.flatMap(segment => {
     if (segment.agreedDailyGiftTimes === undefined) return [];
     const label = `日 ${segment.agreedDailyGiftTimes}`;
@@ -47,7 +47,7 @@ export function giftOrderDailyLabel(order: GiftClaimOrder) {
   }).join(" / ");
 }
 
-export function giftOrderGapLabel(order: GiftClaimOrder) {
+function giftOrderGapLabel(order: GiftClaimOrder) {
   if (order.acceptingClaims === false || order.claimBlockReason) return undefined;
   const gaps = order.segments.filter(segment => segment.openToClaim && segment.acceptingClaims !== false).map(segment => {
     const gap = segment.unreportedDailyGiftTimes ?? segment.publicDailyGiftTimes;
@@ -57,14 +57,33 @@ export function giftOrderGapLabel(order: GiftClaimOrder) {
   return gaps.length ? gaps.join(" / ") : undefined;
 }
 
-function OrderStatus({ summary }: { summary: GiftOrderSummary }) {
+function OrderStatus({ summary, showEmpty }: { summary: GiftOrderSummary; showEmpty?: boolean }) {
   if (summary.directed > 0) return <Tag color="blue">指定给我</Tag>;
   if (summary.available > 0) return <Tag color="green">公开可抢</Tag>;
   if (summary.order.acceptingClaims === false || summary.order.claimBlockReason) return <Tag>不可接单</Tag>;
   if (summary.hasShares) return <Tag color="green">我已承接</Tag>;
   if (summary.order.manualSelection && summary.order.segments.some(segment => segment.confirmed)) return <Tag>分配已确认</Tag>;
   if (summary.publicOrder) return <Tag>已抢完</Tag>;
-  return null;
+  return showEmpty ? <Tag>暂无可接</Tag> : null;
+}
+
+export function GiftClaimMobileRow({ order, unread, onSelect }: {
+  order: GiftClaimOrder;
+  unread?: number;
+  onSelect: (orderId: string) => void;
+}) {
+  const title = order.title?.trim() || "未命名订单";
+  return <li>
+    <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
+      <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
+      <span className="gift-claim-mobile-row__facts">{[`${order.requestedGiftTimes} 次送心`, giftOrderDailyLabel(order),
+        giftOrderGapLabel(order), order.id.slice(-6)].filter(Boolean).join(" · ")}</span>
+      <span className="gift-claim-mobile-row__status">
+        <OrderStatus summary={summarizeGiftOrder(order)} showEmpty />
+        {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
+      </span>
+    </Button>
+  </li>;
 }
 
 function OrderRow({ summary, activeId, locatedId, unread, onSelect }: {

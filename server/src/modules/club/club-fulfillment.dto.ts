@@ -18,7 +18,6 @@ import {
   type PricingPeriod,
 } from '@sky-club/common';
 import { DailyReportHistoryQuery } from './club-delivery.dto';
-import { ClubOrderQuery } from './club-order.dto';
 
 export class AgreementDeadlineDto {
   @Matches(BUSINESS_DATE_PATTERN)
@@ -61,12 +60,6 @@ export class FulfillmentQuery {
   @Matches(BUSINESS_DATE_PATTERN)
   @IsISO8601({ strict: true })
   through?: string;
-}
-
-export class FulfillmentExceptionsQuery extends ClubOrderQuery {
-  @Matches(BUSINESS_DATE_PATTERN)
-  @IsISO8601({ strict: true })
-  through: string;
 }
 
 export class FulfillmentReportsQuery extends DailyReportHistoryQuery {

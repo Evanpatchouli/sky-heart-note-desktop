@@ -24,7 +24,6 @@ import {
   AgreedReportDatesDto,
   AgreementDeadlineDto,
   DeliveryPeriodShiftDto,
-  FulfillmentExceptionsQuery,
   FulfillmentQuery,
   FulfillmentReportsQuery,
   PersonalScheduleDto,
@@ -173,16 +172,6 @@ export class EmployeeClubOrderController {
   ) {
     return Resp.success(
       await this.orders.listEmployeeOrders(CLUB_ID, user.id, query),
-    );
-  }
-
-  @Get('fulfillment-exceptions')
-  async fulfillmentExceptions(
-    @AuthUser() user: SessionUser,
-    @Query() query: FulfillmentExceptionsQuery,
-  ) {
-    return Resp.success(
-      await this.orders.listFulfillmentExceptions(CLUB_ID, user.id, query),
     );
   }
 

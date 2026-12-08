@@ -182,6 +182,7 @@ function readOrder(order: ClubOrder, userId: string, authorizedSegments = visibl
   const promotionalGiftTimes = quotes.reduce((sum, quote) => sum + (quote.promotionalGiftTimes ?? 0), 0);
   return {
     id: order._id.toHexString(), source: order.source, dispatcherUserId: order.dispatcherUserId!,
+    title: order.title,
     requestedGiftTimes, ...(promotionalGiftTimes ? { promotionalGiftTimes } : {}),
     ...(estimatedReceivedHearts === undefined ? {} : { estimatedReceivedHearts }),
     ...(hasOwnShare || order.dispatcherUserId === userId

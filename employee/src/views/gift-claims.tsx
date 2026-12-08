@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Typography } from "antd";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
@@ -11,7 +11,7 @@ import useEmitter from "#/utils/useEmitter";
 import { GiftBoardHeading } from "./claim-board/board-heading";
 import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 import { GiftSchedule } from "./club-dispatch/gift-allocation";
-import { GiftClaimQueue, giftClaimFilters, giftOrderDailyLabel, giftOrderGapLabel, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
+import { GiftClaimMobileRow, GiftClaimQueue, giftClaimFilters, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
 import { useWorkspaceScroll } from "./workspace-scroll";
 import { GiftLiveOrder, useGiftLive } from "./gift-live";
 
@@ -484,12 +484,8 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
         : ((!page && queueLoading) || (!direct && detailLoading)) ? <Spin aria-label="加载接单列表" />
         : !mobileOrders.length && <Empty description={emptyDescription} />}
       {mobileFocus ? <div className="gift-live-mobile">{renderOrder(mobileFocus)}</div> :
-        <ul className="gift-live-mobile-list">{mobileOrders.map(order => <li key={order.id}>
-          <Button block onClick={() => onSelect(order.id)}>{[order.requestedGiftTimes + " 次送心", giftOrderDailyLabel(order),
-            giftOrderGapLabel(order), order.id.slice(-6)].filter(Boolean).join(" · ")}
-            {live.chat.unread[order.id] ? <Tag color="red">{live.chat.unread[order.id]} 条未读</Tag> : null}
-          </Button>
-        </li>)}</ul>}
+        <ul className="gift-live-mobile-list">{mobileOrders.map(order => <GiftClaimMobileRow key={order.id} order={order}
+          unread={live.chat.unread[order.id]} onSelect={onSelect} />)}</ul>}
       {!mobileFocus && pagination}
     </>}
     <Modal open={!!target} destroyOnHidden title={target?.offer ? "确认承接指定份额" : target?.previousDaily ? "提高申报日量" : "申报每日赠送次数"} footer={null}

@@ -260,7 +260,7 @@ test(
     const through = businessDates[3];
     const fulfillment = `${a.path}/fulfillment?through=${through}`;
     const queue = (date) =>
-      `${ordersRoute}/fulfillment-exceptions?through=${date}`;
+      `${ordersRoute}/dispatch-workspace?view=list&stage=exception&through=${date}`;
     await call(
       first,
       `${a.path}/fulfillment?through=2026-11-32`,
@@ -270,7 +270,7 @@ test(
     );
     await call(
       first,
-      `${ordersRoute}/fulfillment-exceptions`,
+      queue('2026-11-32'),
       'GET',
       undefined,
       400,
@@ -284,8 +284,8 @@ test(
       404,
     );
     await call(owner, fulfillment, 'GET', undefined, 403, 'client');
-    assert.deepEqual((await call(second, queue(through))).items, []);
-    assert.deepEqual((await call(first, queue('2026-11-06'))).items, []);
+    assert.deepEqual((await call(second, queue(through))).list.items, []);
+    assert.deepEqual((await call(first, queue('2026-11-06'))).list.items, []);
 
     const status = await call(first, fulfillment);
     assert.equal(status.overdue, true);
@@ -321,16 +321,9 @@ test(
       (await call(second, `${b.path}/fulfillment?through=${through}`)).overdue,
       false,
     );
-    const [exception] = (await call(first, queue(through))).items;
-    assert.equal(exception.order.id, a.id);
-    assert.deepEqual(
-      exception.fulfillment.shares.map((share) => share.id),
-      [mainShare.id, unscheduled.id],
-    );
-    assert.deepEqual(
-      exception.fulfillment.shares[0].days.map((day) => day.date),
-      [businessDates[0], businessDates[2], businessDates[3]],
-    );
+    const [exception] = (await call(first, queue(through))).list.items;
+    assert.equal(exception.id, a.id);
+    assert.equal(exception.exception, '履约异常');
     const later = await call(
       first,
       `${a.path}/fulfillment?through=${businessDates[4]}`,

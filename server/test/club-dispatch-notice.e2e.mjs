@@ -84,7 +84,7 @@ test('按次正式派发的全团站内通知按发布名单去重、分页和�
   await request('admin', '/admin/club/commission-rule', administrator, 'PATCH', {
     expectedVersion: 0, clubFeeCents: 5,
   });
-  const direct = await employee(club + '/orders', dispatcher, 'POST', orderInput(), 201);
+  const direct = await employee(club + '/orders', dispatcher, 'POST', { ...orderInput(), title: '定向送心标题' }, 201);
   const client = await request('client', '/client/orders', customer, 'POST', orderInput(), 201);
   assert.equal(direct.dispatchStatus, 'draft');
   assert.equal(client.dispatchStatus, 'pending');
@@ -160,6 +160,7 @@ test('按次正式派发的全团站内通知按发布名单去重、分页和�
   const directedTarget = await locate(directedNotice.id, directedMember);
   assert.equal(directedTarget.status, 'gift_located');
   assert.equal(directedTarget.order.id, direct.id);
+  assert.equal(directedTarget.order.title, '定向送心标题');
   assert.equal(directedTarget.order.recipientGameAccount, undefined);
   assert.deepEqual(directedTarget.order.segments[0].offers.map(({ userId }) => userId), [directedMember.id]);
 

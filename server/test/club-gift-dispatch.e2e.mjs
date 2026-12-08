@@ -202,7 +202,7 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   });
 
   const direct = await post(dispatcher, actorPath + '/orders', {
-    ...clientInput(100, 'direct recipient'), existingCustomerUserId: registered.id,
+    ...clientInput(100, 'direct recipient'), existingCustomerUserId: registered.id, title: '公开送心标题',
   });
   const directPublish = publishInput([schedule(0, lastDay)]);
   await claim(executor, direct.id, 5, 404);
@@ -214,6 +214,12 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   const firstPublication = await post(dispatcher, orderPath(direct.id) + '/publish', directPublish);
   assert.equal(firstPublication.source, 'direct_dispatch');
   assert.equal(firstPublication.dispatchStatus, 'published');
+  const publicRow = (await get(executor, actorPath + '/gift-claims?filter=public')).items.find(order => order.id === direct.id);
+  const publicDetail = await get(executor, claimPath(direct.id));
+  for (const view of [publicRow, publicDetail]) {
+    assert.equal(view.title, '公开送心标题');
+    assert.equal(view.recipientGameAccount, undefined);
+  }
   assert.equal((await post(dispatcher, orderPath(direct.id) + '/publish', directPublish)).publishedAt, firstPublication.publishedAt);
   await post(dispatcher, orderPath(direct.id) + '/publish', {
     ...directPublish, giftDispatchSegments: [schedule(0, '2026-12-11')],

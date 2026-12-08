@@ -17,7 +17,6 @@ import type {
   CustomerGiftProgress,
   DeliveryPeriodShift,
   DispatchFulfillment,
-  GiftDispatchSupervision,
   GiftSuborderRequest,
   OrderPricing,
   PaymentStatus,
@@ -41,7 +40,7 @@ import { substringPattern } from './club-order-supervision.filters';
 import { numberedPage } from '../../common/dto/numbered-page.dto';
 import { ClubGiftDispatchService } from './club-gift-dispatch.service';
 import { continuationView } from './club-continuation.service';
-import { ClubGiftSupervision, canContinueGiftOrder, giftExceptionScope } from './club-gift-supervision';
+import { ClubGiftSupervision, canContinueGiftOrder } from './club-gift-supervision';
 import { activeGiftSegments, giftDispatchFingerprint, giftShareView, requireGiftWindowCapacity, resolveGiftDispatchSegments } from './club-gift-allocation';
 import { giftSuborderId, giftSubordersFor, giftSuborderWindowUpdates, rebuildGiftSuborders, requestedGiftSuborders, suborderIdAt, suborderTerms } from './club-gift-suborders';
 import { allGiftSubordersStopped } from './club-gift-termination';
@@ -62,7 +61,6 @@ import {
 import type {
   AgreedReportDatesDto,
   AgreementDeadlineDto,
-  FulfillmentExceptionsQuery,
   FulfillmentReportsQuery,
   PersonalScheduleDto,
 } from './club-fulfillment.dto';
@@ -956,59 +954,6 @@ export class ClubOrderService implements OnModuleInit {
     } while (after);
     return { through, latestThrough, total, pending, ...(view === 'list' ? { list: list.result() }
       : { columns: { active: columns.active.result(), exception: columns.exception.result(), closed: columns.closed.result() } }) };
-  }
-
-  async listFulfillmentExceptions(
-    clubId: string,
-    userId: string,
-    query: FulfillmentExceptionsQuery,
-  ) {
-    await this.directory.requireMember(clubId, userId);
-    const { through, source } = query;
-    const scope: QueryFilter<ClubOrder> = {
-      clubId,
-      dispatcherUserId: userId,
-      $or: [
-        giftExceptionScope(through),
-        { 'heartDelivery.agreedDeadline': { $lte: through } },
-        { 'shares.agreedReportDates': { $lte: through } },
-      ],
-    };
-    const page = collectFilteredPage<{
-      order: ReturnType<typeof orderSummary>;
-      fulfillment: DispatchFulfillment | GiftDispatchSupervision;
-    }>(query, 15, item => item.order.id);
-    let after = numberedPage(query) ? undefined : query.after;
-    do {
-      const { orders, nextCursor } = await this.list(scope, { after, source, limit: 25 });
-      const historical = orders.filter(order => order.heartDelivery.requestedGiftTimes === undefined);
-      const [views, giftViews] = await Promise.all([
-        this.dispatchProgress(historical, through),
-        Promise.all(orders.map(order => order.heartDelivery.requestedGiftTimes === undefined
-          ? null : this.giftSupervision.exceptions(order, through))),
-      ]);
-      const byId = new Map(historical.map((order, index) => [order._id.toHexString(), views[index]]));
-      for (const [index, order] of orders.entries()) {
-        if (order.heartDelivery.requestedGiftTimes !== undefined) {
-          const giftView = giftViews[index];
-          if (!giftView) continue;
-          if (page.add({ order: orderSummary(order), fulfillment: giftView })) return page.result();
-          continue;
-        }
-        const view = byId.get(order._id.toHexString())!;
-        const shares = view.shares.flatMap((share) => {
-          const days = share.days.filter(isReportException);
-          return share.overdue || days.length ? [{ ...share, days }] : [];
-        });
-        if (!view.overdue && !shares.length) continue;
-        if (page.add({
-          order: orderSummary(order),
-          fulfillment: { ...view, shares },
-        })) return page.result();
-      }
-      after = nextCursor ?? undefined;
-    } while (after);
-    return page.result();
   }
 
   private async dispatchProgress(orders: readonly ClubOrder[], through?: string) {

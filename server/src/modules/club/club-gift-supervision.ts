@@ -243,7 +243,7 @@ function promotionBasis(order: ClubOrder, segments: CustomerGiftProgress['segmen
   };
 }
 
-export function isGiftExceptionDay(day: GiftSupervisionDay) {
+function isGiftExceptionDay(day: GiftSupervisionDay) {
   return day.status === 'missing' || day.status === 'reported_zero' || day.status === 'short';
 }
 
@@ -252,16 +252,6 @@ function hasGiftExceptions(order: ClubOrder, segments: GiftDispatchSupervision['
     segment.fulfillmentStatus !== 'stopped' && (segment.overdueUnclaimedGiftTimes ||
       segment.members.some(member => member.shares.some(share => share.overdueGiftTimes || share.days.some(isGiftExceptionDay)))),
   );
-}
-
-export function giftExceptionScope(through: string) {
-  return {
-    'dispatchPricing.priceUnit': 'gift_times', dispatchStatus: 'published' as const, closedAt: null,
-    $or: [
-      { 'giftDispatch.segments.startDate': { $lte: through } },
-      { continuationQuotes: { $elemMatch: { receipt: { $exists: true }, 'window.startDate': { $lte: through } } } },
-    ],
-  };
 }
 
 @Injectable()
@@ -316,25 +306,5 @@ export class ClubGiftSupervision {
       const { segments } = giftSupervision(order, byOrder.get(id) ?? [], names, through);
       return hasGiftExceptions(order, segments.map(({ customer, dispatch }) => ({ ...customer, ...dispatch }))) ? [id] : [];
     });
-  }
-
-  async exceptions(order: ClubOrder, through: string) {
-    const view = await this.dispatch(order, through);
-    if (!view.hasExceptions) return null;
-    return {
-      ...view,
-      segments: view.segments.flatMap(segment => {
-        if (segment.fulfillmentStatus === 'stopped') return [];
-        const members = segment.members.flatMap(member => {
-          const days = member.days.filter(isGiftExceptionDay);
-          const shares = member.shares.flatMap(share => {
-            const days = share.days.filter(isGiftExceptionDay);
-            return days.length || share.overdueGiftTimes ? [{ ...share, days }] : [];
-          });
-          return shares.length ? [{ ...member, days, shares }] : [];
-        });
-        return members.length || segment.overdueUnclaimedGiftTimes ? [{ ...segment, members }] : [];
-      }),
-    };
   }
 }

@@ -311,13 +311,9 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   const [person] = past.segments[0].members;
   assert.deepEqual(person.days.map(day => day.status), ['on_track', 'reported_zero', 'future', 'future']);
   assert.deepEqual(person.shares.find(share => share.shareId === share2).days.map(day => day.status), ['missing', 'missing', 'future', 'future']);
-  const queue = `${employee}/orders/fulfillment-exceptions?through=${date[0]}`;
-  const queueItems = (await ep(queue, operator)).items;
-  const queued = queueItems.find(item => item.order.id === order.id);
-  assert.deepEqual(queued.fulfillment.segments[0].members[0].shares.map(share => share.shareId), [share2]);
-  const unreported = queueItems.find(item => item.order.id === continuationOrder.id);
-  assert.equal(unreported.fulfillment.segments[0].members[0].shares[0].days[0].status, 'missing');
-  assert.deepEqual((await ep(queue, member)).items, []);
+  assert.equal(past.hasExceptions, true);
+  const continuationStatus = await ep(`${continuationOrder.path}/fulfillment?through=${date[0]}`, operator);
+  assert.equal(continuationStatus.segments[0].members[0].shares[0].days[0].status, 'missing');
   const workspace = `${employee}/orders/dispatch-workspace`;
   const workbenchOrder = `${workspace}?view=board&search=${order.id}`;
   const withMissingReport = await ep(`${workbenchOrder}&through=${date[0]}`, operator);
@@ -354,7 +350,8 @@ test('按次监督、老板的三类实收观察、未结原单续段和历史�
   const correctPath = `${order.path}/daily-reports/${dayOne.originalId}/corrections`;
   await ep(correctPath, member, correction);
   assert.equal((await giftProgress(order)).actualReceivedHearts, 0);
-  assert.equal((await ep(queue, operator)).items.some(item => item.order.id === order.id), false);
+  const afterCorrection = await ep(`${workbenchOrder}&through=${date[0]}`, operator);
+  assert.equal(afterCorrection.columns.exception.total, 0);
   await report(order, share1, execution.id, date[2], [{ giftTimes: 1, receivedHearts: 1 }]);
   assert.equal((await supervision(date[2])).segments[0].members[0].days[2].status, 'short');
   await report(order, share1, execution.id, date[3], [{ giftTimes: 1, receivedHearts: 2 }], 'supplement');
