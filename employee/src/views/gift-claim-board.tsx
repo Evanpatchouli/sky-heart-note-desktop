@@ -77,10 +77,12 @@ export function GiftClaimMobileRow({ order, unread, onSelect }: {
   return <div role="listitem" data-mobile-claim-order={order.id}>
     <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
       <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
-      {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
-      <span className="gift-claim-mobile-row__status">
-        <OrderStatus summary={summarizeGiftOrder(order)} showEmpty />
-        {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
+      <span className="gift-claim-mobile-row__conditions">
+        {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
+        <span className="gift-claim-mobile-row__status">
+          <OrderStatus summary={summarizeGiftOrder(order)} showEmpty />
+          {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
+        </span>
       </span>
     </Button>
   </div>;
