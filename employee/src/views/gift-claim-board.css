@@ -157,11 +157,16 @@ button.gift-live-candidate:focus-visible { outline: 2px solid #3359ba; outline-o
 .gift-live-candidate__name { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .gift-live-candidate__amount, .gift-live-candidate__status { font-size: 12px; white-space: nowrap; }
 .gift-live-candidates .gift-live-actions { margin-top: auto; }
-.gift-live-mobile, .gift-live-mobile-list { display: grid; gap: 10px; min-width: 0; }
+.gift-live-mobile { display: grid; gap: 10px; min-width: 0; }
 .gift-live-mobile .gift-live-center { display: contents; }
 .gift-live-mobile .gift-live-summary, .gift-live-mobile .gift-live-chat { background: white; border: 1px solid #d8e0ed; border-radius: 12px; overflow: hidden; }
 .gift-live-mobile .gift-live-candidates { grid-row: 2; }
-.gift-live-mobile-list { list-style: none; padding: 0; margin: 0; }
+.gift-claim-page[data-mobile-queue] { display: flex; flex-direction: column; }
+.gift-claim-page[data-mobile-queue] :is(.gift-claim-content, .gift-claim-content__body) { flex: 1; min-height: 0; width: 100%; }
+.gift-claim-mobile-feed { display: flex; flex: 1; flex-direction: column; min-height: 120px; }
+.gift-claim-mobile-viewport { flex: 1; min-height: 0; }
+.gift-live-mobile-list .gift-claim-mobile-list-item { padding: 0 0 10px; }
+.gift-claim-mobile-feed__footer { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 28px; }
 .gift-live-mobile-list .gift-claim-mobile-row.ant-btn {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

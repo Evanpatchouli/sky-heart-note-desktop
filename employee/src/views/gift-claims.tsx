@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Typography } from "antd";
+import { Alert, Button, Card, Dropdown, Empty, Flex, Form, InputNumber, Modal, Select, Spin, Typography, type ListyScrollToConfig } from "antd";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { getAppToken, RequestError, useAuthSession, useSessionActions } from "@sky-club/common/web-auth";
 import { ListPagination, parsePage, parsePageSize } from "@sky-club/common/pagination";
@@ -11,7 +11,9 @@ import useEmitter from "#/utils/useEmitter";
 import { GiftBoardHeading } from "./claim-board/board-heading";
 import { useDesktopClaimBoard } from "./claim-board/use-desktop-board";
 import { GiftSchedule } from "./club-dispatch/gift-allocation";
-import { GiftClaimMobileRow, GiftClaimQueue, giftClaimFilters, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
+import { GiftClaimQueue, giftClaimFilters, summarizeGiftOrder, type ClaimTarget } from "./gift-claim-board";
+import { GiftClaimMobileList } from "./claim-board/gift-claim-mobile-list";
+import { useGiftClaimFeed } from "./claim-board/use-gift-claim-feed";
 import { useWorkspaceScroll } from "./workspace-scroll";
 import { GiftLiveOrder, useGiftLive } from "./gift-live";
 
@@ -170,7 +172,7 @@ function GiftClaimsPage({ legacyClaimPath }: { legacyClaimPath?: string }) {
     setParams(search, { replace });
   }
 
-  return <main className="club-claim-page gift-claim-page" {...scroll}>
+  return <main className="club-claim-page gift-claim-page" data-mobile-queue={!desktop && !orderId && !selectedId || undefined} {...scroll}>
     <div className="gift-claim-content">
       <GiftBoardHeading clubName={club?.name} />
       <div className="gift-claim-content__body">
@@ -219,18 +221,24 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const claimRequest = useRef<{ controller: AbortController; requestId: string }>(undefined);
-  const showQueue = desktop || !orderId;
-  const pageResponse = showQueue && loadedPage?.key === pageKey ? loadedPage : undefined;
+  const mobileFeed = useGiftClaimFeed(!desktop && !orderId, filter, token, attempt);
+  const mobilePosition = useRef<ListyScrollToConfig>(0);
+  const [watchedMobile, setWatchedMobile] = useState<string[]>([]);
+  const watchMobile = useCallback((ids: string[]) => {
+    setWatchedMobile(previous => previous.length === ids.length && previous.every((id, index) => id === ids[index]) ? previous : ids);
+  }, []);
+  const pageResponse = desktop && loadedPage?.key === pageKey ? loadedPage : undefined;
   const page = pageResponse?.data;
-  const queueLoading = showQueue && pageResponse?.attempt !== attempt;
-  const queueError = queueLoading ? undefined : pageResponse?.error;
+  const queueLoading = desktop ? pageResponse?.attempt !== attempt : mobileFeed.loading;
+  const queueError = desktop ? (queueLoading ? undefined : pageResponse?.error) : mobileFeed.error;
+  const pageOrders = (desktop ? page?.items : mobileFeed.page?.items) ?? [];
   const noticeResponse = loadedNotice?.noticeId === noticeId ? loadedNotice : undefined;
   const noticeLoading = noticeId !== undefined && noticeResponse?.attempt !== attempt;
   const notice = noticeResponse?.data;
   const noticeError = noticeLoading ? undefined : noticeResponse?.error;
   const located = notice?.status === "gift_located" ? notice.order : undefined;
   const detailId = selectedId ?? orderId;
-  const queuedOrder = page?.items.find(order => order.id === detailId);
+  const queuedOrder = pageOrders.find(order => order.id === detailId);
   const locatedOrder = located?.id === detailId ? located : undefined;
   const loadDetail = !!detailId && !queueLoading && !noticeLoading && !queuedOrder && !locatedOrder;
   const detailResponse = loadedDetail?.orderId === detailId ? loadedDetail : undefined;
@@ -246,6 +254,8 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   useEffect(() => {
     setTarget(undefined);
   }, [detailId, noticeId, pageKey]);
+
+  useEffect(() => { mobilePosition.current = 0; }, [filter]);
 
   useEffect(() => {
     if (noticeId === undefined) return;
@@ -273,7 +283,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   }, [noticeId, token, attempt, emit]);
 
   useEffect(() => {
-    if (!showQueue) return;
+    if (!desktop) return;
     const controller = new AbortController();
     employeeRequest<Page>(`${ordersRoute}?${pageKey}`, "GET", undefined, controller.signal).then(data => {
       if (!controller.signal.aborted && getAppToken("employee") === token) setLoadedPage({ key: pageKey, attempt, data });
@@ -281,7 +291,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
       if (!controller.signal.aborted && getAppToken("employee") === token) setLoadedPage({ key: pageKey, attempt, error: failure(err) });
     });
     return () => controller.abort();
-  }, [showQueue, pageKey, attempt, token]);
+  }, [desktop, pageKey, attempt, token]);
 
   useEffect(() => {
     if (!loadDetail || !detailId) return;
@@ -403,7 +413,6 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const receiptsInView = !desktop && orderId ? receipts.filter(entry => entry.orderId === orderId) : receipts;
   const emptyDescription = filter === "directed" ? "暂无指定给你待确认的按次派单"
     : filter === "public" ? "暂无公开可抢的按次派单" : "暂无已派发的按次订单可接";
-  const pageOrders = page?.items ?? [];
   const noticeOnPage = located && pageOrders.some(order => order.id === located.id);
   const noticeFirst = located ? [located, ...pageOrders.filter(order => order.id !== located.id)] : pageOrders;
   const summaries = desktop ? (noticeOnPage ? noticeFirst : pageOrders).map(summarizeGiftOrder) : [];
@@ -413,7 +422,7 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
   const mobileOrders = orderId ? (direct ? [direct] : []) : noticeFirst;
   const mobileFocus = detailId || noticeId ? focusedOrder : undefined;
   const shown = desktop ? focusedOrder : mobileFocus;
-  const live = useGiftLive(id, token, [...pageOrders.map(item => item.id), ...(located ? [located.id] : []),
+  const live = useGiftLive(id, token, [...(desktop ? pageOrders.map(item => item.id) : watchedMobile), ...(located ? [located.id] : []),
     ...(shown ? [shown.id] : [])], shown?.id, refresh);
   const pagination = page && <ListPagination page={page.page} pageSize={pageSize} total={page.total} onChange={onPage} label="按次派单分页" />;
   const renderOrder = (order: GiftClaimOrder) => <GiftLiveOrder key={order.id} order={order} live={live} userId={id} desktop={desktop}
@@ -481,12 +490,13 @@ function Orders({ desktop, orderId, selectedId, noticeId, legacyClaimPath, filte
       </>}
     </div> : <>
       {queueError || detailError ? <Alert type="error" showIcon title={queueError ?? detailError} action={<Button onClick={refresh}>重试</Button>} />
-        : ((!page && queueLoading) || (!direct && detailLoading)) ? <Spin aria-label="加载接单列表" />
+        : ((!mobileFeed.page && queueLoading) || (!direct && detailLoading)) ? <Spin aria-label="加载接单列表" />
         : !mobileOrders.length && <Empty description={emptyDescription} />}
       {mobileFocus ? <div className="gift-live-mobile">{renderOrder(mobileFocus)}</div> :
-        <ul className="gift-live-mobile-list">{mobileOrders.map(order => <GiftClaimMobileRow key={order.id} order={order}
-          unread={live.chat.unread[order.id]} onSelect={onSelect} />)}</ul>}
-      {!mobileFocus && pagination}
+        mobileOrders.length ? <GiftClaimMobileList key={filter} orders={mobileOrders} unread={live.chat.unread}
+          onSelect={onSelect} onWatch={watchMobile} position={mobilePosition} hasMore={!!mobileFeed.page?.nextCursor}
+          refreshing={queueLoading} loadingMore={mobileFeed.loadingMore} error={mobileFeed.moreError}
+          onLoadMore={() => void mobileFeed.loadMore()} /> : null}
     </>}
     <Modal open={!!target} destroyOnHidden title={target?.offer ? "确认承接指定份额" : target?.previousDaily ? "提高申报日量" : "申报每日赠送次数"} footer={null}
       onCancel={() => !busy && setTarget(undefined)}>

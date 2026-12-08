@@ -74,7 +74,7 @@ export function GiftClaimMobileRow({ order, unread, onSelect }: {
 }) {
   const title = order.title?.trim() || "未命名订单";
   const gap = giftOrderGapLabel(order);
-  return <li>
+  return <div role="listitem" data-mobile-claim-order={order.id}>
     <Button block className="gift-claim-mobile-row" onClick={() => onSelect(order.id)}>
       <span className="gift-claim-mobile-row__title" title={title}>{title}</span>
       {gap ? <span className="gift-claim-mobile-row__gap">{gap}</span> : null}
@@ -83,7 +83,7 @@ export function GiftClaimMobileRow({ order, unread, onSelect }: {
         {unread ? <Badge count={unread} aria-label={`${unread} 条未读聊天`} /> : null}
       </span>
     </Button>
-  </li>;
+  </div>;
 }
 
 function OrderRow({ summary, activeId, locatedId, unread, onSelect }: {

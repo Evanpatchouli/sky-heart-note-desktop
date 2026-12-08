@@ -70,9 +70,9 @@
   padding-inline: clamp(18px, 3vw, 44px);
 }
 .member-business-tabs > .ant-tabs-nav::before { inset-inline: clamp(18px, 3vw, 44px); }
-.member-business-tabs > .ant-tabs-content-holder { display: flex; min-height: 0; overflow: hidden; }
-.member-business-tabs > .ant-tabs-content-holder > .ant-tabs-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.member-business-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active {
+.member-business-tabs > .ant-tabs-body-holder { display: flex; min-height: 0; overflow: hidden; }
+.member-business-tabs > .ant-tabs-body-holder > .ant-tabs-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.member-business-tabs > .ant-tabs-body-holder > .ant-tabs-body > .ant-tabs-content-active {
   display: flex;
   flex: 1;
   flex-direction: column;

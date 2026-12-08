@@ -288,6 +288,12 @@ test('已核款订单按计价段公开或定向承接，改派保留已送事�
   assert.deepEqual((await post(dispatcher, configRoute, configuration)).segments, plan.segments);
   assert.equal((await post(dispatcher, orderPath(customerOrder.id) + '/publish', compatibilityPublish)).publishedAt, secondPublication.publishedAt);
   assert.deepEqual((await get(executor, claimPath(customerOrder.id))).segments.map(segment => segment.segmentIndex), [1]);
+  const cursorQueue = `${actorPath}/gift-claims?filter=all&limit=1`;
+  const firstBatch = await get(executor, cursorQueue);
+  assert.deepEqual(firstBatch.items.map(order => order.id), [customerOrder.id]);
+  assert.equal(firstBatch.nextCursor, customerOrder.id);
+  const nextBatch = await get(executor, `${cursorQueue}&after=${firstBatch.nextCursor}`);
+  assert.deepEqual(nextBatch.items.map(order => order.id), [direct.id]);
   const offerId = plan.segments[0].offers[0].id;
   const acceptance = { requestId: randomUUID(), segmentIndex: 0, kind: 'directed', offerId };
   await post(executor, claimPath(customerOrder.id), acceptance, 403);

@@ -70,7 +70,7 @@
   },
   "devDependencies": {
     "@ant-design/icons": "^6.1.0",
-    "antd": "^6.2.2",
+    "antd": "^6.7.3",
     "@rollup/plugin-typescript": "^11.1.0",
     "@types/react": "^19.2.5",
     "postcss": "^8.5.6",
