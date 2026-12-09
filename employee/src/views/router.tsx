@@ -1,7 +1,9 @@
 import { lazy, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, useSearchParams } from "react-router";
+import { createBrowserRouter, Link, Navigate, useSearchParams } from "react-router";
+import { Card } from "antd";
+import { useAuthSession } from "@sky-club/common/web-auth";
 import ErrorPage from "./error";
-import MemberNavigation from "./member-navigation";
+import MemberNavigation, { rememberedMemberPath } from "./member-navigation";
 
 const ServiceOrderPage = lazy(() => import("./service-orders"));
 const ClubOperations = lazy(() => import("./club-operations"));
@@ -11,6 +13,15 @@ const ClubDispatch = lazy(() => import("./club-dispatch"));
 const GiftClaims = lazy(() => import("./gift-claims"));
 const ClaimBoard = lazy(() => import("./claim-board"));
 const ClubAssignments = lazy(() => import("./club-assignments"));
+
+function MemberHome() {
+  const { id } = useAuthSession();
+  return <main className="member-home" aria-label="首页">
+    <Link className="member-home__card" to={rememberedMemberPath(id, "/club/assignments")}>
+      <Card size="small">我的承接</Card>
+    </Link>
+  </main>;
+}
 
 function BusinessPage({ scope, children }: { scope: "dispatch" | "board" | "mine"; children: ReactNode }) {
   const [params] = useSearchParams();
@@ -23,7 +34,8 @@ export default createBrowserRouter([
     children: [{
       errorElement: <ErrorPage />,
       children: [
-        { index: true, element: <main className="member-home" aria-label="首页" /> },
+        { index: true, element: <MemberHome /> },
+        { path: "/mine", element: <main aria-label="我的" /> },
         { path: "/workspace", element: <Navigate to="/club/assignments" replace /> },
         { path: "/claim-board", element: <BusinessPage scope="board"><GiftClaims legacyClaimPath="/club/heart-claims" /></BusinessPage> },
         { path: "/club/gift-claims", element: <GiftClaims legacyClaimPath="/club/heart-claims" /> },

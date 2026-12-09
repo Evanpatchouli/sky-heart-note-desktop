@@ -13,7 +13,8 @@ const tabs = [
   { path: "/", title: "首页", icon: "home" },
   { path: "/claim-board", title: "接单", icon: "inbox" },
   { path: "/club/dispatch", title: "派单", icon: "send" },
-  { path: "/club/assignments", title: "我的", icon: "user" },
+  { path: "/club/assignments", title: "我的承接", icon: "orders" },
+  { path: "/mine", title: "我的", icon: "user" },
 ] as const;
 
 const businessTabs = [
@@ -29,6 +30,7 @@ const pageTitles: Readonly<Record<string, string>> = {
   "/club/heart-claims": "按颗接单",
   "/club/dispatch": "派单",
   "/club/assignments": "我的承接",
+  "/mine": "我的",
   "/club/operations": "俱乐部运营",
   "/club/financial-adjustments": "调整审批",
   "/club/balance": "个人余额",
@@ -75,8 +77,7 @@ export default function MemberNavigation() {
   const pageScope = `${id}:${current}:${new URLSearchParams(search).get("business") ?? ""}`;
   const [pageDescription, setPageDescription] = useState<MemberPageDescription>();
   const descriptionContext = useMemo(() => ({ scope: pageScope, set: setPageDescription }), [pageScope]);
-  const active = tabs.find(({ path }) => path === current)?.path ??
-    (["/club/gift-claims", "/club/heart-claims"].includes(current) ? "/claim-board" : "/club/assignments");
+  const active = ["/club/gift-claims", "/club/heart-claims"].includes(current) ? "/claim-board" : current;
   const [previousOwner, setPreviousOwner] = useState(() => {
     try { return sessionStorage.getItem(navigationOwnerKey); } catch { return null; }
   });
@@ -101,6 +102,7 @@ export default function MemberNavigation() {
     <nav className="member-navigation" aria-label="团员端导航">
       <div className="member-navigation__brand"><MemberBrand compact /></div>
       {tabs.map(({ path, title, icon }) => <Link key={path}
+        className={path === "/club/assignments" ? "member-navigation__desktop-only" : undefined}
         to={path === "/" ? "/" : path === current ? current + search : rememberedMemberPath(id, path)}
         aria-current={path === active ? "page" : undefined}>
         <NavigationIcon name={icon} /><span>{title}</span>

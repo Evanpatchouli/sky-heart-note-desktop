@@ -13,7 +13,8 @@
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .member-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.member-home { flex: 1; }
+.member-home { flex: 1; padding: 16px clamp(14px, 3vw, 44px); }
+.member-home__card { display: block; max-width: 360px; }
 
 .member-navigation {
   display: flex;
@@ -329,6 +330,7 @@
     font-size: 11px;
   }
   .member-navigation > a[aria-current="page"] { background: #fff; font-weight: 700; }
+  .member-navigation > .member-navigation__desktop-only { display: none; }
   .member-board-heading { gap: 4px 8px; margin-block-end: 12px; }
   .member-board-heading__links { gap: 12px; }
   [data-mobile-keyboard] .member-navigation { display: none; }

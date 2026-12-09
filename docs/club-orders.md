@@ -663,7 +663,7 @@ pnpm --dir server club:configure notify employee important sample.event.001 00A1
 
 ## 本人承接与排期
 
-桌面与手机都从「我的」进入「我的承接」。时间轴、列表、日历、表格和看板使用同一批本人承接和详情，未排期订单在时间轴与日历下方单列。派单人从团员端导航的「派单」查看整单分工。
+桌面与手机都可从首页卡片进入「我的承接」（`/club/assignments`），桌面侧边栏也有直达入口。「我的」（`/mine`）预留给个人数据汇总。时间轴、列表、日历、表格和看板使用同一批本人承接和详情，未排期订单在时间轴与日历下方单列。派单人从团员端导航的「派单」查看整单分工。
 
 - `GET /api/employee/club/orders?responsibility=executor` 返回本人承接列表。用 `limit` 指定页长，以 `nextCursor` 作为下一页的 `after`。
 - `GET /api/employee/club/orders/:orderId/assignment` 返回本人持有的份额、对应执行号和排期。按次订单的 `giftProgress` 分列承接、履约和剩余次数，并单列有效日报的实际到账颗数。改派从原团员的份额中扣除相应次数。
